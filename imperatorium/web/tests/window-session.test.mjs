@@ -502,7 +502,7 @@ describe("StatusPanel", () => {
     const work = between(SCRIPT, "const CACHE_SOON", "function tile(");
     return evalJs(cat(
       ESC, "\nconst age = t => 'AGE';\nDate.now = () => 1000 * 1000;\n",
-      "const stateOf = s => ['d-busy', s.label];\n", work, body,
+      "const stateOf = s => ['d-busy', s.label];\n", between(SCRIPT, "const SHORT_MODEL", "const TLX"), work, body,
       "\nprocess.stdout.write(statusHtml(", j(row), ", ", j(status), ", 1000, ", j(folded), "));"));
   };
 
@@ -526,11 +526,22 @@ describe("StatusPanel", () => {
     assertNotIn("subagent", h);
   });
 
+  it("the folded line names the model and the permission mode", () => {
+    const row = { ...ROW, usage: { ...ROW.usage, model: "claude-opus-5-5" } };
+    const st = { ...STATUS, stat: { ...STATUS.stat, permission_mode: "bypassPermissions" } };
+    assertIn("opus-5-5 · bypass permissions</span>", head(runJs(row, st, true)));
+    const bare = head(runJs({ label: "idle" }, { ok: true }, true));
+    assertNotIn("mode", bare);
+    // statusHtml runs at the top level, so shortModel must live there too,
+    // not inside the timeline's closure (the first deploy drew an empty panel).
+    assertLess(SCRIPT.indexOf("function shortModel("), SCRIPT.indexOf("const TLX = (() => {"));
+  });
+
   it("the summary line has no slash counts", () => {
     const row = { ...ROW, work: { cache_expires_at: 1000 + 300, alive: true,
                                   agents: 1, shells: 2, monitors: 1, processes: 0 } };
     const h = head(runJs(row, STATUS));
-    assertIn("cache -5m · $3.46</span>", h);
+    assertIn("cache -5m · $3.46 · Opus 5.5 · auto mode</span>", h);
     assertNotIn("1/2/1/0", h);
   });
 

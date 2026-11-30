@@ -197,6 +197,7 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 /* Only the selected tile is open: a click opens it (no longer the pointer
    passing over), and its pin, close and task list are there. */
 .s:not(.on) :is(.m,.stl,.x,.tk){display:none}
+.s:not(.on) .wt{display:none}
 .s.on .why{display:none}
 /* The MCP Line: the open tile's MCP servers, part of its summary (aligned
    with the Meta Line, no row padding) and coloured apart from the tasks. */
@@ -209,16 +210,22 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 .s:not(.on) .mcpl{display:none}
 /* What the session has going, folded at the foot of the open tile. */
 .s .tk{margin-top:5px;border-top:1px solid var(--line);padding-top:3px}
+/* The artifacts it watches, folded under the tasks; only while there are some. */
+.s .wt:empty{display:none}
+.s .wt{padding-top:1px}
 .s .tkh{display:flex;align-items:center;gap:6px;width:100%;background:transparent;border:0;
   padding:2px 0;color:var(--muted);font-size:12px;cursor:pointer;text-align:left}
 .s .tkh:hover{color:var(--ink)}
 .s .tkh .ar{display:inline-block;width:.8em;transition:transform .12s}
 .s .tk.open .tkh .ar{transform:rotate(90deg)}
+.s .wt.open .tkh .ar{transform:rotate(90deg)}
 .s .tkl{display:none;flex-direction:column;gap:1px;margin:2px 0 1px}
 .s .tk.open .tkl:not(:empty){display:flex}
+.s .wt.open .tkl:not(:empty){display:flex}
 .s .tki{display:flex;align-items:center;gap:6px;font-size:12px;padding:2px 6px;border-radius:4px;
   color:var(--ink);cursor:pointer;min-width:0}
 .s .tki:hover{background:var(--sel)}
+.s .tki.nolink{cursor:default}
 .s .tki.on{background:var(--sel);box-shadow:inset 2px 0 0 var(--busy)}
 .s .tki .k{font:12px var(--mono);color:var(--busy);min-width:3.4em;flex:none}
 .s .tki .l{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -521,7 +528,11 @@ html.hl-guides .md li>ul,html.hl-guides .md li>ol{border-left:1px solid var(--hl
 
 #ask{padding:10px 16px;border-top:1px solid var(--line);background:var(--panel)}
 #prompt{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);
-  border-radius:6px;padding:8px 9px;font-size:14px;line-height:1.5;font-family:inherit;resize:vertical;min-height:62px}
+  border-radius:6px;padding:8px 9px;font-size:14px;line-height:1.5;font-family:inherit;resize:none;min-height:62px}
+/* The prompt box grows from its top edge (2026-11-29): dragging the line
+   between the chat and the prompt area up gives the box the chat's room. */
+#promptgrip{position:absolute;left:0;right:0;top:-4px;height:8px;cursor:ns-resize;z-index:3;touch-action:none}
+#promptgrip:hover,#promptgrip.drag{background:linear-gradient(transparent 3px,var(--busy) 3px 5px,transparent 5px)}
 #prompt:focus{outline:none;border-color:var(--busy)}
 #bar{display:flex;align-items:center;gap:10px;margin-top:7px;flex-wrap:wrap}
 button{background:var(--busy);color:var(--onaccent);border:0;border-radius:5px;
@@ -1008,6 +1019,9 @@ label.sw{display:flex;gap:7px;align-items:center;font-size:13px;margin:4px 0}
 #newbox .nbopts #neffort{flex:0 0 auto;width:auto}
 /* The new-session dialog (2026-11-22): where it will run, and any warning. */
 .popup .sbbox{width:min(600px,94vw)}
+/* Its questions (closing a session, a worktree action, a refused start)
+   sit in the middle of the window, where the eye already is (2026-11-29). */
+#spawnbox{align-items:center;padding-top:0}
 #spawnbox .sbbody{padding:6px 14px;font-size:13px;line-height:1.45;overflow-y:auto}
 #spawnbox .sbbody p{margin:8px 0}
 #spawnbox .sbbody code{font-size:12px;word-break:break-all}

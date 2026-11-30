@@ -376,9 +376,12 @@ function meterHtml(u, opts){
 // What an idle session is still waiting on, in words: "waiting on 1 shell ·
 // 1 monitor". `tasks` is the dispatcher's count by kind.
 const TASK_WORDS = {shells: ["shell", "shells"], monitors: ["monitor", "monitors"],
-                    agents: ["subagent", "subagents"], wakeups: ["wakeup", "wakeups"]};
+                    agents: ["subagent", "subagents"], wakeups: ["wakeup", "wakeups"],
+                    // What only Claude Code's Stop hook reports (MCP tasks,
+                    // workflows); the task list names each (other_tasks).
+                    other: ["other task", "other tasks"]};
 function tasksLabel(s){
-  const t = s.tasks || (s.background_tasks ? {shells: s.background_tasks} : {});
+  const t = s.tasks || {};
   const parts = Object.keys(TASK_WORDS).filter(k => t[k] > 0)
     .map(k => t[k] + " " + TASK_WORDS[k][t[k] === 1 ? 0 : 1]);
   return parts.length ? "waiting on " + parts.join(" \u00b7 ") : "waiting on tasks";
@@ -412,8 +415,10 @@ function stateOf(s){
   if (RUNNING[s.status] || s.state === "working")
     return ["d-busy", RUNNING[s.status] || "working"];
   // Idle between turns but something it started is still going: it will
-  // come back by itself, so it does not need you.
-  if (s.status === "idle" && (s.waiting_tasks || s.background_tasks)) return ["d-idle", tasksLabel(s)];
+  // come back by itself, so it does not need you. `waiting_tasks` is the
+  // dispatcher's whole count (registry.pending_tasks, background shells
+  // included); every row it sends has been through it.
+  if (s.status === "idle" && s.waiting_tasks) return ["d-idle", tasksLabel(s)];
   if (s.status === "idle") return ["d-ready", "ready"];
   return ["d-done", s.status || "unknown"];
 }

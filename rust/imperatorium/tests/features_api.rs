@@ -273,8 +273,8 @@ fn features_what_the_stop_hook_lists_holds_waiting_for_you_back() {
     // Claude Code's Stop input names its own in-flight work and crons; the
     // transcript and the process list here show none of it.
     let fx = Fx::start("stopwaits", vec![], scaled(), &[]);
-    let (bg, cron, none) = (sid(21), sid(22), sid(23));
-    for s in [&bg, &cron, &none] {
+    let (bg, cron, none, watch, mate) = (sid(21), sid(22), sid(23), sid(24), sid(25));
+    for s in [&bg, &cron, &none, &watch, &mate] {
         fx.record(s, json!({"status": "idle"}));
         fx.session_start(s, None, None);
     }
@@ -286,18 +286,41 @@ fn features_what_the_stop_hook_lists_holds_waiting_for_you_back() {
                       "server": "s", "tool": "t"}]), json!([]));
     stop(&cron, json!([]), json!([{"id": "c1", "schedule": "*/5 * * * *", "recurring": true, "prompt": "check"}]));
     stop(&none, json!([]), json!([]));
+    // The live subscription Claude Code arms on a published artifact: listed
+    // as a running monitor, but nothing to wait on (2026-11-28).
+    stop(&watch, json!([{"id": "w1", "type": "monitor", "status": "running",
+                         "description": "live updates for artifact https://claude.ai/artifact/abc (auto-armed on publish)"}]),
+         json!([]));
+    // A named agent: Claude Code lists it as a running teammate for the life
+    // of the session; the transcript (none here) says whether it is at work.
+    stop(&mate, json!([{"id": "t1", "type": "teammate", "status": "running", "description": "Build a table"}]),
+         json!([]));
 
     let raised = |sid: &str| fx.events().iter().filter(|ev| ev["kind"] == "idle_prompt" && ev["session_id"] == sid).count();
     wait_until(Duration::from_secs(60), || (raised(&none) >= 1).then_some(())).expect("nothing listed: waiting for you");
+    wait_until(Duration::from_secs(60), || (raised(&watch) >= 1).then_some(())).expect("an artifact watch: waiting for you");
+    wait_until(Duration::from_secs(60), || (raised(&mate) >= 1).then_some(())).expect("an idle teammate: waiting for you");
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(raised(&bg), 0, "an MCP task is still running");
     assert_eq!(raised(&cron), 0, "a cron starts the next turn");
     let row = fx.row(&bg).unwrap();
     assert_eq!(row["attention"], false, "{row}");
     assert_eq!((row["waiting_tasks"].clone(), row["tasks"].clone()), (json!(1), json!({"other": 1})), "{row}");
+    // Named for the window, which has no other way to list it, and the
+    // window reads in_progress rather than keeping its own copy of the rule.
+    assert_eq!(row["other_tasks"], json!([{"id": "t1", "type": "MCP task", "description": "export"}]), "{row}");
+    assert_eq!(row["in_progress"], true, "{row}");
     let row = fx.row(&cron).unwrap();
     assert_eq!((row["attention"].clone(), row["tasks"].clone()), (json!(false), json!({"wakeups": 1})), "{row}");
     assert_eq!(fx.row(&none).unwrap()["attention"], true);
+    assert_eq!(fx.row(&none).unwrap()["in_progress"], false);
+    let row = fx.row(&watch).unwrap();
+    assert_eq!(row["attention"], true, "{row}");
+    assert!(row.get("tasks").is_none_or(Value::is_null), "{row}");
+    assert_eq!(row["artifact_watches"], json!([{"id": "w1", "url": "https://claude.ai/artifact/abc"}]), "{row}");
+    let row = fx.row(&mate).unwrap();
+    assert_eq!(row["attention"], true, "{row}");
+    assert!(row.get("tasks").is_none_or(Value::is_null), "{row}");
     // A resumed process has nothing in flight until its next Stop says so.
     fx.session_start(&bg, None, None);
     assert!(fx.row(&bg).unwrap().get("tasks").is_none_or(Value::is_null));

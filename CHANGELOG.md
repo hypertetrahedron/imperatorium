@@ -102,6 +102,15 @@ are optional.
 - The install scripts do their work in one function called on the last line, so
   a download that is cut short runs nothing.
 - `install.sh` says that macOS builds are experimental.
+- The question before closing a working session, removing an idle one or a
+  worktree action is the window's own dialog, in the middle of the window,
+  instead of the browser's box at its top. Its buttons say what they do.
+- The prompt box is made taller from its top edge: drag the line above it up
+  and the chat gives up the room. Double-click the line to put it back.
+- The folded status line under Send names the session's model and permission
+  mode.
+- An open session tile lists artifact watches under a folded Watches line of
+  their own, shown only while there are any, instead of among its tasks.
 
 ### Fixed
 
@@ -123,6 +132,10 @@ are optional.
 - A background job that Claude Code shut down while it was waiting on you now
   says "resume to answer" instead of "waiting for you", since its Resume button
   is the way to answer it.
+- A session whose only open items were artifact watches, or named agents that
+  had finished, no longer shows "waiting on tasks": it shows as complete and
+  says it is waiting for you. Work only Claude Code's Stop hook reports (an
+  MCP task, say) is now named on the tile instead of a bare "tasks".
 
 ### Security
 
@@ -138,6 +151,10 @@ are optional.
   option to ssh or docker) is left out, wherever the configuration came from.
 - The install scripts refuse a release URL override that is not https, unless
   it points at this machine.
+- Release signatures are checked with ed25519-dalek 3 (curve25519-dalek
+  5.1.0), for RUSTSEC-2026-0620. Builds were not affected: the bug is in the
+  AVX-512 backend, which a stable compiler does not build into 4.1.3. A
+  manifest signed before the change still verifies.
 
 ### Breaking
 

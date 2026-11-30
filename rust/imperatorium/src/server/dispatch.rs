@@ -1536,10 +1536,7 @@ pub(super) fn background_only(row: &Row, mod_state: Option<&Map<String, Value>>)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .find(|t| {
-            t.get("type").and_then(Value::as_str) == Some("shell")
-                && t.get("status").and_then(Value::as_str).is_none_or(|s| s == "running")
-        })
+        .find(|t| t.get("type").and_then(Value::as_str) == Some("shell") && registry::awaited_at_stop(t))
         .and_then(|t| t.get("id").cloned())
         .filter(|id| truthy(Some(id)));
     Some(shell.unwrap_or_else(|| json!("processes")))

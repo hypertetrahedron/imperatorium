@@ -117,6 +117,73 @@ describe("TileTasks", () => {
     assert.equal(empty, "none running");
   });
 
+  it("an artifact watch is listed, not counted as running", () => {
+    // 2026-11-28: Claude Code's live subscription on a published artifact
+    // read as "waiting on 1 monitor".
+    const got = runJs(cat(
+      "const esc = x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\"/g, '&quot;');",
+      "let taskView = null, idleOpen = false, doneOpen = false;",
+      between(SCRIPT, "function taskRow(", "// -- hook errors"),
+      "const l = taskList({status: 'idle', artifact_watches: [{id: 's7', url: 'https://claude.ai/artifact/abc'}]}, []);",
+      "let watchesOpen = true;",
+      between(SCRIPT, "function watchesHtml(", "// Pure: the open tile's MCP Line"),
+      "process.stdout.write(JSON.stringify([l.running.length, l.extra.length, l.watches.map(t => [t.kind, t.label]),",
+      " taskSummary(l.running), taskItems(l, 100), watchesHtml(l.watches, 100), watchesHtml([], 100)]));"));
+    const [running, extra, watches, summary, items, html, none] = got;
+    assert.equal(running, 0);
+    // Not among the tasks: under a Watches line of its own (2026-11-28).
+    assert.equal(extra, 0);
+    assert.equal(items, "");
+    assert.deepEqual(watches, [["watch", "https://claude.ai/artifact/abc"]]);
+    assert.equal(summary, "none running");
+    assertIn("Watches · 1", html);
+    assertIn("data-watches-toggle", html);
+    // It opens the artifact, not the task view (it has no output to show).
+    assertIn('data-watch="https://claude.ai/artifact/abc"', html);
+    assertNotIn("data-task=", html);
+    // No watches, no line.
+    assert.equal(none, "");
+  });
+
+  it("the Watches line is drawn only while there are watches", () => {
+    const draw = (watches) => evalJson(cat(ESC, "\n",
+      "const RUNNING = {busy: 1, shell: 1}; const age = () => '';\n",
+      "const localStorage = {getItem: () => null, setItem() {}};\n",
+      "const box = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
+      "const mcpl = {dataset: {}, innerHTML: ''};\n",
+      "const wt = {open: null, classList: {toggle(c, on) { wt.open = on; }}, dataset: {}, innerHTML: ''};\n",
+      "const document = {querySelector: q => q.includes('mcpl') ? mcpl : q.includes('.wt') ? wt : box};\n",
+      "let selected = 'a', procFor = 'a', procTasks = [];\n",
+      "const current = () => ({status: 'idle', artifact_watches: ", j(watches), "});\n",
+      between(SCRIPT, "let tasksOpen = false", "const taskShown"),
+      "\nwatchesOpen = true; drawTileTasks(); process.stdout.write(JSON.stringify([wt.innerHTML, wt.open, box.innerHTML]));"));
+    const [html, open, tasks] = draw([{ id: "s1", url: "https://claude.ai/artifact/a" },
+                                      { id: "s2", url: "https://claude.ai/artifact/b" }]);
+    assertIn("Watches · 2", html);
+    assertLess(html.indexOf("artifact/a"), html.indexOf("artifact/b"));
+    assert.equal(open, true);
+    assertNotIn("artifact/a", tasks);
+    assert.equal(draw([])[0], "");
+    assertIn('<div class="tk"></div><div class="wt"></div>', SCRIPT);
+    assertIn(".s .wt:empty{display:none}", CSS);
+  });
+
+  it("work only the Stop hook reports is named and counted", () => {
+    // 2026-11-28: an MCP task was counted ("waiting on tasks") but never listed.
+    const got = runJs(cat(
+      "const esc = x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\"/g, '&quot;');",
+      "let taskView = null, idleOpen = false, doneOpen = false;",
+      between(SCRIPT, "function taskRow(", "// -- hook errors"),
+      "const l = taskList({status: 'idle', other_tasks: [{id: 'm1', type: 'MCP task', description: 'export'}]}, []);",
+      "process.stdout.write(JSON.stringify([l.running.map(t => [t.kind, t.label]), taskSummary(l.running), taskItems(l, 100)]));"));
+    const [running, summary, html] = got;
+    assert.deepEqual(running, [["other", "MCP task · export"]]);
+    assert.equal(summary, "1 task");
+    assertIn("MCP task · export", html);
+    // It has no output to open.
+    assertNotIn("data-task=", html);
+  });
+
   it("only processes is not none running", () => {
     const got = runJs(cat(
       "const l = taskList({status: 'idle', work: {processes: 1}}, []);",
@@ -140,7 +207,8 @@ describe("TileTasks", () => {
       "const localStorage = {getItem: () => null, setItem() {}};\n",
       "const box = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
       "const mcpl = {dataset: {}, innerHTML: ''};\n",
-      "const document = {querySelector: q => q.includes('mcpl') ? mcpl : box};\n",
+      "const wt = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
+      "const document = {querySelector: q => q.includes('mcpl') ? mcpl : q.includes('.wt') ? wt : box};\n",
       "let selected = 'a', procFor = 'a', procTasks = ", j(tasks), ";\n",
       "const current = () => ({status: 'idle'});\n",
       between(SCRIPT, "let tasksOpen = false", "const taskShown"),
@@ -262,11 +330,12 @@ describe("ReviewedTests", () => {
   });
 
   it("work in progress is not reviewed", () => {
-    for (const busy of ['row.status = "busy"', 'row.status = "shell"', 'row.status = "waiting"',
-                        "row.waiting_tasks = 2", 'row.state = "blocked"',
-                        'pendingNow = [{session_id: "a"}]']) {
+    // The dispatcher says (registry.in_progress, sent as `in_progress`);
+    // the window adds only the permission card it is showing.
+    for (const busy of ["row.in_progress = true", 'pendingNow = [{session_id: "a"}]']) {
       assert.deepEqual(reviewedRun(busy + "; touched();"), [], busy);
     }
+    assertNotIn('["busy", "shell", "waiting"].includes', SCRIPT);
   });
 });
 

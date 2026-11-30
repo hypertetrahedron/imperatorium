@@ -279,21 +279,13 @@ impl Shared {
         if row.get("status").and_then(Value::as_str) != Some("idle") {
             return false;
         }
-        // What Claude Code itself listed at that Stop: work still in flight,
-        // or a cron or wakeup that will start the next turn by itself.
-        let listed = |k: &str| rec.get(k).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-        if listed("stop_background_tasks") || listed("stop_crons") {
-            return false;
-        }
-        // Background work holds idle_prompt back; a pending wakeup is not
+        // Background work holds idle_prompt back: what Claude Code listed at
+        // that Stop and what the transcript shows, merged by pending_tasks,
+        // the same count the window shows. A pending wakeup or cron is not
         // work, but the session will take its next turn by itself.
-        let work = row.get("work").cloned().unwrap_or(json!({}));
-        let busy = |k: &str| work.get(k).is_some_and(|v| truthy(Some(v)));
         if registry::still_running(&row, Some(&json!("idle_prompt")))
             || truthy(row.get("shell_processes"))
-            || ["agents", "shells", "monitors", "wakeups"]
-                .iter()
-                .any(|k| busy(k))
+            || !registry::pending_tasks(&row).is_empty()
         {
             return false;
         }

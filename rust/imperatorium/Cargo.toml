@@ -20,7 +20,7 @@ sha1 = "0.10"
 sha2 = "0.10"
 # Release manifests are signed (Ed25519) and checked before an update
 # installs anything; pure Rust, so the musl host builds need no C compiler.
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 base64 = "0.22"
 # Python dict order, deletions included (sessionstat).
 indexmap = "2"

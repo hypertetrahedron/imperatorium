@@ -110,6 +110,21 @@ mod tests {
         assert!(verify_with(body, &B64.encode([0u8; 64]), &[public]).is_err());
     }
 
+    /// A manifest a release actually shipped, signed by the release workflow
+    /// with the ed25519-dalek of its day (2.x): later versions of the crate
+    /// (3.x since RUSTSEC-2026-0620) must still accept it, or every
+    /// installed binary would refuse its next update.
+    #[test]
+    fn a_published_manifest_still_verifies() {
+        let body = include_bytes!("../tests/fixtures/release/manifest-0.4.0-preview.5.json");
+        let sig = include_str!("../tests/fixtures/release/manifest-0.4.0-preview.5.json.sig");
+        let keys: Vec<String> = RELEASE_KEYS.iter().map(|k| k.to_string()).collect();
+        assert!(verify_with(body, sig.trim(), &keys).is_ok());
+        let mut changed = body.to_vec();
+        changed[10] ^= 1;
+        assert!(verify_with(&changed, sig.trim(), &keys).is_err());
+    }
+
     #[test]
     fn embedded_keys_are_keys() {
         for k in RELEASE_KEYS {

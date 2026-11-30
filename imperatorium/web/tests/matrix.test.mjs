@@ -71,7 +71,8 @@ describe("ChatMatrix", () => {
       " tileBody({status: 'busy', replies: [], work: w}),",
       " tileBody({status: 'busy', replies: [], work: {shells: 0, processes: 0}}),",
       " tileBody({status: 'idle', replies: [], work: w}),",
-      " tileBody({status: 'idle', background_tasks: 1, replies: [], work: {shells: 1}}),",
+      // As the dispatcher sends it: classify counts background_tasks as shells.
+      " tileBody({status: 'idle', background_tasks: 1, tasks: {shells: 1}, waiting_tasks: 1, replies: [], work: {shells: 1}}),",
       " tileBody({status: 'busy', replies: [], work: w, current: {kind: 'tool', name: 'Bash'}}),",
       "]));"));
     const [busy, nothing, idle, background, tool] = got;
