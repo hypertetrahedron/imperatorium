@@ -30,19 +30,20 @@
 macOS and Linux) and git. Claude Code 2.1.287 or later adds the Imperatorium mod.</p>
 
 <h2>Install</h2>
-<p>The script downloads the binary for your machine from the latest release, checks its
+<p>The script downloads the binary for your machine from the newest preview, checks its
 SHA-256 against the release's signed manifest, and runs <code>imperatorium install</code>.</p>
 <pre><code># Windows (PowerShell)
-irm https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.ps1 | iex
+$env:IMPERATORIUM_CHANNEL='preview'; irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 | iex
 
 # Windows, when PowerShell's policy blocks that (cmd.exe)
-curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.cmd && install.cmd
+curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.cmd && set &quot;IMPERATORIUM_CHANNEL=preview&quot; && install.cmd
 
 # Linux / macOS
-curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.sh | sh</code></pre>
+curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh | IMPERATORIUM_CHANNEL=preview sh</code></pre>
 <p>Prefer to read it first? Each script is short. Download it, read it, then run it with
-<code>--dry-run</code> to see what would change without changing anything. Set
-<code>IMPERATORIUM_CHANNEL=preview</code> for the preview channel.</p>
+<code>--dry-run</code> to see what would change without changing anything. Until 0.4.0 is
+released these take the preview channel (<code>IMPERATORIUM_CHANNEL=preview</code>), the only
+builds published so far; after it, the links become <code>releases/latest/download/…</code>.</p>
 <p><code>imperatorium install</code> asks where your projects live and which extras you want
 (dictation, Stream Deck, auto-approval, the mod, phone push, the hotkey, start at logon).
 It writes your config, adds its hooks to <code>~/.claude/settings.json</code> (backing it up

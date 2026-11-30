@@ -35,22 +35,24 @@ socket; this one still works that way when the mod is not installed.
 including other machines.
 
 **From nothing** - the install script downloads the binary for this machine
-from the latest release, checks its SHA-256 against the release's manifest,
+from the newest preview, checks its SHA-256 against the release's manifest,
 puts it in `%LOCALAPPDATA%\Programs\imperatorium` (`~/.local/bin` elsewhere)
 and runs `imperatorium install`:
 
 ```
 # Windows (PowerShell)
-irm https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.ps1 | iex
+$env:IMPERATORIUM_CHANNEL='preview'; irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 | iex
 
 # Windows, when PowerShell's policy blocks that (cmd.exe)
-curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.cmd && install.cmd
+curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.cmd && set "IMPERATORIUM_CHANNEL=preview" && install.cmd
 
 # Linux / macOS
-curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh | IMPERATORIUM_CHANNEL=preview sh
 ```
 
-`IMPERATORIUM_CHANNEL=preview` takes the preview channel instead of stable.
+Until 0.4.0 is released these take the preview channel
+(`IMPERATORIUM_CHANNEL=preview`), the only builds published so far; once it
+is, the links become `releases/latest/download/...` and the stable channel.
 `IMPERATORIUM_VERSION=0.4.0` (or `-Version 0.4.0` to `install.ps1`) installs
 that release exactly, for reproducible installs or to go back to one that
 worked.
@@ -61,14 +63,14 @@ anything:
 
 ```
 # Windows (PowerShell)
-irm https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.ps1 -OutFile install.ps1
+irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 -OutFile install.ps1
 notepad install.ps1
-powershell -ExecutionPolicy Bypass -File .\install.ps1 --dry-run
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Channel preview --dry-run
 
 # Linux / macOS
-curl -fsSLO https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.sh
+curl -fsSLO https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh
 less install.sh
-sh install.sh --dry-run
+IMPERATORIUM_CHANNEL=preview sh install.sh --dry-run
 ```
 
 macOS builds are experimental: CI builds them, but they have not been tested
