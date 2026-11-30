@@ -151,6 +151,10 @@ are optional.
   option to ssh or docker) is left out, wherever the configuration came from.
 - The install scripts refuse a release URL override that is not https, unless
   it points at this machine.
+- Release signatures are checked with ed25519-dalek 3 (curve25519-dalek
+  5.1.0), for RUSTSEC-2026-0620. Builds were not affected: the bug is in the
+  AVX-512 backend, which a stable compiler does not build into 4.1.3. A
+  manifest signed before the change still verifies.
 
 ### Breaking
 

@@ -1,0 +1,37 @@
+{
+  "version": "0.4.0-preview.5",
+  "channel": "preview",
+  "assets": {
+    "x86_64-pc-windows-msvc": {
+      "file": "imperatorium-x86_64-pc-windows-msvc.exe",
+      "sha256": "7a0b49082b53445c3d801474fda20cfb1bf2dc3dca6dca117180042be5ace6ff",
+      "size": 12386664
+    },
+    "voice-x86_64-pc-windows-msvc": {
+      "file": "imperatorium-voice-x86_64-pc-windows-msvc.exe",
+      "sha256": "026bc0cac5b0a9cc1a09092153ca2543e88e421b07034427625c7a6c16e387a6",
+      "size": 57506152
+    },
+    "x86_64-unknown-linux-musl": {
+      "file": "imperatorium-x86_64-unknown-linux-musl",
+      "sha256": "2a229ac9c4b8ff21af9706990847866be085193d21d361c45573569c8644eab5",
+      "size": 8224120
+    },
+    "aarch64-unknown-linux-musl": {
+      "file": "imperatorium-aarch64-unknown-linux-musl",
+      "sha256": "c1ea779f4d60c710b0a93d0bc28f16c53a09a066c6fdb28832bcd209d898e463",
+      "size": 6754792
+    },
+    "aarch64-apple-darwin": {
+      "file": "imperatorium-aarch64-apple-darwin",
+      "sha256": "6077bf0cb7f5b798bf039e3f65711c39d2461d4673843d9b449fb54487e57d2c",
+      "size": 8202944
+    },
+    "x86_64-apple-darwin": {
+      "file": "imperatorium-x86_64-apple-darwin",
+      "sha256": "854d11185efbb7c442026c0080ea1bc87dae698b75204a914e58591818e984eb",
+      "size": 9135912
+    }
+  },
+  "notes": "Imperatorium 0.4.0-preview.5: remote machines from Settings, hardening, and previews by hand.\n\n- Settings > Remote machines adds a machine and tests its connection. A host that stops answering keeps its sessions listed, marked \"not answering\", with Retry now.\n- Settings > Updates: the daily check and the badge offer releases only; Check for a preview finds a preview build and installs it when you ask.\n- The queue can move prompts earlier or later; History has filters.\n- Auto-approval now asks about chained commands it used to pass (a lone `&`, `NAME=value` prefixes, PowerShell `(...)`), and the window's pages carry a Content-Security-Policy.\n- Fewer background runs: the Changes tab runs one git per refresh and none while the window is hidden; git and gh run without Git for Windows' wrapper or scoop shims.\n- A finished session stays \"complete\" through idle compaction; a background job that needs you says \"resume to answer\".\n\nThis is a preview: expect rough edges, and report what you find."
+}
