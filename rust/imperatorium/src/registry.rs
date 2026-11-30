@@ -110,7 +110,85 @@ pub const COMPLETE: &str = "complete";
 /// Work only the Stop hook reports: MCP tasks, workflows and kinds to come.
 pub const OTHER_TASKS: &str = "other";
 
-/// registry.pending_tasks: {kind: count} of what an idle session has going.
+/// What Claude Code names the live subscription it arms on an artifact the
+/// session publishes: `live updates for artifact <url> (<how>)`.
+const ARTIFACT_WATCH: &str = "live updates for artifact ";
+
+/// A Stop hook task that is an artifact watch: Claude Code lists it as a
+/// running monitor, but it is a passive subscription that lasts as long as
+/// the session and does no work, so nothing waits on it (2026-11-28: a
+/// session showed "waiting on 1 monitor" for hours, and was never flagged as
+/// waiting for you).
+pub fn is_artifact_watch(task: &Value) -> bool {
+    task.get("type").and_then(Value::as_str) == Some("monitor")
+        && task.get("description").and_then(Value::as_str).is_some_and(|d| d.starts_with(ARTIFACT_WATCH))
+}
+
+/// What the last Stop hook listed in `background_tasks`.
+fn stop_tasks(row: &Row) -> impl Iterator<Item = &Value> {
+    row.get("stop_background_tasks").and_then(Value::as_array).into_iter().flatten()
+}
+
+/// A Stop hook task that has not ended. Claude Code can list one it has
+/// seen finish (imperatorium-c9, 2026-11-24: a completed shell beside a
+/// running one); an unknown status is taken as still going.
+fn live_at_stop(task: &Value) -> bool {
+    !matches!(task.get("status").and_then(Value::as_str), Some("completed" | "failed" | "killed" | "stopped"))
+}
+
+/// The artifact watches the last Stop hook listed, as {id, url}.
+pub fn artifact_watches(row: &Row) -> Vec<Value> {
+    stop_tasks(row)
+        .filter(|t| is_artifact_watch(t) && live_at_stop(t))
+        .map(|t| {
+            let d = t.get("description").and_then(Value::as_str).unwrap_or("");
+            let url = d[ARTIFACT_WATCH.len()..].split_whitespace().next().unwrap_or("");
+            json!({"id": t.get("id").cloned().unwrap_or(Value::Null), "url": url})
+        })
+        .collect()
+}
+
+/// Whether a Stop hook task counts as work the session waits on: one still
+/// going that is not an artifact watch, and not a teammate. Claude Code
+/// lists every named agent as a running `teammate` for the life of the
+/// session, finished or not (2026-11-28: game-audio-analysis-a5 showed
+/// "waiting on tasks" for two idle ones). The transcript already tells a
+/// working teammate from an idle one (`work.agents` counts only the
+/// working), so it is left to that. The one rule for these lists: the
+/// dispatcher's "is a turn running" check (dispatch::background_only) uses
+/// it too.
+pub fn awaited_at_stop(task: &Value) -> bool {
+    live_at_stop(task) && !is_artifact_watch(task) && task.get("type").and_then(Value::as_str) != Some("teammate")
+}
+
+/// The kind a Stop hook task is counted under: one of TASK_KINDS, or
+/// OTHER_TASKS for what only the Stop hook sees.
+fn stop_kind(task: &Value) -> &'static str {
+    match task.get("type").and_then(Value::as_str) {
+        Some("shell") => "shells",
+        Some("monitor") => "monitors",
+        Some("subagent") => "agents",
+        _ => OTHER_TASKS,
+    }
+}
+
+/// The work only the Stop hook reports (MCP tasks, workflows), as {id, type,
+/// description}: the transcript has no entry for it, so this is the only way
+/// the window can name it.
+pub fn other_tasks(row: &Row) -> Vec<Value> {
+    stop_tasks(row)
+        .filter(|t| awaited_at_stop(t) && stop_kind(t) == OTHER_TASKS)
+        .map(|t| {
+            json!({"id": t.get("id").cloned().unwrap_or(Value::Null),
+                   "type": t.get("type").cloned().unwrap_or(Value::Null),
+                   "description": t.get("description").cloned().unwrap_or(Value::Null)})
+        })
+        .collect()
+}
+
+/// registry.pending_tasks: {kind: count} of what an idle session has going:
+/// the one answer to "is anything still running" (the Stop hook's idle check
+/// asks it too). What the Stop hook lists counts only by `awaited_at_stop`.
 pub fn pending_tasks(row: &Row) -> Map<String, Value> {
     let count = |v: Option<&Value>| match v {
         Some(Value::Array(a)) => a.len() as u64,
@@ -126,15 +204,8 @@ pub fn pending_tasks(row: &Row) -> Map<String, Value> {
         let n = listed.get(k).and_then(Value::as_u64).unwrap_or(0);
         listed.insert(k.into(), json!(n + 1));
     };
-    if let Some(tasks) = row.get("stop_background_tasks").and_then(Value::as_array) {
-        for t in tasks {
-            add(match t.get("type").and_then(Value::as_str) {
-                Some("shell") => "shells",
-                Some("monitor") => "monitors",
-                Some("subagent") => "agents",
-                _ => OTHER_TASKS,
-            });
-        }
+    for t in stop_tasks(row).filter(|t| awaited_at_stop(t)) {
+        add(stop_kind(t));
     }
     for _ in row.get("stop_crons").and_then(Value::as_array).into_iter().flatten() {
         add("wakeups");
@@ -156,6 +227,11 @@ pub fn pending_tasks(row: &Row) -> Map<String, Value> {
 /// ready (left as it is). See the Python for the reasons.
 pub fn classify(row: &mut Row) {
     let s = |row: &Row, k: &str| row.get(k).and_then(Value::as_str).map(str::to_owned);
+    for (k, v) in [("artifact_watches", artifact_watches(row)), ("other_tasks", other_tasks(row))] {
+        if !v.is_empty() {
+            row.insert(k.into(), Value::Array(v));
+        }
+    }
     if s(row, "status").as_deref() != Some("idle")
         || matches!(s(row, "state").as_deref(), Some("done" | "failed" | "stopped"))
     {
@@ -274,6 +350,64 @@ mod reviewed_tests {
                                "stop_background_tasks": [], "stop_crons": []}));
         classify(&mut r);
         assert_eq!(r["attention_kind"], json!("complete"));
+    }
+
+    #[test]
+    fn an_artifact_watch_is_not_a_task() {
+        let row = |v: Value| v.as_object().unwrap().clone();
+        // game-audio-analysis-5e as the dispatcher saw it, 2026-11-28.
+        let watch = json!({"id": "s7k6vst1r", "type": "monitor", "status": "running",
+            "description": "live updates for artifact https://claude.ai/artifact/1yb9t5Sck5C8dbU3Zch3qh (auto-armed on publish)"});
+        let mut r = row(json!({"status": "idle", "last_event": "Stop", "status_changed_at": 50.0,
+                               "work": {}, "stop_background_tasks": [watch.clone()]}));
+        classify(&mut r);
+        assert!(!r.contains_key("tasks") && !r.contains_key("waiting_tasks"), "{r:?}");
+        assert_eq!(r["attention_kind"], json!("complete"));
+        assert_eq!(r["artifact_watches"],
+                   json!([{"id": "s7k6vst1r", "url": "https://claude.ai/artifact/1yb9t5Sck5C8dbU3Zch3qh"}]));
+        assert!(!in_progress(&r));
+        // Beside real work it is still left out of the count.
+        let mut r = row(json!({"status": "idle", "work": {}, "stop_background_tasks": [
+            watch, {"id": "m1", "type": "monitor", "status": "running", "description": "tail build.log"}]}));
+        classify(&mut r);
+        assert_eq!((r["tasks"].clone(), r["waiting_tasks"].clone()), (json!({"monitors": 1}), json!(1)));
+        assert_eq!(r["artifact_watches"].as_array().unwrap().len(), 1);
+        // A monitor whose description only mentions an artifact is a monitor.
+        assert!(!is_artifact_watch(&json!({"type": "monitor", "description": "watch the artifact build"})));
+        assert!(!is_artifact_watch(&json!({"type": "shell", "description": "live updates for artifact x"})));
+    }
+
+    #[test]
+    fn a_teammate_is_counted_by_the_transcript_not_the_stop_hook() {
+        let row = |v: Value| v.as_object().unwrap().clone();
+        // game-audio-analysis-a5 as the dispatcher saw it, 2026-11-28: both
+        // teammates had sent idle_notification, so the transcript counts no
+        // agents, but the Stop hook still lists them as running.
+        let mates = json!([
+            {"id": "t96vstkez", "type": "teammate", "status": "running", "description": "Port Oodle Kraken decoder to Python"},
+            {"id": "t1q8yh1nd", "type": "teammate", "status": "running", "description": "Build WuWa character table"}]);
+        let mut r = row(json!({"status": "idle", "last_event": "Stop", "status_changed_at": 50.0,
+                               "work": {"agents": 0}, "stop_background_tasks": mates.clone()}));
+        classify(&mut r);
+        assert!(!r.contains_key("tasks") && !r.contains_key("waiting_tasks"), "{r:?}");
+        assert_eq!(r["attention_kind"], json!("complete"));
+        // A teammate at work is in the transcript's count (`mates` is moved
+        // below, so check the other kinds first).
+        let mut done = row(json!({"status": "idle", "last_event": "Stop", "work": {}, "stop_background_tasks": [
+            {"id": "b0", "type": "shell", "status": "completed"},
+            {"id": "w0", "type": "monitor", "status": "killed",
+             "description": "live updates for artifact https://claude.ai/artifact/x (auto-armed on publish)"},
+            {"id": "m1", "type": "MCP task", "status": "running", "description": "export"},
+            {"id": "m0", "type": "MCP task", "status": "failed", "description": "import"}]}));
+        classify(&mut done);
+        // Ended work is not waited on, nor listed; work only the Stop hook
+        // sees is counted and named.
+        assert_eq!(done["tasks"], json!({"other": 1}), "{done:?}");
+        assert_eq!(done["other_tasks"], json!([{"id": "m1", "type": "MCP task", "description": "export"}]));
+        assert!(!done.contains_key("artifact_watches"));
+        let mut r = row(json!({"status": "idle", "work": {"agents": 1}, "stop_background_tasks": mates}));
+        classify(&mut r);
+        assert_eq!(r["tasks"], json!({"agents": 1}));
     }
 
     #[test]

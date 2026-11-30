@@ -118,7 +118,8 @@ http://127.0.0.1:8792/         # or just open it
 ```
 
 Sessions down the left, the selected session's conversation in the middle, a
-prompt box underneath. Selecting a session shows what it actually said - text,
+prompt box underneath (drag the line above it up to give it the chat's
+room; double-click the line to put it back). Selecting a session shows what it actually said - text,
 tool calls, tool results - so you can see what a blocked session is blocked on
 instead of guessing from a status dot on another screen. What Claude writes
 is rendered as Markdown - bold and italic, inline code, links, headings,
@@ -161,7 +162,17 @@ the open tile ends in a folded **Tasks** line - `Tasks · 2 shells · 1
 subagent` - that lists what the session has going when clicked: the tool
 call in flight, background shells, Monitors, subagents (with the call each
 is in the middle of beneath it), scheduled wakeups (with when they fire),
-the processes its shells started, its MCP servers, and any hook failures.
+the processes its shells started, its MCP servers, any hook failures, and
+work only Claude Code's Stop hook reports (an MCP task, a workflow), named
+by its description. Beneath it, while the session has any, a folded
+**Watches** line - `Watches · 2` - lists each **artifact watch**: the live
+subscription Claude Code arms on an artifact the session publishes, so
+comments reach it. Claude Code reports a watch as a running monitor, but
+nothing waits on it: it is not counted as a task, it does not hold back
+*waiting for you*, and clicking it opens the artifact. A named subagent
+(a teammate) is counted only while it works: Claude Code keeps listing it
+as running after it has gone idle, and the session's transcript is what
+says which it is.
 What ended in the last half hour - with how it ended (done, failed, killed,
 stopped, timed out) - waits under its own folded **Recently completed (N)**
 row, so it never crowds the list until you open it. Click an item to see it
@@ -182,7 +193,8 @@ call jumps to itself in the chat instead. A click anywhere else on the
 tile, **Chat**, or Esc brings the chat back. Remote and container sessions
 list their tasks too, read on their own machine (processes are local only).
 
-Under the Send buttons, a status panel (click its line to fold it) shows the
+Under the Send buttons, a status panel (click its line to fold it; folded,
+the line still names the model and the permission mode) shows the
 selected session in more detail than its tile: subagents, backgrounded
 commands and Monitors still running, the shell processes under it, whether
 its prompt cache is still warm and for how long, context, cost and token

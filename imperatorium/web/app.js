@@ -60,16 +60,14 @@ const HERE_GROUP = "this machine";
 function groupOf(s){
   if (prefs.group === "folder") return projectOf(s);
   if (prefs.group === "host") return s.host || HERE_GROUP;
-  if (prefs.group === "state"){
-    if (s.attention) return s.attention_kind === "complete" ? "complete" : "needs you";
-    const dot = stateOf(s)[0];
-    if (dot === "d-busy") return "working";
-    if (dot === "d-idle") return "waiting on tasks";
-    return "quiet";
-  }
+  // The group is stateOf's answer, not a second reading of the row: a host
+  // that stopped answering is quiet here as it is on its tile.
+  if (prefs.group === "state") return STATE_GROUP[stateOf(s)[0]] || "quiet";
   return "";
 }
 const STATE_ORDER = ["needs you", "complete", "working", "waiting on tasks", "quiet"];
+const STATE_GROUP = {"d-attn": "needs you", "d-fail": "needs you", "d-comp": "complete",
+                     "d-busy": "working", "d-idle": "waiting on tasks"};
 
 function prBadge(pr){
   if (!pr) return "";
@@ -227,7 +225,7 @@ function tile(s, short, depth){
       // Pin and close sit in the open tile's top right corner (2026-11-16);
       // a closed tile has none.
       open && !s.provisional ? `<span class="acts">${acts}</span>` : ""}</div><div class="stl st-${dot}" title="${esc(label)}">${
-      esc(label)}</div>${lines}${details}${open && !s.provisional ? `<div class="mcpl"></div><div class="tk"></div>` : ""}
+      esc(label)}</div>${lines}${details}${open && !s.provisional ? `<div class="mcpl"></div><div class="tk"></div><div class="wt"></div>` : ""}
   </div>`;
 }
 
@@ -966,9 +964,10 @@ let logFresh = null;
 const reviewedSent = {};
 const TOUCH_MS = 1000;  // a scroll this soon after your input is still yours
 let touchedAt = 0, touchedKey = null;
+// The dispatcher's answer (registry.in_progress, sent as `in_progress`),
+// plus what only the window knows: a permission card it is showing.
 function inProgress(s){
-  return ["busy", "shell", "waiting"].includes(s.status) || s.state === "blocked" ||
-    !!s.waitingFor || (s.waiting_tasks || 0) > 0 ||
+  return !!s.in_progress ||
     pendingNow.some(p => p.session_id === key(s) || p.session_id === s.sessionId);
 }
 function touched(){
@@ -1094,6 +1093,9 @@ async function loadStatus(force){
   loadTimeline();
 }
 
+// The permission modes as the folded status line names them.
+const MODE_WORD = {default: "default mode", acceptEdits: "accept edits", plan: "plan mode", auto: "auto mode",
+  dontAsk: "don't ask", bypassPermissions: "bypass permissions"};
 // Pure: the panel's HTML for row `s` and its /api/session_status answer `d`.
 function statusHtml(s, d, now, folded){
   const st = d.stat || {}, u = s.usage || {}, have = !!d.stat;
@@ -1124,6 +1126,10 @@ function statusHtml(s, d, now, folded){
   if (sh.length) sum.push(plural(sh.length, "shell"));
   if (mo.length) sum.push(plural(mo.length, "monitor"));
   if (wk.length) sum.push(plural(wk.length, "wakeup"));
+  const aw = s.artifact_watches || [];
+  if (aw.length)
+    cell("artifact watches", String(aw.length), "artifacts Claude Code watches for comments and republishes " +
+      "(armed when the session published them); nothing waits on them\n" + aw.map(w => w.url).join("\n"));
   const c = st.cache;
   if (c && c.expires_at){
     const left = c.expires_at - now;
@@ -1155,8 +1161,12 @@ function statusHtml(s, d, now, folded){
       (sp && sp.tokens ? "\n(the whole session, subagents included)" : "\n(this session's transcript; subagents keep their own)"));
     cell("cached", `${kfmt(t.cache_read)} read · ${kfmt(t.cache_write)} written`);
   }
-  cell("model", u.model || st.model_id || "");
+  // The model and the permission mode close the folded line too (2026-11-29).
+  const model = shortModel(u.model || st.model_id || "");
+  cell("model", model);
   cell("mode", st.permission_mode || "", "permission mode");
+  if (model) sum.push(esc(model));
+  if (st.permission_mode) sum.push(esc(MODE_WORD[st.permission_mode] || st.permission_mode));
   if (st.prompts != null) cell("prompts", st.prompts + (st.turns ? ` · ${st.turns} turns` : ""));
   if (st.last_turn_ms) cell("last turn", span(st.last_turn_ms / 1000));
   if (st.started) cell("age", span(now - st.started));
@@ -1210,6 +1220,17 @@ function drawStatus(){
 // claude-lens's drawing, line for line (its context stack, turn ruler, cost per
 // turn, tool calls and subagent runs over one time axis), fed by
 // /api/timeline, which reads the same things out of the session's transcript.
+// A model id without its claude- prefix and date: the timeline's spelling,
+// and the status panel's (outside the timeline, so both reach it).
+const SHORT_MODEL = new Map();
+function shortModel(m) {
+  let s = SHORT_MODEL.get(m);
+  if (s === undefined) {
+    s = m.replace(/^claude-/, "").replace(/-\d{8}$/, "");
+    SHORT_MODEL.set(m, s);
+  }
+  return s;
+}
 const TLX = (() => {
 const fmtC = (n) => {                       // compact: 12.9K / 4.2M
   if (n == null) return "–";
@@ -2317,15 +2338,6 @@ function ctxLegend(points, spans, mode) {
   return box;
 }
 
-const SHORT_MODEL = new Map();
-function shortModel(m) {
-  let s = SHORT_MODEL.get(m);
-  if (s === undefined) {
-    s = m.replace(/^claude-/, "").replace(/-\d{8}$/, "");
-    SHORT_MODEL.set(m, s);
-  }
-  return s;
-}
 
   /* claude-lens's drawTimeline, for one panel: sized to the panel, scrolled
      sideways past twelve hours of drawn time, and - the first time a session
@@ -2443,7 +2455,7 @@ let remoteAskedAt = 0;
 function procsDue(s, same, shown, tick){
   if (!same || shown) return true;
   const t = (s && (s.tasks || {})) || {};
-  const busy = Object.values(t).some(n => n > 0) || (s && (s.background_tasks || s.status === "busy"));
+  const busy = Object.values(t).some(n => n > 0) || (s && s.status === "busy");
   return !!busy || tick % 4 === 0;
 }
 async function loadProcs(){
@@ -2479,24 +2491,27 @@ function drawProcs(){
 // Teammates waiting for a message fold under their own "Idle Agents" row,
 // between what runs and what ended; one that takes up work again is back
 // among the running rows on the next poll.
-let tasksOpen = false, doneOpen = false, idleOpen = false, taskView = null, taskLast = null, tvShown = "";
+let tasksOpen = false, doneOpen = false, idleOpen = false, watchesOpen = false, taskView = null, taskLast = null, tvShown = "";
 try {
   tasksOpen = localStorage.getItem("imperatorium.tasksOpen") === "1";
   doneOpen = localStorage.getItem("imperatorium.doneOpen") === "1";
   idleOpen = localStorage.getItem("imperatorium.idleOpen") === "1";
+  watchesOpen = localStorage.getItem("imperatorium.watchesOpen") === "1";
 } catch (e) {}
 const TASK_MARK = {tool: "tool", shell: "$", monitor: "mon", agent: "agent", wakeup: "wake",
-                   process: "proc", mcp: "mcp", hooks: "hook"};
+                   process: "proc", mcp: "mcp", hooks: "hook", watch: "watch", other: "task"};
 const TASK_KINDS_SAID = [["tool", "tool call"], ["shell", "shell"], ["monitor", "monitor"],
                          ["agent", "subagent"], ["wakeup", "wakeup"], ["process", "process"]];
 const LIVE_KINDS = new Set(["shell", "monitor", "agent", "wakeup"]);
 
-// Pure: {running, idle, done, extra, mcp} for row `s`, given what
+// Pure: {running, idle, done, extra, watches, mcp} for row `s`, given what
 // /api/awaited said. `idle` is teammates waiting for a message; `extra` is
-// what describes the session rather than runs in it; `mcp` (its MCP servers)
-// is drawn apart from the Task List, as a line of the tile's own summary.
+// what describes the session rather than runs in it; `watches` are its
+// artifact watches, drawn under a Watches line of their own; `mcp` (its MCP
+// servers) is drawn apart from the Task List, as a line of the tile's own
+// summary.
 function taskList(s, tasks){
-  const out = {running: [], idle: [], done: [], extra: [], mcp: null};
+  const out = {running: [], idle: [], done: [], extra: [], watches: [], mcp: null};
   if (!s) return out;
   if (s.doing && (RUNNING[s.status] || s.state === "working"))
     out.running.push({id: "tool", kind: "tool", label: s.doing, started: s.doing_since});
@@ -2510,6 +2525,18 @@ function taskList(s, tasks){
   const n = (s.work || {}).processes || 0;
   if (n) out.running.push({id: "processes", kind: "process", count: n,
                            label: n + (n === 1 ? " process" : " processes") + " started by its shells"});
+  // Work only Claude Code's Stop hook reports (an MCP task, a workflow): it
+  // counts as running (the dispatcher waits on it), but the transcript has
+  // no output for it to show (2026-11-28: it was counted and never named).
+  for (const t of s.other_tasks || [])
+    out.running.push({id: "other:" + t.id, kind: "other",
+                      label: [t.type, t.description].filter(Boolean).join(" · ") || "a task"});
+  // The live subscription Claude Code arms on an artifact the session
+  // published: it describes the session (comments reach it) rather than runs
+  // in it, so it is not counted as running (2026-11-28: it read as a monitor).
+  for (const w of s.artifact_watches || [])
+    out.watches.push({id: "watch:" + (w.id || w.url), kind: "watch", url: w.url,
+                      label: w.url || "an artifact"});
   return out;
 }
 // Pure: "2 shells · 1 subagent · 3 processes", or "none running". Every row
@@ -2546,7 +2573,20 @@ function foldIdle(open){
   try { localStorage.setItem("imperatorium.idleOpen", open ? "1" : "0"); } catch (e) {}
   drawTileTasks();
 }
+function foldWatches(open){
+  watchesOpen = open;
+  try { localStorage.setItem("imperatorium.watchesOpen", open ? "1" : "0"); } catch (e) {}
+  drawTileTasks();
+}
 function taskRow(t, now, sub, running){
+  if (t.kind === "watch")
+    return `<div class="tki" data-watch="${esc(t.url || "")}" title="${
+      esc("Claude Code watches this artifact for comments and republishes, and tells the session; nothing waits on it. Click to open it.")
+    }"><span class=k>${TASK_MARK.watch}</span><span class=l>${esc(t.label)}</span><span class=a></span></div>`;
+  if (t.kind === "other")
+    return `<div class="tki run nolink" title="${
+      esc("Claude Code reports this task at the end of a turn; it has no output here to show")
+    }"><span class=k>${TASK_MARK.other}</span><span class=l>${esc(t.label)}</span><span class=a></span></div>`;
   const on = (taskView && taskView.id === t.id ? " on" : "") +
     (running && t.kind !== "wakeup" ? " run" : "") + (t.idle ? " idle" : "");
   const live = !t.done && t.mtime && now - t.mtime < 5;
@@ -2709,11 +2749,28 @@ function drawTileTasks(){
     }</div><div class=tkl>${items}</div>`;
   box.classList.toggle("open", tasksOpen);
   if (box.dataset.sig !== html){ box.innerHTML = html; box.dataset.sig = html; }
+  const wbox = document.querySelector("#sessions .s.on .wt");
+  if (wbox){
+    const w = watchesHtml(l.watches, now);
+    wbox.classList.toggle("open", watchesOpen);
+    if (wbox.dataset.sig !== w){ wbox.innerHTML = w; wbox.dataset.sig = w; }
+  }
   const line = document.querySelector("#sessions .s.on .mcpl");
   if (line){
     const m = mcpLine(l.mcp);
     if (line.dataset.sig !== m){ line.innerHTML = m; line.dataset.sig = m; }
   }
+}
+// Pure: the open tile's Watches line, folded like Tasks: the artifacts Claude
+// Code watches for this session (comments and republishes reach it). "" when
+// there are none, so the line is only there while a watch runs (2026-11-28,
+// user request: watches had no place of their own on the tile).
+function watchesHtml(watches, now){
+  if (!watches.length) return "";
+  return `<button type=button class=tkh data-watches-toggle aria-expanded="${watchesOpen}" title="${
+    esc("artifacts Claude Code watches for comments and republishes; nothing waits on them")
+  }"><span class=ar>&#9656;</span>Watches · ${watches.length}</button><div class=tkl>${
+    watches.map(t => taskRow(t, now)).join("")}</div>`;
 }
 // Pure: the open tile's MCP Line - its MCP servers, under the Meta Line and
 // aligned with it, in a colour of its own so it does not read as one of the
@@ -3986,11 +4043,11 @@ function worktreeWho(w){
 function worktreeAsk(action, info){
   const i = info || {}, base = i.base || "its base";
   const loses = [i.ahead ? plural(i.ahead, "commit") + " not in " + base : "", i.dirty ? "uncommitted changes" : ""].filter(Boolean);
-  if (action === "merge") return {text: "Merge this branch into " + base + "?", force: false};
-  if (action === "mergeremove") return {text: "Merge this branch into " + base + ", then remove the worktree and its branch?", force: false};
-  if (action === "pr") return {text: "Push this branch to origin and open a pull request?", force: false};
+  if (action === "merge") return {text: "Merge this branch into " + base + "?", force: false, yes: "Merge"};
+  if (action === "mergeremove") return {text: "Merge this branch into " + base + ", then remove the worktree and its branch?", force: false, yes: "Merge and remove"};
+  if (action === "pr") return {text: "Push this branch to origin and open a pull request?", force: false, yes: "Push and open PR"};
   return {text: "Remove this worktree and delete its branch?" + (loses.length ? " Its " + loses.join(" and ") + " will be lost." : ""),
-          force: loses.length > 0};
+          force: loses.length > 0, yes: "Remove"};
 }
 // What each worktree action came to, shown on its card until the next one.
 const worktreeNotes = {};
@@ -3999,12 +4056,12 @@ const worktreeNotes = {};
 const changedTracked = w => !!w.dirty && !w.untracked_only;
 async function finishWorktree(s, action, path, force, info){
   const ask = worktreeAsk(action, info);
-  if (!force && !confirm(ask.text)) return;
+  if (!force && !await askYes("Worktree", ask.text, ask.yes, ask.force ? "danger" : "")) return;
   const merging = action === "merge" || action === "mergeremove";
   let r = await post("/api/worktree", {project: s.cwd, path, action: merging ? "merge" : action, force: !!force || ask.force});
   if (!r.ok && r.needs_force){
     // Something the card did not know of (it was a few seconds old).
-    if (confirm(r.error + ". Discard anyway?")) return finishWorktree(s, action, path, true, info);
+    if (await askYes("Worktree", r.error + ". Discard anyway?", "Discard", "danger")) return finishWorktree(s, action, path, true, info);
     return;
   }
   let note = r.ok ? (action === "pr" && r.url ? "opened " + r.url : merging ? "merged into " + ((info && info.base) || "its base") + (r.branch ? " (" + r.branch + ")" : "") : "removed")
@@ -4199,7 +4256,7 @@ async function closeSession(k){
   // resumes from History, and four steps per close was the cost of asking
   // every time (persona runs, 2026-11-24).
   const ask = closeAsk(s);
-  if (ask && !confirm(ask)) return;
+  if (ask && !await askYes(bg ? "Stop session" : "Close session", ask, bg ? "Stop it" : "Close it", "danger")) return;
   const n = addNote(k, bg ? "Stopping this background session…" : "Closing this session and its terminal tab…");
   closing.add(k);
   say("closing " + nameOf(s) + "…", k);
@@ -4224,8 +4281,8 @@ async function closeSession(k){
 // only takes it off the list until it starts again.
 async function dismissSession(k){
   const s = sessions.find(x => key(x) === k);
-  if (!s || closing.has(k) || !confirm("Remove " + nameOf(s) + " from the list? Nothing is running. " +
-      "The conversation can be resumed from History.")) return;
+  if (!s || closing.has(k) || !await askYes("Remove session", "Remove " + nameOf(s) + " from the list? Nothing is running. " +
+      "The conversation can be resumed from History.", "Remove")) return;
   closing.add(k);
   drawSessions();
   let r;
@@ -4536,6 +4593,13 @@ function provSweep(list){
       " seconds. If its terminal is waiting for you (a trust question, a sign-in), it appears once that is answered.");
   }
   return keep;
+}
+// A yes-or-no question in the window's own dialog, centred (2026-11-29): the
+// browser's confirm() was drawn at the top of the window, out of the way.
+// Resolves true only for the yes button; Esc, a click outside or Cancel is no.
+async function askYes(title, text, yes, cls){
+  return await spawnDialog(title, {body: `<p>${esc(text)}</p>`,
+    buttons: [["yes", yes || "OK", cls || ""], ["cancel", "Cancel", "ghost"]], foot: ""}) === "yes";
 }
 // A popup with one button: something went wrong that should not go unseen.
 function notice(title, text){
@@ -5970,6 +6034,40 @@ $("#prompt").addEventListener("keydown", e => {
 });
 $("#filter").addEventListener("input", drawSessions);
 ["#sessions", "#status", "#log"].forEach(holdPresses);
+// The prompt box's top edge (2026-11-29): drag it up and the box grows by
+// what the chat gives up; double-click and it is back to its usual size. The
+// height is kept per window, and never leaves the chat less than CHAT_KEEP.
+const PROMPT_MIN = 62, CHAT_KEEP = 120;
+// Pure: height `want` held between the box's minimum and what leaves the
+// chat (`pane` tall while the box is `now` tall) its CHAT_KEEP.
+const promptClamp = (want, now, pane) => Math.round(Math.max(PROMPT_MIN, Math.min(want, now + pane - CHAT_KEEP)));
+function setPromptHeight(h, keep){
+  const box = $("#prompt");
+  if (!h){ box.style.height = ""; }
+  else box.style.height = promptClamp(h, box.offsetHeight, $("#sessionpane").clientHeight) + "px";
+  if (keep) try { localStorage.setItem("imperatorium.promptHeight", box.style.height ? String(box.offsetHeight) : ""); } catch (e) {}
+}
+(() => {
+  const grip = $("#promptgrip");
+  let from = null;
+  grip.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    from = {y: e.clientY, h: $("#prompt").offsetHeight};
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add("drag");
+  });
+  grip.addEventListener("pointermove", e => { if (from) setPromptHeight(from.h + from.y - e.clientY); });
+  const end = () => { if (!from) return; from = null; grip.classList.remove("drag"); setPromptHeight($("#prompt").offsetHeight, true); };
+  grip.addEventListener("pointerup", end);
+  grip.addEventListener("pointercancel", end);
+  grip.addEventListener("dblclick", () => setPromptHeight(0, true));
+  let h = 0;
+  try { h = +localStorage.getItem("imperatorium.promptHeight") || 0; } catch (e) {}
+  if (h) requestAnimationFrame(() => setPromptHeight(h));
+  // A smaller window: the box gives the chat back its room.
+  window.addEventListener("resize", () => { if ($("#prompt").style.height) setPromptHeight($("#prompt").offsetHeight); });
+})();
 // On the window, so a press released outside the panel still lets it redraw.
 window.addEventListener("pointerup", releasePresses, true);
 window.addEventListener("pointercancel", releasePresses, true);
@@ -6280,6 +6378,12 @@ $("#sessions").addEventListener("click", e => {
   if (t.closest("[data-tasks-toggle]")) return foldTasks(!tasksOpen);
   if (t.closest("[data-done-toggle]")) return foldDone(!doneOpen);
   if (t.closest("[data-idle-toggle]")) return foldIdle(!idleOpen);
+  if (t.closest("[data-watches-toggle]")) return foldWatches(!watchesOpen);
+  const watch = t.closest("[data-watch]");
+  if (watch && s.dataset.k === selected){
+    if (/^https:\/\//.test(watch.dataset.watch)) window.open(watch.dataset.watch, "_blank", "noopener");
+    return;
+  }
   const item = t.closest("[data-task]");
   if (item && s.dataset.k === selected) return item.dataset.task === "hooks" ? openHookHelp() : openTask(item.dataset.task);
   closeTask();

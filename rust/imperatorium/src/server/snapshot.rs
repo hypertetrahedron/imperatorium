@@ -309,6 +309,10 @@ impl Shared {
         }
         for r in rows.iter_mut() {
             registry::classify(r);
+            // The window asks this before it marks a session reviewed; it
+            // reads the answer rather than keeping a copy of the rule.
+            let busy = registry::in_progress(r);
+            r.insert("in_progress".into(), json!(busy));
         }
         if let Some(store) = &self.store {
             registry::apply_reviewed(&mut rows, &store.reviewed());
