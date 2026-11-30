@@ -15,26 +15,29 @@ first from [claude.com/claude-code](https://claude.com/claude-code), then run
 
 ### From nothing
 
-The install script downloads the binary for this machine from the latest
-release, checks its SHA-256 against the release's manifest, puts it in
+The install script downloads the binary for this machine from the newest
+preview, checks its SHA-256 against the release's manifest, puts it in
 `%LOCALAPPDATA%\Programs\imperatorium` (`~/.local/bin` on Linux and macOS),
 and starts the setup in step 2. No administrator rights or sudo.
 
 ```
 # Windows (PowerShell)
-irm https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.ps1 | iex
+$env:IMPERATORIUM_CHANNEL='preview'; irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 | iex
 
 # Windows, when PowerShell's policy blocks that (cmd.exe)
-curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.cmd && install.cmd
+curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.cmd && set "IMPERATORIUM_CHANNEL=preview" && install.cmd
 
 # Linux / macOS
-curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh | IMPERATORIUM_CHANNEL=preview sh
 ```
 
-`IMPERATORIUM_CHANNEL=preview` picks the preview channel instead of stable, and
+Until 0.4.0 is released the commands take the preview channel
+(`IMPERATORIUM_CHANNEL=preview`), the only builds published so far; after it,
+`releases/latest/download/...` without the variable gives stable.
+`IMPERATORIUM_VERSION` installs one release exactly, and
 `IMPERATORIUM_RELEASES` points at another release folder (a mirror). Anything
 you pass the script goes on to `imperatorium install`: save `install.ps1` and
-run it with `--dry-run`, or `curl ... | sh -s -- --dry-run`.
+run it with `--dry-run`, or `curl ... | IMPERATORIUM_CHANNEL=preview sh -s -- --dry-run`.
 
 ### From a checkout
 

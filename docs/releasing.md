@@ -215,7 +215,10 @@ Delete `release/0.4` once 0.5.0 is out and 0.4 is no longer supported.
 3. `git tag -a v0.4.0` on that merge commit, with the changelog section as the
    annotation. Push the tag.
 4. CI publishes it as GitHub's "latest". Stable users' windows show the
-   update badge on their next daily check.
+   update badge on their next daily check. For 0.4.0 only: the release PR
+   (step 2) also puts the install one-liners in README, ONBOARDING and
+   `site/install.html` back on `releases/latest/download` without
+   `IMPERATORIUM_CHANNEL` (§9).
 5. Next PR: Cargo → `0.5.0-dev`.
 6. Watch issues for 48 hours. A regression gets a `0.4.1` (§5), not a re-tag.
 
@@ -308,7 +311,11 @@ curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/latest/down
 ```
 
 These URLs never change from release to release, which is what lets the
-README show one command forever. If a shorter URL is ever wanted
+README show one command forever. **Until the first stable (0.4.0)** GitHub's
+"latest" has nothing to point at (every release is a pre-release), so the
+README, ONBOARDING and the site's install page use the rolling `preview`
+release instead, with `IMPERATORIUM_CHANNEL=preview` (since 2026-11-29); the
+0.4.0 release PR puts these back (§6, Stable). If a shorter URL is ever wanted
 (`imperatorium.dev/install.ps1`), make it a redirect to these, so the release
 stays the single source.
 
