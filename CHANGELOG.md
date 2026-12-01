@@ -85,6 +85,25 @@ are optional.
   end of the last finished turn.
 - An introduction site, https://hypertetrahedron.github.io/imperatorium/, that
   walks new users through Imperatorium by function area.
+- A question or permission request under the chat shades the tile of the
+  session that asked (or its folded project node) and brings it into view, so
+  a request from another session is not taken for the open one's.
+- ↺ on a reviewed session's tile marks it not reviewed: it goes back to
+  waiting for you, as it was, to remind you to come back to it.
+- Every install carries the Linux builds a remote machine runs (x86_64 and
+  aarch64), beside the binary in `targets/`: the install scripts download
+  them, `imperatorium install` copies them from a checkout or release folder,
+  and `imperatorium update` refreshes them on every platform. From a
+  checkout, `rust/build.ps1` or `rust/build.sh` builds them with the binary.
+- docs/cli-only-tasks.md: what the command line can do that the window
+  cannot.
+- Settings now does what only the command line did: Remote machines > Remove
+  (`remote remove`, optionally deleting `~/.claude/imperatorium` there);
+  Updates > Roll back and Install a version, newer or older; a Service
+  section with the dispatcher's, Stream Deck's and hotkey's state and Start,
+  Stop and Restart for each; Dictation > Model files, to check and download
+  the worker and models; and an Event log. Each asks before anything that
+  cannot be taken back.
 
 ### Changed
 
@@ -111,9 +130,15 @@ are optional.
   mode.
 - An open session tile lists artifact watches under a folded Watches line of
   their own, shown only while there are any, instead of among its tasks.
+- A waiting session is reviewed once its chat has been on screen, read to the
+  end, for a moment with the window in front; a click in the chat is no longer
+  needed.
 
 ### Fixed
 
+- A Linux install could not set up a remote Linux machine of its own kind: it
+  looked for a second copy of itself in `targets/` that nothing put there. It
+  now pushes itself.
 - `imperatorium install-hooks` replaces `settings.json` atomically, and a
   `settings.json` that is valid JSON but not an object is refused rather than
   overwritten. Only the five newest `settings.json` backups are kept.

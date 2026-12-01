@@ -44,9 +44,14 @@ run it with `--dry-run`, or `curl ... | IMPERATORIUM_CHANNEL=preview sh -s -- --
 ```
 git clone https://github.com/hypertetrahedron/imperatorium.git
 cd imperatorium/rust
-cargo build --release
+sh build.sh                     # Windows: powershell -File build.ps1
 target/release/imperatorium install
 ```
+
+`build.sh` / `build.ps1` build this machine's binary and the two static Linux
+builds (x86_64, aarch64) that a remote Linux machine runs, so one can be
+added later without anything else; `install` copies them beside the
+installed binary. The release's install scripts download them too.
 
 ## 2. Setup
 
@@ -186,6 +191,6 @@ and the binary to remove the rest.
 | A session is missing from the sidebar | `imperatorium sessions`; restart the session so it loads the hooks |
 | "stale_credential", or a prompt opens a new window instead | the session was resumed; its next turn repairs it |
 | A host shows as parked | `imperatorium remote check HOST`, or `imperatorium hosts` |
-| Dictation is unavailable | `imperatorium voice status`, then `imperatorium voice fetch` |
+| Dictation is unavailable | Settings > Dictation > Model files (Check, Download what is missing), or `imperatorium voice status`, then `imperatorium voice fetch` |
 | Nothing answers on 8792 | `imperatorium status`, then `imperatorium service status` |
 | A hook seems silent | set `IMPERATORIUM_DEBUG_LOG` to a file path and watch it |

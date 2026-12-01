@@ -342,6 +342,11 @@ jobs:
           got=$("$bin" version)
           echo "imperatorium version: $got"
           case "$got" in *"$want"*) ;; *) echo "::error::expected version $want, got: $got"; exit 1 ;; esac
+          # The other Linux build, for remote machines, came with it; this
+          # machine's own (x86_64) is the binary itself.
+          test -x "$HOME/.local/bin/targets/aarch64-unknown-linux-musl/imperatorium" ||
+            { echo "::error::install.sh did not put the aarch64 build for remote machines in place"; exit 1; }
+          test ! -e "$HOME/.local/bin/targets/x86_64-unknown-linux-musl"
           "$bin" update --check --from "http://127.0.0.1:$port"
           kill "$server" 2>/dev/null || true
 
@@ -397,6 +402,11 @@ jobs:
             $got = (& $exe version) -join "`n"
             Write-Host "imperatorium version: $got"
             if ($got -notlike "*$want*") { throw "expected version $want, got: $got" }
+            # The Linux builds for remote machines came with it.
+            foreach ($t in 'x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl') {
+              $h = Join-Path $env:LOCALAPPDATA "Programs\imperatorium\targets\$t\imperatorium"
+              if (-not (Test-Path -LiteralPath $h)) { throw "install.ps1 did not put the $t build for remote machines at $h" }
+            }
             # What the installer downloaded is the signed file, not a copy
             # from before signing.
             if ($env:SIGNING) {

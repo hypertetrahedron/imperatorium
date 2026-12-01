@@ -89,6 +89,17 @@ impl Shared {
                 self.invalidate();
                 json!({"ok": true, "reviewed": true})
             }
+            "/api/unreviewed" => {
+                // Undoes /api/reviewed: the session shows as it did before
+                // you looked (waiting, complete...) until it is reviewed again.
+                let sid = p.get("session_id").and_then(Value::as_str).unwrap_or("");
+                if sid.is_empty() || self.row(sid).is_none() {
+                    return json!({"ok": false, "error": "no such session"});
+                }
+                let was = store.unmark_reviewed(sid);
+                self.invalidate();
+                json!({"ok": true, "unreviewed": was})
+            }
             "/api/queue" => {
                 let prompt = p.get("prompt").and_then(Value::as_str).unwrap_or("");
                 if crate::pyish::strip(prompt).is_empty() {
@@ -163,6 +174,7 @@ impl Shared {
             "/api/close",
             "/api/dismiss",
             "/api/reviewed",
+            "/api/unreviewed",
             "/api/prefs",
             "/api/notify",
             "/api/settings",
@@ -170,6 +182,9 @@ impl Shared {
             "/api/remote/test",
             "/api/remote/add",
             "/api/remote/restart",
+            "/api/remote/remove",
+            "/api/service",
+            "/api/voice/fetch",
             "/api/remote/key",
             "/api/open_path",
             "/api/stop",
@@ -243,7 +258,32 @@ impl Shared {
                     return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
                 }
                 let log = self.state_dir().join("update.log");
-                (200, Body::Json(self.updates.apply(&log, truthy(p.get("preview")))))
+                // {preview}, {version: "0.4.0"} or {rollback: true}; none, the release.
+                let what = if truthy(p.get("rollback")) {
+                    crate::update::Install::Rollback
+                } else if let Some(v) = p.get("version").and_then(Value::as_str) {
+                    crate::update::Install::Version(v.to_string())
+                } else if truthy(p.get("preview")) {
+                    crate::update::Install::Preview
+                } else {
+                    crate::update::Install::Release
+                };
+                (200, Body::Json(self.updates.apply(&log, what)))
+            }
+            // Settings' service controls, dictation download and host
+            // removal (admin.rs): each runs `imperatorium ...`, the window's alone.
+            "/api/service" | "/api/voice/fetch" | "/api/remote/remove" => {
+                if !from_window {
+                    return (403, Body::Json(json!({"ok": false, "error": "only the Imperatorium window"})));
+                }
+                if self.store.is_none() {
+                    return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
+                }
+                (200, Body::Json(match path {
+                    "/api/service" => self.service_control(p),
+                    "/api/voice/fetch" => self.voice_fetch(p),
+                    _ => self.remote_remove(p),
+                }))
             }
             "/api/remote/refresh" => {
                 let n = self.fleet.as_ref().map(|f| f.refresh()).unwrap_or(0);
@@ -515,7 +555,7 @@ impl Shared {
                 }
                 (200, Body::Json(self.save_settings(ch)))
             }
-            "/api/prefs" | "/api/notify" | "/api/unqueue" | "/api/queue/move" | "/api/dismiss" | "/api/reviewed" | "/api/queue" => {
+            "/api/prefs" | "/api/notify" | "/api/unqueue" | "/api/queue/move" | "/api/dismiss" | "/api/reviewed" | "/api/unreviewed" | "/api/queue" => {
                 let Some(store) = &self.store else {
                     return (
                         200,
@@ -588,6 +628,15 @@ impl Shared {
             // Remote hosts are phase 4: until then this dispatcher polls none.
             ("GET", "/api/hosts") => (200, Body::Json(self.hosts_status())),
             ("GET", "/api/remote/job") => (200, Body::Json(self.remote_add_status())),
+            ("GET", "/api/service") => (200, Body::Json(self.service_status())),
+            ("GET", "/api/voice/status") => (200, Body::Json(self.voice_status(arg("devices") == "1"))),
+            ("GET", "/api/job") => {
+                let kind = arg("kind");
+                match admin::JOB_KINDS.iter().find(|k| **k == kind) {
+                    Some(k) => (200, Body::Json(self.job_status(k))),
+                    None => (200, Body::Json(json!({"ok": false, "error": "no such kind of job"}))),
+                }
+            }
             ("GET", "/api/update") => (200, Body::Json(self.updates.status(&self.config()))),
             ("GET", "/api/events") => {
                 // store.events(100): the newest hundred, newest first.

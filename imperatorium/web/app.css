@@ -191,6 +191,12 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 .s .sig{flex:none;margin-left:auto;display:flex;align-items:center;font-variant-numeric:tabular-nums}
 .s .w,.s .d{height:17px;line-height:17px;margin-top:2px}
 .kids .s.attn,.kids .s.fail,.kids .s.comp{padding-left:8px}
+/* The tile (or folded node) whose question or permission request is in the
+   Decision Bar (2026-11-30): the bar's own colours, so the two read as one.
+   Still, not pulsing: the list is redrawn as ages tick, which would restart
+   an animation. Pointing at the card points the tile out further. */
+.s.asking,.fam.asking{background:var(--warnbg);box-shadow:inset 0 0 0 2px var(--warn)}
+.s.asking.pointed{box-shadow:inset 0 0 0 4px var(--warn)}
 .s .m{display:flex;align-items:center;gap:6px}
 .s .m .det{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .s .t1 .acts{display:flex;flex:none;gap:3px;margin-left:6px;align-self:flex-start}

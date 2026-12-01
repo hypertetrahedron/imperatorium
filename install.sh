@@ -5,9 +5,11 @@
 #
 # Or read it first:  curl -fsSLO <the same URL>, read install.sh, then sh install.sh
 #
-# Downloads the imperatorium binary for this machine from the release, checks
-# its SHA-256 against the release's SHA256SUMS, puts it in ~/.local/bin, and
-# runs `imperatorium install`. No root needed. Arguments go on to
+# Downloads the imperatorium binary for this machine from the release, and
+# the Linux builds (x86_64, aarch64) a remote Linux machine runs, checks each
+# one's SHA-256 against the release's SHA256SUMS, puts them in ~/.local/bin
+# (the Linux ones in targets/<triple>/), and runs `imperatorium install`.
+# No root needed. Arguments go on to
 # `imperatorium install` (curl ... | sh -s -- --dry-run).
 #
 #   IMPERATORIUM_VERSION   a specific release, 0.4.0 or v0.4.0 (default: the newest)
@@ -72,23 +74,57 @@ main() {
     sums="$dir/.imperatorium.SHA256SUMS"
     echo "Imperatorium: reading $base/SHA256SUMS"
     fetch "$base/SHA256SUMS" "$sums"
-    want=$(grep " $file\$" "$sums" | cut -d' ' -f1 || true)
-    rm -f "$sums"
+    sum_of() { grep " $1\$" "$sums" | cut -d' ' -f1 || true; }
+    want=$(sum_of "$file")
     if [ -z "$want" ]; then
+        rm -f "$sums"
         echo "imperatorium: this release has no build for $triple" >&2
         exit 1
     fi
+    # Every file is fetched and checked before any is put in place: one that
+    # fails its SHA-256 leaves nothing installed.
+    fetched=""
+    get() {
+        fetch "$base/$1" "$2"
+        fetched="$fetched $2"
+        got=$(sha256 "$2")
+        if [ "$got" != "$3" ]; then
+            # shellcheck disable=SC2086
+            rm -f $fetched "$sums"
+            echo "imperatorium: SHA-256 mismatch for $1: got $got, expected $3. Nothing was installed." >&2
+            exit 1
+        fi
+        echo "   SHA-256 checked: $got"
+    }
     echo "Imperatorium: downloading $file"
-    fetch "$base/$file" "$tmp"
-    got=$(sha256 "$tmp")
-    if [ "$got" != "$want" ]; then
-        rm -f "$tmp"
-        echo "imperatorium: SHA-256 mismatch for $file: got $got, expected $want. Nothing was installed." >&2
-        exit 1
-    fi
-    echo "   SHA-256 checked: $got"
+    get "$file" "$tmp" "$want"
+
+    # The Linux builds a remote machine runs, in targets/<triple>/ beside the
+    # binary, where the dispatcher looks for them: a remote Linux host can be
+    # added at any time without fetching anything then. On Linux this
+    # machine's own is the binary itself.
+    hosts=""
+    for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+        [ "$t" = "$triple" ] && continue
+        h="imperatorium-$t"
+        hwant=$(sum_of "$h")
+        if [ -z "$hwant" ]; then
+            echo "Imperatorium: warning: this release has no $t build; \`imperatorium update\` fetches it later" >&2
+            continue
+        fi
+        mkdir -p "$dir/targets/$t"
+        echo "Imperatorium: downloading $h (for remote Linux machines)"
+        get "$h" "$dir/targets/$t/.imperatorium.download" "$hwant"
+        hosts="$hosts $t"
+    done
+    rm -f "$sums"
+
     chmod 755 "$tmp"
     mv -f "$tmp" "$dir/imperatorium"
+    for t in $hosts; do
+        chmod 755 "$dir/targets/$t/.imperatorium.download"
+        mv -f "$dir/targets/$t/.imperatorium.download" "$dir/targets/$t/imperatorium"
+    done
 
     # Piped into sh, stdin is this script: the questions are asked on the
     # terminal instead, when there is one.

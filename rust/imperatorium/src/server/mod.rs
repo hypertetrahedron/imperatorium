@@ -29,6 +29,7 @@ use crate::{
     sessionstat, settings, ui,
 };
 
+mod admin;
 mod alerts;
 mod conv;
 mod dispatch;
@@ -124,6 +125,8 @@ pub struct Shared {
     settings_lock: Mutex<()>,
     /// Settings > Remote machines: the add under way or last finished.
     add_job: Mutex<remote_setup::AddJob>,
+    /// Settings' `imperatorium ...` jobs (admin.rs), one per kind.
+    jobs: Mutex<HashMap<&'static str, admin::CliJob>>,
     /// `serve --live`: the machine's own dispatcher, which may restart itself.
     serves_live: bool,
     boot: String,
@@ -271,6 +274,7 @@ impl Shared {
             restart_needed: Default::default(),
             settings_lock: Default::default(),
             add_job: Default::default(),
+            jobs: Default::default(),
             serves_live: live,
             boot,
             snap: Mutex::new(None),

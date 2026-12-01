@@ -66,7 +66,8 @@ describe("SessionTree", () => {
       between(s, "function forkOrder(", "\nfunction drawSessions"), "\n",
       "const stateOf = s => [s.attention ? 'd-attn' : 'd-idle', 'x'];\n",
       "const isUnread = s => !!s.unread;\n",
-      "const tile = (s, short, d) => '[' + (d ? '>'.repeat(d) : '') + (short && s.short_name || nameOf(s)) + ']';\n",
+      "const asking = () => false;\n",
+      "const tile =(s, short, d) => '[' + (d ? '>'.repeat(d) : '') + (short && s.short_name || nameOf(s)) + ']';\n",
       "const prefs = {group: ", j(group), "};\n",
       then || "process.stdout.write(tree(" + j(sessions) + "));");
   };

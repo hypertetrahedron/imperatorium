@@ -5,11 +5,13 @@
         irm https://github.com/hypertetrahedron/imperatorium/releases/latest/download/install.ps1 | iex
 
 .DESCRIPTION
-    Downloads the imperatorium binary for this machine from the release, checks
-    its SHA-256 against the release's manifest, puts it in
-    %LOCALAPPDATA%\Programs\imperatorium, and runs `imperatorium install`,
-    which asks its few questions and sets everything up. Nothing else is
-    downloaded; no administrator rights are needed.
+    Downloads the imperatorium binary for this machine from the release, and
+    the two Linux builds (x86_64, aarch64) a remote Linux machine runs, checks
+    each one's SHA-256 against the release's manifest, puts them in
+    %LOCALAPPDATA%\Programs\imperatorium (the Linux ones in targets\<triple>),
+    and runs `imperatorium install`, which asks its few questions and sets
+    everything up. Nothing else is downloaded; no administrator rights are
+    needed.
 
     Piped into iex it takes no parameters; these environment variables stand
     in for them:
@@ -69,14 +71,38 @@ function Install-Imperatorium {
     $exe = Join-Path $dir 'imperatorium.exe'
     $tmp = Join-Path $dir 'imperatorium.download'
 
-    Write-Host "Imperatorium $($manifest.version): downloading $($asset.file)"
-    Invoke-WebRequest -Uri "$base/$($asset.file)" -OutFile $tmp -UseBasicParsing
-    $got = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($got -ne $asset.sha256.ToLowerInvariant()) {
-        Remove-Item $tmp -Force
-        throw "SHA-256 mismatch for $($asset.file): got $got, the manifest says $($asset.sha256). Nothing was installed."
+    # Every file is fetched and checked before any is put in place: one that
+    # fails its SHA-256 leaves nothing installed.
+    $fetched = @()
+    $fetch = {
+        param($a, $to)
+        Invoke-WebRequest -Uri "$base/$($a.file)" -OutFile $to -UseBasicParsing
+        $got = (Get-FileHash $to -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($got -ne $a.sha256.ToLowerInvariant()) {
+            $fetched + $to | ForEach-Object { Remove-Item $_ -Force -ErrorAction SilentlyContinue }
+            throw "SHA-256 mismatch for $($a.file): got $got, the manifest says $($a.sha256). Nothing was installed."
+        }
+        Write-Host "   SHA-256 checked: $got"
     }
-    Write-Host "   SHA-256 checked: $got"
+    Write-Host "Imperatorium $($manifest.version): downloading $($asset.file)"
+    & $fetch $asset $tmp
+    $fetched += $tmp
+
+    # The Linux builds a remote machine runs, in targets\<triple> beside the
+    # exe, where the dispatcher looks for them: a remote Linux host can be
+    # added at any time without fetching anything then.
+    $hosts = @()
+    foreach ($t in 'x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl') {
+        $a = $manifest.assets.$t
+        if (-not $a) { Write-Warning "this release has no $t build; ``imperatorium update`` fetches it later"; continue }
+        $hdir = Join-Path $dir "targets\$t"
+        New-Item -ItemType Directory -Force $hdir | Out-Null
+        $htmp = Join-Path $hdir 'imperatorium.download'
+        Write-Host "Imperatorium: downloading $($a.file) (for remote Linux machines)"
+        & $fetch $a $htmp
+        $fetched += $htmp
+        $hosts += $htmp
+    }
 
     # A running copy (a hook, the dispatcher) cannot be overwritten, but it can
     # be renamed out of the way.
@@ -85,6 +111,7 @@ function Install-Imperatorium {
         Rename-Item $exe ("imperatorium.old-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) -Force
     }
     Move-Item $tmp $exe
+    foreach ($h in $hosts) { Move-Item $h ($h -replace '\.download$', '') -Force }
     return $exe
 }
 

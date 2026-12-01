@@ -1,5 +1,6 @@
-//! Settings > Remote machines: Test and Add through the dispatcher
-//! (`/api/remote/test`, `/api/remote/add`, `/api/remote/job`), against the
+//! Settings > Remote machines: Test, Add and Remove through the dispatcher
+//! (`/api/remote/test`, `/api/remote/add`, `/api/remote/job`,
+//! `/api/remote/remove` with `/api/job`), against the
 //! fake ssh in its sh mode as tests/remote_cli.rs does: the probe, the binary
 //! push and the settings edit are the real ones, run by `sh` in a sandbox
 //! HOME, and nothing leaves this machine. Needs `sh` (Git for Windows');
@@ -142,4 +143,31 @@ fn the_window_tests_and_adds_a_machine() {
     // And the restart is refused here.
     let (_, got) = d.post_window("/api/remote/restart", &json!({}), &token);
     assert_eq!(got["ok"], json!(false), "{got}");
+
+    // Remove (2026-11-30): only from the window, only a configured machine,
+    // run as `remote remove HOST -y --no-restart --purge` and followed as a job.
+    let (code, got) = d.post("/api/remote/remove", &json!({"host": "fakehost"}));
+    assert_eq!(code, 403, "{got}");
+    let (_, got) = d.post_window("/api/remote/remove", &json!({"host": "elsewhere"}), &token);
+    assert!(got["error"].as_str().unwrap_or("").contains("not one of the remote machines"), "{got}");
+    let (_, got) = d.post_window("/api/remote/remove", &json!({"host": "-oX=y"}), &token);
+    assert_eq!(got["ok"], json!(false), "{got}");
+    let (_, got) = d.post_window("/api/remote/remove", &json!({"host": "fakehost", "purge": true}), &token);
+    assert_eq!(got["ok"], json!(true), "{got}");
+    let began = Instant::now();
+    let j = loop {
+        let (_, j) = d.get("/api/job?kind=remote-remove");
+        if j["running"] == json!(false) {
+            break j;
+        }
+        assert!(began.elapsed() < Duration::from_secs(90), "the remove never finished: {j}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let log = j["log"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect::<Vec<_>>().join("\n");
+    assert_eq!(j["code"], json!(0), "{log}");
+    assert!(log.contains("removed ~/.claude/imperatorium"), "{log}");
+    let cfg = read_json(&d.home.join("config.json"));
+    let names: Vec<Value> = cfg["remote"]["hosts"].as_array().cloned().unwrap_or_default();
+    assert!(!names.iter().any(|h| h["name"] == "fakehost" || *h == "fakehost"), "{cfg}");
+    assert!(!fakehome.join(".claude").join("imperatorium").exists(), "--purge deletes it there");
 }

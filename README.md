@@ -79,7 +79,10 @@ on a Mac. The Windows and Linux builds are the supported ones.
 `imperatorium install` asks where your projects live and which extras you
 want (dictation, Stream Deck, auto-approval, the mod, statusline, tool hooks,
 phone push, the global hotkey, start at logon). Then it copies the binary into
-place, writes `config.json` and `policy.json` from the built-in examples into
+place, with the two Linux builds (x86_64 and aarch64) a remote Linux machine
+runs beside it in `targets/` (on Linux, the other one: the binary itself is
+the build for a host like it) - the install scripts download them, so a
+Linux machine can be added at any time, whatever this one runs - writes `config.json` and `policy.json` from the built-in examples into
 the config folder (`%APPDATA%\imperatorium`, or `~/.config/imperatorium`),
 adds the hooks to `~/.claude/settings.json` (backing it up first) and
 registers the service that keeps the dispatcher up: scheduled tasks on
@@ -103,6 +106,16 @@ imperatorium update --version 0.4.0 # a specific release, newer or older
 imperatorium update --rollback      # back to the binary before the last update
 ```
 
+The Settings window does most of this too: Settings > Updates checks, updates,
+installs a given version (newer or older) and rolls back; Settings > Service
+shows the dispatcher, Stream Deck and hotkey and starts, stops or restarts
+each (only from the dispatcher the service runs: a stopped dispatcher is
+started again from a terminal, `imperatorium start`); Settings > Remote
+machines adds, tests and removes machines; Settings > Dictation checks and
+downloads the worker and models; Settings > Event log lists the newest
+hundred events. What still needs the command line is in
+[docs/cli-only-tasks.md](docs/cli-only-tasks.md).
+
 How releases are made, versioned and checked is in
 [docs/releasing.md](docs/releasing.md); what changed in each is in
 [CHANGELOG.md](CHANGELOG.md).
@@ -110,8 +123,16 @@ How releases are made, versioned and checked is in
 Hook entries in `~/.claude/settings.json` point at the installed binary, so if
 you move it, run `imperatorium install` again.
 
-To build it yourself, `cargo build --release` in `rust/` makes the binary;
-`imperatorium install` run from it does the rest.
+To build it yourself, `rust/build.ps1` (Windows) or `sh rust/build.sh` makes
+the binary and the two static Linux builds remote machines run (`cargo build
+--release`, then each `--target *-unknown-linux-musl`; Rust's own rust-lld
+links them, no cross toolchain needed); `imperatorium install` run from
+`rust/target/release` does the rest and copies the Linux builds along. A
+plain `cargo build --release` works too, but then a remote Linux machine
+needs `imperatorium update` first, which fetches the Linux builds.
+
+What the command line can do that the window cannot is listed in
+[docs/cli-only-tasks.md](docs/cli-only-tasks.md).
 ## The window
 
 ```
@@ -371,10 +392,18 @@ the moment the turn ends, rather than when Claude Code's minute-later
 goes to the next session waiting for you, alt+1-9 picks the nth tile, /
 filters, and ctrl+K opens a palette to jump to any session by name. A
 session that finished a turn while you were looking elsewhere carries a
-**new** badge until you open it. Opening a session that is waiting for you
-and reading its chat to the end marks it **reviewed**: a hollow grey diamond,
+**new** badge until you open it. A session that is waiting for you is marked
+**reviewed** once its chat has been on screen, read to the end, for a moment
+and a half with the window in front (no click needed): a hollow grey diamond,
 no amber bar, no Matrix outline, no Stream Deck colour or notification, until
-it next needs you (`POST /api/reviewed`). The window's title counts the sessions
+it next needs you (`POST /api/reviewed`). Looked at but no time for it now?
+The open tile's ↺ marks it **not reviewed**: back to waiting for you (or
+complete) as it was, and it stays so until you have opened another session
+and come back (`POST /api/unreviewed`). A question or permission request in
+the Decision Bar under the chat may come from any session, not the one open:
+the tile that asked is shaded in the bar's colours (its folded project node,
+if it is folded away) and scrolled into view, and pointing at the card
+points the tile out further. The window's title counts the sessions
 waiting for you, "(2) Imperatorium", and its tab icon takes the most urgent
 state's colour and shape. A tile also warns `cold 178k` when a context sits
 behind an expired prompt cache, and the chat says so in words, with what the
@@ -517,6 +546,14 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 | POST | `/api/remote/add` | `{host, label, tunnel, install_claude}`: start `remote add` without questions (Settings window only) |
 | POST | `/api/remote/key` | `{host}`: this computer's SSH key (made if there is none) and the command that copies it to the host (Settings window only) |
 | GET | `/api/remote/job` | that add's progress: its lines, running, added |
+| POST | `/api/remote/remove` | `{host, purge}`: `remote remove HOST -y --no-restart [--purge]` as a job, for a host in `config.json` (Settings window only) |
+| GET | `/api/job?kind=` | a Settings job's progress (`voice-fetch`, `remote-remove`): its lines, running, exit `code` |
+| GET | `/api/service` | the service's parts (dispatcher, Stream Deck, hotkey): unit, state, installed; `can_control` (the live dispatcher the service runs) |
+| POST | `/api/service` | `{op, part}`: `imperatorium start\|stop\|restart PART` (`all` too; never `start dispatcher`), detached (Settings window only; the live dispatcher only) |
+| GET | `/api/voice/status` | dictation's worker and the models the saved settings want, there or not; `devices=1` also asks the worker what it runs on |
+| POST | `/api/voice/fetch` | `{cpu}`: `imperatorium voice fetch [--cpu]` as a job (Settings window only) |
+| POST | `/api/update/apply` | `{}` the release the last check found, `{preview: true}`, `{version}` one release newer or older, or `{rollback: true}` (Settings window only) |
+| GET | `/api/update` | this version, the last checks' answers, an update under way, and `previous` (the version `--rollback` would put back) |
 | POST | `/api/remote/restart` | restart the dispatcher's own unit, so it polls a new host (Settings window only; the live dispatcher only) |
 | GET | `/api/health` | liveness: `{ok, pid, boot}` - `boot` changes on every dispatcher start |
 | POST | `/hook` | Claude Code hook events |
@@ -539,6 +576,7 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 | POST | `/api/close` | `{session_id}` - end a running local session and its terminal tab |
 | POST | `/api/dismiss` | `{session_id}` - take a local session with no process off the list until it starts again |
 | POST | `/api/reviewed` | `{session_id}` - you have looked at a session waiting for you: it stops being flagged until it next needs you |
+| POST | `/api/unreviewed` | `{session_id}` - undoes `/api/reviewed`: the session is flagged again as it was; `{unreviewed}` says whether it had been reviewed |
 | GET/POST | `/api/queue`, `/api/unqueue` | prompts held until a session's turn ends |
 | POST | `/api/queue/move` | `{session, id, by: -1\|1}` - send a queued prompt earlier or later |
 | GET | `/matrix` | the Chat Matrix window |
@@ -867,7 +905,8 @@ The worker is `imperatorium-voice` (whisper.cpp), installed next to the
 binary; the models are `ggml-*.bin` files in the models folder
 (`%LOCALAPPDATA%\imperatorium\models`, `~/.local/share/imperatorium/models`,
 or `IMPERATORIUM_MODELS`). `imperatorium voice fetch` downloads the worker and
-the models, and `imperatorium voice status` says what is present.
+the models, and `imperatorium voice status` says what is present; Settings >
+Dictation > *Model files* does both (Check, Download what is missing).
 
 Voice fills the *prompt*, never the project. Project names here -
 `laser-ledger`, `amarantha`, `bookoferrantpages`, `fiducials` - are close to a
@@ -1015,7 +1054,10 @@ repeat:
    old it offers Anthropic's installer (`--install-claude` to skip the
    question). Log in once on the host afterwards.
 3. **The binary**, put at `~/.claude/imperatorium/bin/imperatorium` on the
-   host and checked by SHA-256. The host needs nothing else but `sh`.
+   host and checked by SHA-256. The host needs nothing else but `sh`. It is
+   the static Linux build for the host's `uname -m`, which every install
+   carries in `targets/` beside its own binary (a Linux machine's own binary
+   serves a host like it); `imperatorium update` refreshes them.
 4. **The reporting hooks**, in the host's `~/.claude/settings.json` (backed
    up first), unless `--no-tunnel`.
 5. **config.json**: the host entry with `"tunnel": true`, then a dispatcher
@@ -1093,7 +1135,10 @@ has none (ed25519, no passphrase; an existing key is never replaced) and shows
 the one command that copies it there: run it in a terminal, where ssh asks the
 host's password once, then Test again. The password never passes through
 Imperatorium. A box on the form installs or updates Claude Code on the host
-with Anthropic's installer, as `remote add --install-claude` does. `claude` is
+with Anthropic's installer, as `remote add --install-claude` does. **Remove**
+takes a machine away as `remote remove` does - its hooks come off and it
+leaves `config.json`, and a box also deletes `~/.claude/imperatorium` there -
+and shows each step as it goes. `claude` is
 called by absolute path: it is not on PATH for a non-interactive SSH session on
 Ubuntu, because `.bashrc` returns early.
 

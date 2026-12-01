@@ -691,6 +691,7 @@ fn install_binary(o: &Opts, say: Say) -> Result<PathBuf, Failed> {
     let target = install_dir().join(exe_name());
     if o.no_copy || same_dir(&here.to_string_lossy(), &target.to_string_lossy()) {
         say(format!("   {}", here.display()));
+        host_builds(o, &here, &here, say);
         return Ok(here);
     }
     say(format!("   copy {} -> {}", here.display(), target.display()));
@@ -706,7 +707,43 @@ fn install_binary(o: &Opts, say: Say) -> Result<PathBuf, Failed> {
             let _ = place_binary(&vsrc, &target.with_file_name(vname));
         }
     }
+    host_builds(o, &here, &target, say);
     Ok(target)
+}
+
+/// The Linux builds remote hosts run (remote::HOST_TRIPLES) go beside the
+/// installed binary, in `targets/<triple>/`, where the dispatcher looks for
+/// them (2026-11-30): a remote machine can then be added at any time. Each
+/// is taken from wherever this binary finds it (the release folder's
+/// `targets`, a checkout's cross builds); one it cannot find is named, with
+/// how to get it.
+fn host_builds(o: &Opts, here: &Path, installed: &Path, say: Say) {
+    let dir = installed.parent().map(|d| d.join("targets")).unwrap_or_default();
+    let mut missing = Vec::new();
+    for t in crate::remote::HOST_TRIPLES {
+        let to = dir.join(t).join("imperatorium");
+        match crate::remote::local_build(t) {
+            // This binary is that build itself (a static Linux one).
+            Some(from) if from == here => {}
+            Some(from) if from == to => say(format!("   remote hosts ({t}): {}", to.display())),
+            Some(from) => {
+                say(format!("   remote hosts ({t}): copy {} -> {}", from.display(), to.display()));
+                if !o.dry {
+                    if let Err(e) = place_binary(&from, &to) {
+                        say(format!("   could not: {e}"));
+                    }
+                }
+            }
+            None => missing.push(t),
+        }
+    }
+    if !missing.is_empty() {
+        say(format!(
+            "   no build for remote Linux hosts ({}) here: `imperatorium update` fetches them \
+             (from a checkout, rust/build.ps1 or rust/build.sh builds them)",
+            missing.join(", ")
+        ));
+    }
 }
 
 /// Step 4: config.json and policy.json, each only when absent.

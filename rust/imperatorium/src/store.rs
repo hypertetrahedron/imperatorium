@@ -280,6 +280,15 @@ impl Store {
         })
     }
 
+    /// Forget that `sid` was reviewed, so its wait shows again; whether it
+    /// had been.
+    pub fn unmark_reviewed(&self, sid: &str) -> bool {
+        self.with(|data| {
+            let gone = Self::table(data, "reviewed").shift_remove(sid).is_some();
+            (gone, gone)
+        })
+    }
+
     pub fn reviewed(&self) -> Map<String, Value> {
         self.with(|data| (Self::table(data, "reviewed").clone(), false))
     }
@@ -527,6 +536,9 @@ mod core_tests {
         let again = Store::open(&d.state()).unwrap();
         assert_eq!(again.reviewed()["a"], json!(123.0));
         assert_eq!(again.reviewed().len(), 1);
+        assert!(again.unmark_reviewed("a"));
+        assert!(!again.unmark_reviewed("a"));
+        assert!(Store::open(&d.state()).unwrap().reviewed().is_empty());
     }
 
     #[test]

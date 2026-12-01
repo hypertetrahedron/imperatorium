@@ -738,6 +738,14 @@
   [
    "updates",
    "Updates"
+  ],
+  [
+   "service",
+   "Service"
+  ],
+  [
+   "events",
+   "Event log"
   ]
  ],
  "restart": {
