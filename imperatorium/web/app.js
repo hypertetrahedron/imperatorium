@@ -205,13 +205,18 @@ function tile(s, short, depth){
     : s.pid ? `<span data-close="${esc(key(s))}" title="end this session and remove its tile (it can be resumed from History)">✕</span>`
     : s.state === "working" || RUNNING[s.status] ? ""
     : `<span data-dismiss="${esc(key(s))}" title="remove its tile (it can be resumed from History)">✕</span>`;
-  const acts = `<span data-pin="${esc(pkey(s))}" title="${pinned?"unpin":"pin to top"}">${
+  // ↺ on a reviewed session puts it back to waiting for you (2026-11-30):
+  // looked at, but there is no time for it now.
+  const unrev = s.reviewed ? `<span data-unreview="${esc(key(s))}" title="mark not reviewed: back to ${
+      s.attention_kind === "complete" ? "complete" : "waiting for you"}, so it reminds you to come back to it">↺</span>` : "";
+  const acts = `${unrev}<span data-pin="${esc(pkey(s))}" title="${pinned?"unpin":"pin to top"}">${
       pinned ? "★" : "☆"}</span>${archived ? `<span data-arch="${esc(pkey(s))}" title="unarchive">↩</span>` : ""}${x}`;
   const spend = open && statusFor === key(s) && statusData ? statusData.spend : null;
   const details = `<div class="m"><span class="det">${tileDetails(s, now, spend).map(p =>
     `<span class="${p.cls || ""}" title="${esc(p.title)}">${esc(p.text)}</span>`).join(" · ")}${
     prBadge(s.pr)}</span></div>`;
-  return `<div class="s${open ? " on" : ""}${mark}${isUnread(s) ? " unread" : ""}${fd ? " fk" : ""}"${
+  return `<div class="s${open ? " on" : ""}${mark}${isUnread(s) ? " unread" : ""}${fd ? " fk" : ""}${
+      asking(s) ? " asking" : ""}"${
       fd ? ` style="--fd:${fd}"` : ""} data-k="${esc(key(s))}">
     <div class="t1"><span class="dot ${dot}" title="${esc(label)}"></span><span class="n" title="${esc(nameOf(s))}">${
       forkMark(s, sessions)}${s.desktop_app ? APP_ICON : s.ide === "vscode" ? IDE_ICON : ""}${s.worktree ? WT_ICON : ""}${esc(short && s.short_name || nameOf(s))}${
@@ -227,6 +232,14 @@ function tile(s, short, depth){
       open && !s.provisional ? `<span class="acts">${acts}</span>` : ""}</div><div class="stl st-${dot}" title="${esc(label)}">${
       esc(label)}</div>${lines}${details}${open && !s.provisional ? `<div class="mcpl"></div><div class="tk"></div><div class="wt"></div>` : ""}
   </div>`;
+}
+
+// Whether the Decision Bar is showing a question or permission request from
+// `s` (2026-11-30, user request): the bar sits under whichever chat is open,
+// so the tile that asked is marked, or a request from another session reads
+// as this one's.
+function asking(s){
+  return pendingNow.some(p => p.session_id && (p.session_id === key(s) || p.session_id === s.sessionId));
 }
 
 // Pure: a session whose host stopped answering: why, when it is tried
@@ -292,7 +305,10 @@ function tree(list){
       esc(nameOf(s) + ": " + stateOf(s)[1])}"></span>`).join("");
     const shown = shut ? [] : kids.filter(s => !(noWait && s.attention));
     const nNew = kids.filter(isUnread).length;
-    return `<div class="fam${shut ? " shut" : ""}" data-fam="${esc(f)}" title="${
+    // A folded node (or one hiding its waiting sessions) stands in for the
+    // tile that is asking.
+    const hid = kids.some(s => asking(s) && !shown.includes(s));
+    return `<div class="fam${shut ? " shut" : ""}${hid ? " asking" : ""}" data-fam="${esc(f)}" title="${
       kids.length} sessions - click to ${shut ? "show" : "hide"} them all, double-click to ${
       noWait ? "show" : "hide"} the ones waiting for you"><span class="car">${
       shut ? "▸" : "▾"}</span><span>${esc(f)}</span>${noWait && !shut ? `<span class="nowait">waiting hidden</span>` : ""
@@ -949,51 +965,81 @@ function markAway(){
 }
 
 // -- reviewed -----------------------------------------------------------------
-// A session waiting on you is reviewed once you have done something in its
-// chat - a click, a press, a turn of the wheel - with its current
-// conversation shown to the end: the dispatcher stops flagging it (diamond,
-// bar, Matrix outline, Stream Deck, notifications) until it next needs you.
-// Sent once per wait.
-// Only something you did counts. The log following new text to the end,
-// the window coming back into focus or a redraw do not, or a session left
-// open on a desk you walked away from would read as reviewed.
-// And only finished work: a session working, waiting on its own tasks
-// (shells, monitors, subagents, wakeups) or blocked on a permission or a
-// question cannot be reviewed yet - the dispatcher refuses it too.
+// A session waiting on you is reviewed once its current conversation has
+// been on screen, read to the end, for REVIEW_MS with this window in front:
+// the dispatcher stops flagging it (diamond, bar, Matrix outline, Stream
+// Deck, notifications) until it next needs you. Sent once per wait.
+// Looking is enough (2026-11-30, user request): no click, key or wheel turn
+// in the chat is needed any more. The window must be visible and have the
+// focus, so a session finishing in a window left behind others is not
+// reviewed; the moment on screen keeps a quick pass down the list (j/k, a
+// tile clicked by mistake) from clearing every session it crosses.
+// Only finished work: a session working, waiting on its own tasks (shells,
+// monitors, subagents, wakeups) or blocked on a permission or a question
+// cannot be reviewed yet - the dispatcher refuses it too.
+// Not reviewed (the tile's ↺, unreview below) puts a session back to what it
+// was and holds it from this until you have opened another session: you
+// looked, but it still wants you later.
 let logFresh = null;
 const reviewedSent = {};
-const TOUCH_MS = 1000;  // a scroll this soon after your input is still yours
-let touchedAt = 0, touchedKey = null;
+const REVIEW_MS = 1500;
+let lookedAt = null, lookedSince = 0, lookTimer = null;
+let reviewHeld = (() => { try { return localStorage.getItem("imperatorium.reviewheld") || null; } catch (e) { return null; } })();
+function holdReview(k){
+  reviewHeld = k;
+  try { if (k) localStorage.setItem("imperatorium.reviewheld", k); else localStorage.removeItem("imperatorium.reviewheld"); } catch (e) {}
+}
 // The dispatcher's answer (registry.in_progress, sent as `in_progress`),
 // plus what only the window knows: a permission card it is showing.
 function inProgress(s){
   return !!s.in_progress ||
     pendingNow.some(p => p.session_id === key(s) || p.session_id === s.sessionId);
 }
-function touched(){
-  const s = current();
-  touchedAt = Date.now(); touchedKey = s ? key(s) : null;
-  // After the event has had its effect (a click on Show Most Recent, a wheel
-  // turn that reaches the end).
-  setTimeout(maybeReviewed, 150);
+// Whether `s` is in front of you now: its fresh conversation shown to the
+// end, in a visible window that has the focus.
+function inView(s){
+  return !!s && view === "session" && tab === "log" && logFresh === key(s) &&
+    !document.hidden && document.hasFocus() && logAtEnd($("#log"));
 }
-function recentlyTouched(s){ return touchedKey === key(s) && Date.now() - touchedAt < TOUCH_MS; }
 // Guarded: it can run while the script is still loading, before `view` and
 // `tab` exist.
 function maybeReviewed(){ try { reviewedCheck(); } catch (e) {} }
 function reviewedCheck(){
   const s = current();
-  if (!s || !s.attention || logFresh !== key(s) || !recentlyTouched(s) || inProgress(s)) return;
-  if (view !== "session" || tab !== "log" || document.hidden) return;
-  if (!logAtEnd($("#log"))) return;
+  // Opening another session lets go of the one you marked not reviewed.
+  if (reviewHeld && (!s || key(s) !== reviewHeld)) holdReview(null);
+  if (!s || !s.attention || inProgress(s) || key(s) === reviewHeld || !inView(s)){ lookedAt = null; return; }
   const k = key(s), since = s.attention_since || s.status_changed_at || 0;
   if (reviewedSent[k] === since) return;
+  // On screen since when; checked again once the moment is up.
+  const at = k + "|" + since;
+  if (lookedAt !== at){ lookedAt = at; lookedSince = Date.now(); }
+  const left = REVIEW_MS - (Date.now() - lookedSince);
+  if (left > 0){ clearTimeout(lookTimer); lookTimer = setTimeout(maybeReviewed, left + 20); return; }
+  lookedAt = null;
   reviewedSent[k] = since;
   post("/api/reviewed", {session_id: k}).then(r => {
     if (!r || !r.ok || !r.reviewed) return;
     const row = sessions.find(x => key(x) === k);
     if (row && row.attention){ row.attention = false; row.reviewed = true; drawSessions(); }
   }).catch(() => { delete reviewedSent[k]; });
+}
+// The tile's ↺: a reviewed session goes back to waiting for you, as it was
+// before you looked, and stays so while you are still on it.
+async function unreview(k){
+  holdReview(k);
+  delete reviewedSent[k];
+  let r;
+  try { r = await post("/api/unreviewed", {session_id: k}); } catch (e) { r = null; }
+  if (!r || !r.ok){ say((r && r.error) || "the dispatcher did not answer", k); return; }
+  const row = sessions.find(x => key(x) === k);
+  if (row && row.reviewed){
+    row.reviewed = false; row.attention = true;
+    document.title = titleFor(sessions.filter(x => x.attention).length);
+    drawFavicon(sessions);
+    drawSessions();
+  }
+  say("marked not reviewed - it waits for you again", k);
 }
 function showNewest(){
   const log = $("#log");
@@ -1020,7 +1066,7 @@ async function loadLog(force){
     if (data.items && data.sig) rememberConv(want, data.items, data.sig);
     return;
   }
-  if (data.unchanged){ logFresh = want; markAway(); return; }
+  if (data.unchanged){ logFresh = want; markAway(); maybeReviewed(); return; }
   if (data.error && !data.items.length){
     $("#log").innerHTML = `<div class="note">${esc(data.error)}</div>`;
     return;
@@ -1029,8 +1075,9 @@ async function loadLog(force){
   const sig = data.sig || (JSON.stringify(data.items).length + ":" + data.items.length);
   rememberConv(want, data.items, sig);
   logFresh = want;
-  if (!force && sig === lastSig){ markAway(); return; }
+  if (!force && sig === lastSig){ markAway(); maybeReviewed(); return; }
   setLog(data.items, sig, force);
+  maybeReviewed();
 }
 
 // -- the prompt being worked on --------------------------------------------
@@ -3567,12 +3614,15 @@ async function drawPending(){
   if (sig === pendingSig) return;
   pendingSig = sig;
   const asked = pendingNow.some(i => i.questions) || items.some(i => i.questions);
+  const before = new Set(pendingNow.map(i => i.id));
   pendingNow = items;
+  drawSessions();
+  showAsker(items.filter(i => !before.has(i.id)));
   // A question's line in the chat says where to answer it.
   if (asked && typeof drawLog === "function") drawLog();
   $("#decide").hidden = !items.length;
   keepQuestions();
-  $("#decide").innerHTML = items.map(i => i.questions ? questionHtml(i) : `<div class="dq"><span title="${esc(i.input)}">${
+  $("#decide").innerHTML = items.map(i => i.questions ? questionHtml(i) : `<div class="dq" data-sk="${esc(i.session_id || "")}"><span title="${esc(i.input)}">${
     hostTag(i)}<b>${esc(folder(i.cwd))}</b> wants ${esc(i.tool)}: ${esc(i.input)}${i.reason ? " - " + esc(i.reason) : ""}</span>
     <button class="sm" data-dv="allow" data-di="${esc(i.id)}" title="A">Allow</button>
     <button class="sm danger" data-dv="deny" data-di="${esc(i.id)}" title="D">Deny</button>
@@ -3591,6 +3641,27 @@ async function drawPending(){
   });
   document.querySelectorAll("#decide .dqq").forEach(wireQuestion);
 }
+
+// A request that has just arrived: its tile is scrolled into view, unless
+// it is the open one. Only on arrival, so the list is not pulled about.
+function showAsker(fresh){
+  const k = (fresh.find(i => i.session_id && i.session_id !== selected) || {}).session_id;
+  const s = k && sessions.find(x => key(x) === k);
+  if (!s) return;
+  const el = [...document.querySelectorAll("#sessions .s.asking")].find(e => e.dataset.k === k) ||
+    [...document.querySelectorAll("#sessions .fam.asking")].find(e => e.dataset.fam === projectOf(s));
+  if (el && el.scrollIntoView) el.scrollIntoView({block: "nearest"});
+}
+// Pointing at a card in the Decision Bar points out its tile too.
+function pointTile(k, on){
+  document.querySelectorAll("#sessions .s.asking").forEach(el =>
+    el.classList.toggle("pointed", on && el.dataset.k === k));
+}
+$("#decide").addEventListener("mouseover", e => {
+  const card = e.target.closest && e.target.closest("[data-sk]");
+  pointTile(card ? card.dataset.sk : null, !!card);
+});
+$("#decide").addEventListener("mouseleave", () => pointTile(null, false));
 
 // An AskUserQuestion parked by the permission hook: the same choices the
 // terminal's dialog offers, answered here instead. "Other" is free text, as
@@ -3616,7 +3687,7 @@ function questionHtml(i){
       q.multiSelect ? "&#9744;" : (m + 1) + "."}</span>${esc(o.label)}${o.description ? `<small>${esc(o.description)}</small>` : ""}</button>`).join("")}
       <input type="text" class="qother" placeholder="Other - type your own answer" aria-label="Other answer"></div></div>`).join("");
   const review = !many ? "" : `<div class="qrev" data-k="${n}" hidden><div class="qt">Review your answers</div><div class="qrl"></div></div>`;
-  return `<div class="dq dqq" data-di="${esc(i.id)}" tabindex="-1"><div>${hostTag(i)}<b>${esc(folder(i.cwd))}</b> is asking you${
+  return `<div class="dq dqq" data-di="${esc(i.id)}" data-sk="${esc(i.session_id || "")}" tabindex="-1"><div>${hostTag(i)}<b>${esc(folder(i.cwd))}</b> is asking you${
     many ? " " + n + " questions" : ""}:</div>${tabs}${qs}${review}
     <div class="qa"><button class="sm" data-dv="allow" data-di="${esc(i.id)}" disabled>Submit answer${many ? "s" : ""}</button>
     <button class="sm ghost" data-dv="pass" data-di="${esc(i.id)}" title="Show the question at the session's terminal now">Answer in terminal</button>
@@ -6206,9 +6277,8 @@ $("#log").addEventListener("scroll", () => {
   markAway();
   maybeReviewed();
 }, {passive: true});
-// What you do in the chat, as opposed to what it does on its own.
-["pointerdown", "wheel", "touchstart", "keydown"].forEach(t =>
-  $("#log").addEventListener(t, touched, {passive: true}));
+// The window coming to the front can be the moment a session is looked at.
+window.addEventListener("focus", maybeReviewed);
 // The log resized - the drawer, status panel or prompt box changed, the
 // window did, or the tab came back into view: stay at the end if following.
 new ResizeObserver(() => { if (logFollow) showNewest(); else markAway(); }).observe($("#log"));
@@ -6364,6 +6434,7 @@ $("#jq").addEventListener("keydown", e => {
 $("#sessions").addEventListener("click", e => {
   const t = e.target;
   let el;
+  if ((el = t.closest("[data-unreview]"))) return unreview(el.dataset.unreview);
   if ((el = t.closest("[data-pin]"))) return savePrefs({pinned: toggleIn("pinned", el.dataset.pin)});
   if ((el = t.closest("[data-arch]"))) return savePrefs({archived: toggleIn("archived", el.dataset.arch)});
   if ((el = t.closest("[data-close]"))) return closeSession(el.dataset.close);

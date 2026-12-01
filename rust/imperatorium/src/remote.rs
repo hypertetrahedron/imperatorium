@@ -507,24 +507,43 @@ pub fn triple_for(arch: &str) -> Option<&'static str> {
     }
 }
 
+/// The Linux builds a remote host runs, one per `uname -m` (triple_for).
+/// Every install carries both, whatever it runs on itself (2026-11-30): most
+/// work reaches a Linux machine sooner or later.
+pub const HOST_TRIPLES: [&str; 2] = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"];
+
 /// Where this machine keeps the build for `triple`: beside the installed
 /// exe (`targets/<triple>/imperatorium`), or, run from a cargo target dir,
-/// that dir's own cross build. IMPERATORIUM_REMOTE_BUILDS overrides both.
+/// that dir's own cross build; a static Linux build is itself the build for
+/// a host like it. IMPERATORIUM_REMOTE_BUILDS overrides them all.
 pub fn local_build(triple: &str) -> Option<PathBuf> {
-    let mut places = Vec::new();
     if let Some(dir) = crate::paths::env_nonempty("IMPERATORIUM_REMOTE_BUILDS") {
         // Only there: a test that empties it must not find a checkout's
         // own cross build instead.
         let p = Path::new(&dir).join(triple).join("imperatorium");
         return p.is_file().then_some(p);
     }
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+    let exe = std::env::current_exe().ok()?;
+    // musl only: a glibc build says the same triple but is not static, and
+    // would not run on a host with another glibc.
+    let own = cfg!(target_env = "musl") && triple == crate::update::this_triple();
+    build_places(&exe, triple, own).into_iter().find(|p| p.is_file())
+}
+
+/// Pure: where local_build looks for `triple`'s build, in order, for the
+/// binary at `exe` (`own`: it is that build itself).
+fn build_places(exe: &Path, triple: &str, own: bool) -> Vec<PathBuf> {
+    let mut places = Vec::new();
+    if own {
+        places.push(exe.to_path_buf());
+    }
+    if let Some(dir) = exe.parent() {
         places.push(dir.join("targets").join(triple).join("imperatorium"));
         if let Some(target) = dir.parent() {
             places.push(target.join(triple).join("release").join("imperatorium"));
         }
     }
-    places.into_iter().find(|p| p.is_file())
+    places
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -585,8 +604,12 @@ impl Deploy {
         let arch = strip(lines.next().unwrap_or("")).to_string();
         let theirs = lines.find_map(hash_word);
         let triple = triple_for(&arch).ok_or_else(|| format!("no imperatorium build for {arch:?}"))?;
-        let path = local_build(triple)
-            .ok_or_else(|| format!("no {triple} build of imperatorium on this machine"))?;
+        let path = local_build(triple).ok_or_else(|| {
+            format!(
+                "no {triple} build of imperatorium on this machine - `imperatorium update` fetches it \
+                 (from a checkout, rust/build.ps1 or rust/build.sh builds it)"
+            )
+        })?;
         let data = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let ours = sha256_hex(&data);
         if theirs.as_deref() == Some(ours.as_str()) {
@@ -1706,6 +1729,25 @@ mod tests {
         assert_eq!(hosts[0].claude, "cl");
         let shown = hosts[0].public();
         assert!(!shown.contains_key("python") && !shown.contains_key("reader_python"));
+    }
+
+    #[test]
+    fn builds_are_looked_for_beside_the_exe_then_in_the_target_dir() {
+        let t = "aarch64-unknown-linux-musl";
+        let exe = Path::new("/opt/imp/release/imperatorium");
+        assert_eq!(
+            build_places(exe, t, false),
+            vec![
+                Path::new("/opt/imp/release/targets").join(t).join("imperatorium"),
+                Path::new("/opt/imp").join(t).join("release").join("imperatorium"),
+            ]
+        );
+        // A static Linux build serves a host like it first.
+        assert_eq!(build_places(exe, t, true)[0], exe);
+        assert_eq!(build_places(exe, t, true).len(), 3);
+        for t in HOST_TRIPLES {
+            assert!(["x86_64", "aarch64"].iter().any(|a| triple_for(a) == Some(t)));
+        }
     }
 
     #[test]

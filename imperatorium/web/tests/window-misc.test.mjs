@@ -289,53 +289,87 @@ describe("AwaitedPanel", () => {
 });
 
 /** The window's reviewed logic, with the page around it stubbed: `steps` is
- * run against it; the session ids posted to /api/reviewed. */
+ * run against it, `wait(ms)` moves the clock and fires the timers due; the
+ * session ids posted to /api/reviewed, and "-id" for /api/unreviewed. */
 const reviewedRun = (steps) => {
   const sec = between(SCRIPT, "// -- reviewed --", "function showNewest");
   return evalJson(cat(`
-let posted = [], now = 1e6;
+let posted = [], now = 1e6, timers = [];
 Date.now = () => now;
-globalThis.setTimeout = f => f();
-const document = {hidden: false, hasFocus: () => false};
+globalThis.setTimeout = (f, ms) => { timers.push({f, at: now + (ms || 0)}); return timers.length; };
+globalThis.clearTimeout = () => {};
+const wait = ms => {
+  const end = now + ms;
+  for (;;) {
+    const due = timers.filter(t => t.at <= end).sort((a, b) => a.at - b.at)[0];
+    if (!due) break;
+    timers = timers.filter(t => t !== due);
+    now = Math.max(now, due.at); due.f();
+  }
+  now = end;
+};
+let focused = true;
+const document = {hidden: false, hasFocus: () => focused};
 let view = "session", tab = "log", atEnd = true, pendingNow = [];
 let row = {sessionId: "a", attention: true, attention_since: 1, status: "idle"};
-const sessions = [row];
-const current = () => row, key = s => s.sessionId, $ = () => ({});
-const logAtEnd = () => atEnd, drawSessions = () => {};
-const post = (u, b) => { posted.push(b.session_id); return Promise.resolve({ok: false}); };
+const other = {sessionId: "b", attention: false, status: "idle"};
+let sel = row;
+const sessions = [row, other];
+const current = () => sel, key = s => s.sessionId, $ = () => ({});
+const logAtEnd = () => atEnd, drawSessions = () => {}, say = () => {}, titleFor = () => "", drawFavicon = () => {};
+const post = (u, b) => { posted.push(u === "/api/unreviewed" ? "-" + b.session_id : b.session_id); return Promise.resolve({ok: false}); };
 `, sec, "\nlogFresh = 'a';\n", steps, "\nprocess.stdout.write(JSON.stringify(posted));"));
 };
 
 describe("ReviewedTests", () => {
-  /** Reviewed takes something you did at the end of a finished session. */
-  it("following the end alone is not reviewing", () => {
-    // The log scrolled itself to the end, the window came back: no input.
-    assert.deepEqual(reviewedRun("maybeReviewed(); maybeReviewed();"), []);
+  /** Looking is enough (2026-11-30): a finished session's chat on screen,
+   * read to the end, in the focused window, for REVIEW_MS. */
+  it("shown to the end for a moment reviews, with no click or key", () => {
+    assert.deepEqual(reviewedRun("maybeReviewed(); wait(1600);"), ["a"]);
+    assertNotIn("touched", between(SCRIPT, "// -- reviewed --", "function showNewest"));
+    assertNotIn("addEventListener(t, touched", SCRIPT);
   });
 
-  it("input at the end reviews", () => {
-    assert.deepEqual(reviewedRun("touched();"), ["a"]);
+  it("not before the moment is up", () => {
+    assert.deepEqual(reviewedRun("maybeReviewed(); wait(1000);"), []);
   });
 
-  it("input away from the end does not", () => {
-    assert.deepEqual(reviewedRun("atEnd = false; touched();"), []);
+  it("a quick pass over it does not review", () => {
+    assert.deepEqual(reviewedRun("maybeReviewed(); wait(500); sel = other; maybeReviewed(); wait(3000);"), []);
   });
 
-  it("input long ago does not count", () => {
-    assert.deepEqual(reviewedRun("atEnd = false; touched(); now += 5000; atEnd = true; maybeReviewed();"), []);
+  it("away from the end, a hidden window or one without the focus does not", () => {
+    for (const c of ["atEnd = false", "document.hidden = true", "focused = false", "tab = 'changes'", "logFresh = null"]) {
+      assert.deepEqual(reviewedRun(c + "; maybeReviewed(); wait(5000);"), [], c);
+    }
   });
 
-  it("scrolling to the end with your wheel reviews", () => {
-    assert.deepEqual(reviewedRun("atEnd = false; touched(); now += 300; atEnd = true; maybeReviewed();"), ["a"]);
+  it("leaving the end starts the moment again", () => {
+    const steps = "maybeReviewed(); wait(1000); atEnd = false; maybeReviewed(); wait(1000); " +
+                  "atEnd = true; maybeReviewed(); wait(1000);";
+    assert.deepEqual(reviewedRun(steps), []);
+    assert.deepEqual(reviewedRun(steps + " wait(600);"), ["a"]);
+  });
+
+  it("once per wait", () => {
+    assert.deepEqual(reviewedRun("maybeReviewed(); wait(1600); maybeReviewed(); wait(1600);"), ["a"]);
   });
 
   it("work in progress is not reviewed", () => {
     // The dispatcher says (registry.in_progress, sent as `in_progress`);
     // the window adds only the permission card it is showing.
     for (const busy of ["row.in_progress = true", 'pendingNow = [{session_id: "a"}]']) {
-      assert.deepEqual(reviewedRun(busy + "; touched();"), [], busy);
+      assert.deepEqual(reviewedRun(busy + "; maybeReviewed(); wait(5000);"), [], busy);
     }
     assertNotIn('["busy", "shell", "waiting"].includes', SCRIPT);
+  });
+
+  /** Not reviewed (2026-11-30): the session goes back, and stays back while
+   * you are still on it; opening another lets it go. */
+  it("marked not reviewed, it is held until another session is opened", () => {
+    assert.deepEqual(reviewedRun("unreview('a'); maybeReviewed(); wait(5000);"), ["-a"]);
+    assert.deepEqual(reviewedRun("unreview('a'); wait(5000); sel = other; maybeReviewed(); " +
+                                 "sel = row; maybeReviewed(); wait(1600);"), ["-a", "a"]);
   });
 });
 
@@ -343,10 +377,11 @@ describe("PermissionCards", () => {
   /** drawPending with /api/pending answering `items`: the banner's HTML. */
   const banner = (items) => evalJsLater(cat(ESC, "\n",
     "const els = {};\n",
-    "const $ = s => (els[s] = els[s] || {hidden: false, innerHTML: '', textContent: ''});\n",
+    "const $ = s => (els[s] = els[s] || {hidden: false, innerHTML: '', textContent: '', addEventListener(){}});\n",
     "const document = {querySelectorAll: () => []};\n",
     "const folder = c => String(c).split(/[\\\\/]/).pop();\n",
     "let pendingNow = []; const wireQuestion = () => {}, keepQuestions = () => {};\n",
+    "const drawSessions = () => {}, sessions = [], selected = null;\n",
     "const get = async () => ({pending: ", j(items), "});\n",
     between(SCRIPT, "let pendingSig = \"\";", "// An AskUserQuestion parked"),
     "\ndrawPending().then(() => process.stdout.write($('#decide').innerHTML));"));

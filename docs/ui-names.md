@@ -61,7 +61,12 @@ the Chat Matrix; everything else is filled in by the script).
     Tag (`.nowait`), Dot Row (`.dots`)
   - Family Children `.kids`
   - **Session Tile** `.s`
-    - Tile Actions `.acts`: Pin, Close, Unarchive, Dismiss (archived, nothing running);
+    - Asking Mark `.s.asking` (on a folded node, `.fam.asking`): the tile
+      whose question or permission request the Decision Bar shows, in the
+      bar's colours; Pointed `.pointed` while the pointer is on its card
+      (2026-11-30)
+    - Tile Actions `.acts`: Not Reviewed `[data-unreview]` (↺, a reviewed
+      session only), Pin, Close, Unarchive, Dismiss (archived, nothing running);
       in the open tile's top right corner (end of its Name Line), on no closed tile
     - Name Line `.n`: App Icon (or VS Code Icon), Worktree Icon, Host Badge
       (`.hb`, a remote session's machine), Pin Star, New Badge
@@ -254,6 +259,19 @@ context, Cancel), Check Footer `#sbfoot`
   in `.err`. The Notifications section also has the **Desktop Notification
   Switch** `#desk` (`#deskrow`; per browser, not in `config.json`, applies
   at once) and ntfy's last error when there is one.
+- **Rows without a setting** `.f[data-find]` (2026-11-30; Find matches
+  their `data-find` words): Updates' **Roll Back** `#rollf` (shown while a
+  previous binary is kept) and **Install a Version** `#pinf`; Dictation's
+  **Model Files** (`#vfst`, Check `#vfcheck`, Download `#vfget`, its log
+  `#vflog`); Remote machines' **Remove** `[data-remove]` on each host.
+- **Service Section** `#sec-service`: **Service Parts** `#svc`, a row per
+  part (dispatcher, Stream Deck, hotkey) with its state and Start / Stop /
+  Restart `[data-svc][data-part]`, then Restart everything and Stop
+  everything (`data-part="all"`).
+- **Event Log** `#sec-events`: Filter `#evq`, Refresh `#evrefresh`, the
+  table `#evlist`.
+- **Ask Row** `.ask`: the step before something that cannot be taken back
+  (`confirmIn`): the question, Yes and Cancel, in place of the button.
 - **Shortcut List** `#keys`: every keyboard shortcut (`ui.SHORTCUTS`), as a
   table under the form; keys that are settings show their saved value.
 - **Restart Note** `#wait`: saved settings waiting for a restart, with the

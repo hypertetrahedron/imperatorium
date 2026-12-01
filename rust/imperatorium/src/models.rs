@@ -125,6 +125,32 @@ fn worker_devices(w: &std::path::Path) -> String {
     }
 }
 
+/// What `voice status` reports, as the Settings window shows it: the
+/// worker (with what it would run on), whether Vulkan is missing, and each
+/// model the saved settings call for (the CPU fallback included), there or
+/// not, with its size. `devices` runs the worker once.
+pub fn status(home: Option<&str>, devices: bool) -> serde_json::Value {
+    let w = worker_path();
+    let dir = crate::voice::models_dir();
+    let models: Vec<serde_json::Value> = wanted(home, None, true)
+        .into_iter()
+        .map(|f| {
+            serde_json::json!({"file": f, "ok": dir.join(&f).is_file(), "known": known(&f).is_some(),
+                               "bytes": known(&f).map(|k| k.3)})
+        })
+        .collect();
+    serde_json::json!({
+        "ok": true,
+        "worker": w.to_string_lossy(),
+        "worker_ok": w.is_file(),
+        "devices": if devices && w.is_file() { Some(worker_devices(&w)) } else { None },
+        "vulkan_missing": vulkan_missing(),
+        "vulkan_note": NO_VULKAN,
+        "models_dir": dir.to_string_lossy(),
+        "models": models,
+    })
+}
+
 pub fn main(args: &[String], home: Option<&str>) -> i32 {
     let mut model = None;
     let mut cpu = false;
@@ -220,6 +246,16 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_lists_the_worker_and_every_model_wanted() {
+        let s = status(Some("C:/nowhere/imperatorium-test-home"), false);
+        assert_eq!(s["ok"], true);
+        assert!(s["devices"].is_null());
+        let files: Vec<&str> = s["models"].as_array().unwrap().iter().map(|m| m["file"].as_str().unwrap()).collect();
+        assert!(files.contains(&VAD), "{files:?}");
+        assert!(files.len() >= 2, "{files:?}");
+    }
 
     #[test]
     fn names() {

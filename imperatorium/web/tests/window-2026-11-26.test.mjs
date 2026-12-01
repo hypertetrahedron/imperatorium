@@ -42,7 +42,8 @@ describe("PreviewBuild", () => {
   it("the buttons ask for a preview by hand, and the badge still only shows a release", () => {
     for (const needle of ['id="prevcheck"', 'id="prevapply"', 'postUpdate("/api/update/check", {preview: true})',
                           'postUpdate("/api/update/apply", preview ? {preview: true} : {})',
-                          "imperatorium update --rollback"]) {
+                          // Since 2026-11-30 the window rolls back itself.
+                          "Roll back (below) puts back the binary it replaced"]) {
       assertIn(needle, SETTINGS_SCRIPT);
     }
     assertNotIn("d.channel", SETTINGS_SCRIPT);

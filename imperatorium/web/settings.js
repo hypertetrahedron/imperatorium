@@ -88,14 +88,23 @@ function draw(d){
         `<span class="err" hidden></span></div></div>`;
     }).join("") + (sec.id === "remote" ? hostsHtml(d.hosts) : "") +
       (sec.id === "notify" ? notifyExtrasHtml(d) : "") +
-      (sec.id === "updates" ? updatesHtml() : "") + `</section>`).join("") +
+      (sec.id === "voice" ? voiceFilesHtml() : "") +
+      (sec.id === "updates" ? updatesHtml() + updateMoreHtml() : "") +
+      (sec.id === "service" ? serviceHtml() : "") +
+      (sec.id === "events" ? eventsHtml() : "") + `</section>`).join("") +
     shortcutsHtml(d) + `<div id=nofind hidden>No setting matches.</div></div>`;
   $("#set").oninput = $("#set").onchange = e => { if (e.target.id !== "find") mark(); };
+  // A redraw (after a save) reads the open category's data again.
+  shownOnce.clear();
   wireCats(cats, findWas);
   wireColors();
   wireDesk();
   wireHosts();
   wireUpdates();
+  wireUpdateMore();
+  wireService();
+  wireVoiceFiles();
+  wireEvents();
   // A key field takes the combination pressed in it rather than typed text.
   for (const el of document.querySelectorAll("#set [data-record]")) el.onkeydown = e => {
     if (e.key === "Tab" || (!e.ctrlKey && !e.altKey && !e.metaKey && e.key !== "Backspace")) return;
@@ -149,6 +158,7 @@ function showCat(id){
   $("#pane").scrollTop = 0;
   try { localStorage.setItem("imperatorium.settings.cat", id); } catch (e) {}
   if (catFromHash() !== id) history.replaceState(null, "", "#" + encodeURIComponent(id));
+  if (onShow[id] && !shownOnce.has(id)) { shownOnce.add(id); onShow[id](); }
 }
 // Find: every field whose label, help or key has the text, across all
 // categories; the category list dims while the results stand in for it.
@@ -157,7 +167,7 @@ function findSettings(q){
   $("#pane").classList.toggle("finding", !!q);
   $("#catlist").classList.toggle("finding", !!q);
   if (!q) {
-    for (const f of document.querySelectorAll("#pane .f[data-key]")) f.hidden = false;
+    for (const f of document.querySelectorAll("#pane .f[data-key], #pane .f[data-find]")) f.hidden = false;
     $("#nofind").hidden = true;
     showCat(cat);
     return;
@@ -167,8 +177,8 @@ function findSettings(q){
     const title = (s.querySelector("h2") || {}).textContent || "";
     const whole = title.toLowerCase().includes(q);
     let hits = 0;
-    for (const f of s.querySelectorAll(".f[data-key]")) {
-      const hit = whole || (f.textContent + " " + f.dataset.key).toLowerCase().includes(q);
+    for (const f of s.querySelectorAll(".f[data-key], .f[data-find]")) {
+      const hit = whole || (f.textContent + " " + (f.dataset.key || f.dataset.find)).toLowerCase().includes(q);
       f.hidden = !hit; if (hit) hits++;
     }
     s.hidden = !hits && !whole;
@@ -248,7 +258,8 @@ function hostsHtml(hosts){
     `<div class="f"><label>Hosts</label><div class="ctl"><ul class="hosts">` + hosts.map(h =>
     `<li>${esc(h.label || h.name)}${h.label && h.label !== h.name ? ` (${esc(h.name)})` : ""}${
       h.tunnel ? " · tunnel" : ""} <span class="hst" data-host="${esc(h.name)}"></span> ` +
-    `<button type=button class="small inl" data-test="${esc(h.name)}">Test</button>` +
+    `<button type=button class="small inl" data-test="${esc(h.name)}">Test</button> ` +
+    `<button type=button class="small inl" data-remove="${esc(h.name)}">Remove</button>` +
     `<div class="rres" data-res="${esc(h.name)}" hidden></div></li>`).join("") +
     `</ul><button type=button class="small" id="rrefresh">Refresh now</button>` +
     `<span class="help">Polls every host at once instead of on its next turn (every 20 s, ` +
@@ -376,6 +387,22 @@ function wireHosts(){
   const pane = document.getElementById("sec-remote");
   if (pane) pane.onclick = async e => {
     const kb = e.target.closest("[data-keyfor]"), cb = e.target.closest("[data-copy]");
+    const rm = e.target.closest("[data-remove]"), ra = e.target.closest("[data-restart-after]");
+    if (rm) {
+      const h = rm.dataset.remove;
+      confirmIn(rm, `Remove ${h}? Its hooks come off it and it leaves config.json.`, "Remove",
+        row => removeHost(h, row.querySelector("input").checked, document.querySelector(`#set [data-res="${CSS.escape(h)}"]`)),
+        `<label class="chk"><input type=checkbox> also delete ~/.claude/imperatorium there</label>`);
+      return;
+    }
+    if (ra) {
+      ra.disabled = true;
+      let d;
+      try { d = await post("/api/remote/restart", {}); } catch (x) { d = {error: "dispatcher not answering"}; }
+      say(d.ok ? "Restarting the dispatcher - this page reloads when it is back." : (d.error || "not restarted"), !d.ok);
+      if (!d.ok) ra.disabled = false;
+      return;
+    }
     if (kb) {
       kb.disabled = true;
       let d;
@@ -435,7 +462,7 @@ function updatesHtml(){
     `<button type=button class="small" id="prevapply" hidden>Install preview</button></span>` +
     `<span class="help">Previews carry what is coming in the next release, sooner, and break more ` +
     `often. Installing one is checked and restarts things the same way as Update. To go back, ` +
-    `<code>imperatorium update --rollback</code> puts back the binary it replaced; the next ` +
+    `Roll back (below) puts back the binary it replaced; the next ` +
     `release newer than the preview is offered as usual.</span></div></div>`;
 }
 function agoText(s){
@@ -491,6 +518,7 @@ async function drawUpdates(d){
     pa.hidden = !(pfresh && p.installable !== false && !d.applying);
     pa.textContent = pfresh ? `Install preview ${p.latest}` : "Install preview";
   }
+  drawUpdateMore(d);
   return d;
 }
 async function postUpdate(path, body){
@@ -529,6 +557,268 @@ function wireUpdates(){
   };
   papply.onclick = install(papply, true);
 }
+// -- what the command line alone could do (2026-11-30) ------------------------
+// docs/cli-only-tasks.md listed it; each of these runs the same command
+// through the dispatcher (admin.rs).
+
+// A step before anything that cannot be taken back: the button gives way to
+// the question, a Yes and a Cancel, in place. `extra` is more of the
+// question (a checkbox); `onYes` gets the row, to read it.
+function confirmIn(btn, question, yes, onYes, extra){
+  const row = document.createElement("span");
+  row.className = "ask";
+  row.innerHTML = `<span>${esc(question)}</span>${extra || ""}<button type=button class="small danger" data-yes>${
+    esc(yes)}</button> <button type=button class="small" data-no>Cancel</button>`;
+  btn.hidden = true;
+  btn.after(row);
+  const done = () => { row.remove(); btn.hidden = false; };
+  row.querySelector("[data-no]").onclick = done;
+  row.querySelector("[data-yes]").onclick = () => { onYes(row); done(); };
+  row.querySelector("[data-yes]").focus();
+}
+
+// A job (`GET /api/job?kind=`): its lines in `pre` as it goes, then `onDone`.
+async function followJob(kind, pre, onDone){
+  let j;
+  try { j = await get("/api/job?kind=" + encodeURIComponent(kind)); } catch (e) { setTimeout(() => followJob(kind, pre, onDone), 2000); return; }
+  if (!j || !j.job) return;
+  pre.hidden = false;
+  pre.textContent = (j.log || []).join("\n") + (j.running ? "\n…" : "");
+  pre.scrollTop = pre.scrollHeight;
+  if (j.running) { setTimeout(() => followJob(kind, pre, onDone), 1000); return; }
+  if (onDone) onDone(j);
+}
+
+// -- Remote machines: Remove ----------------------------------------------
+// `remote remove HOST -y --no-restart [--purge]`: its hooks come off the
+// machine and it leaves config.json; the dispatcher polls it until restarted.
+async function removeHost(host, purge, out){
+  out.hidden = false; out.innerHTML = `<div class="rhead">Removing ${esc(host)}…</div><pre class="rlog" hidden></pre>`;
+  let d;
+  try { d = await post("/api/remote/remove", {host, purge}); } catch (e) { d = {error: "dispatcher not answering"}; }
+  if (!d.ok) { out.innerHTML = `<div class="rhead miss">${esc(d.error || "not removed")}</div>`; return; }
+  followJob("remote-remove", out.querySelector(".rlog"), j => {
+    out.querySelector(".rhead").outerHTML = j.code === 0
+      ? `<div class="rhead ok">${esc(host)} is removed. The dispatcher stops polling it when it restarts.</div>` +
+        `<button type=button class="small" data-restart-after>Restart the dispatcher now</button>`
+      : `<div class="rhead miss">${esc(host)} was not removed cleanly: the lines below say why.</div>`;
+  });
+}
+
+// -- Updates: roll back, or one version ----------------------------------
+function updateMoreHtml(){
+  return `<div class="f" id="rollf" data-find="roll back rollback previous version" hidden><label>Roll back</label><div class="ctl">` +
+    `<span id="rollst" class="help"></span>` +
+    `<span><button type=button class="small" id="rollgo">Roll back</button></span>` +
+    `<span class="help">Puts back the binary the last update replaced, and restarts like an update does. ` +
+    `Rolling back again undoes it.</span></div></div>` +
+    `<div class="f" id="pinf" data-find="install a version older newer release"><label for="pinv">Install a version</label><div class="ctl">` +
+    `<span><input type=text id="pinv" spellcheck=false autocomplete=off placeholder="0.4.0 or 0.4.0-preview.2"> ` +
+    `<button type=button class="small inl" id="pingo">Install</button></span>` +
+    `<span class="help">Any release, newer or older, checked against its signed manifest like an update. ` +
+    `An older version that finds state written by a newer one will not start, and says which version to ` +
+    `install: then run <code>imperatorium update --version X</code> in a terminal.</span></div></div>`;
+}
+function drawUpdateMore(d){
+  const f = document.getElementById("rollf");
+  if (!f) return;
+  f.hidden = !(d && d.ok && d.previous);
+  if (!f.hidden) document.getElementById("rollst").textContent = `The binary before the last update, ${d.previous}, is kept.`;
+  document.getElementById("pinf").hidden = !(d && d.ok);
+}
+function wireUpdateMore(){
+  const roll = document.getElementById("rollgo"), pin = document.getElementById("pingo"), v = document.getElementById("pinv");
+  if (!roll) return;
+  const run = async (body, what) => {
+    const d = await postUpdate("/api/update/apply", body);
+    say(d.ok ? `${what} ${d.version}: the dispatcher restarts in a moment.` : (d.error || "not done"), !d.ok);
+    drawUpdates();
+  };
+  roll.onclick = () => {
+    const was = (document.getElementById("rollst").textContent.match(/update, (.+), is kept/) || [])[1] || "the previous version";
+    confirmIn(roll, `Go back to ${was}?`, "Roll back", () => run({rollback: true}, "Rolling back to"));
+  };
+  pin.onclick = () => {
+    const want = v.value.trim().replace(/^v/, "");
+    if (!/^\d+\.\d+(\.\d+)?(-[\w.]+)?$/.test(want)) { say("Name a version: 0.4.0, or 0.4.0-preview.2.", true); v.focus(); return; }
+    confirmIn(pin, `Install ${want} in place of this version?`, `Install ${want}`, () => run({version: want}, "Installing"));
+  };
+  v.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); pin.click(); } };
+}
+
+// -- Service ----------------------------------------------------------------
+// Each part's unit and state (`GET /api/service`), and `imperatorium
+// start|stop|restart PART` for it. Only the live dispatcher, run by its own
+// unit, may: a test's or a foreground copy says to use a terminal.
+const PART_NAMES = {dispatcher: "Dispatcher", streamdeck: "Stream Deck", hotkey: "Global hotkey"};
+const PART_HELP = {dispatcher: "Serves this window and keeps track of the sessions.",
+  streamdeck: "Draws the Stream Deck's keys.", hotkey: "Brings the window up from anywhere."};
+function serviceHtml(){
+  return `<div class="f" data-find="service stop start restart dispatcher stream deck hotkey"><label>Parts</label><div class="ctl">` +
+    `<div id="svc"><span class="help">…</span></div>` +
+    `<span><button type=button class="small" id="svcrefresh">Refresh</button> ` +
+    `<button type=button class="small" data-svc="restart" data-part="all">Restart everything</button> ` +
+    `<button type=button class="small danger" data-svc="stop" data-part="all">Stop everything</button></span>` +
+    `<span class="help">Claude Code sessions keep running whatever is stopped here. Stopping the dispatcher ` +
+    `closes this window's connection: start it again with <code>imperatorium start</code> in a terminal ` +
+    `(it stays stopped until then, and through a restart of the computer only if the service is off).</span>` +
+    `</div></div>`;
+}
+// Pure: whether a unit's state (schtasks, systemd or launchd words) is running.
+function partRunning(state){ return /^(running|active|loaded)$/i.test(String(state || "").trim()); }
+function serviceRows(d){
+  if (!d || !d.ok) return `<span class="help">${esc((d && d.error) || "not answered")}</span>`;
+  const no = d.can_control ? "" : " disabled";
+  return `<ul class="hosts">` + d.parts.map(p => {
+    const run = partRunning(p.state);
+    const state = !p.installed ? "not installed" : run ? "running" : (p.state || "stopped").toLowerCase();
+    const btns = !p.installed ? "" : p.part === "dispatcher"
+      ? `<button type=button class="small inl" data-svc="restart" data-part="dispatcher"${no}>Restart</button> ` +
+        `<button type=button class="small inl danger" data-svc="stop" data-part="dispatcher"${no}>Stop</button>`
+      : (run ? `<button type=button class="small inl" data-svc="restart" data-part="${p.part}"${no}>Restart</button> ` +
+               `<button type=button class="small inl" data-svc="stop" data-part="${p.part}"${no}>Stop</button>`
+             : `<button type=button class="small inl" data-svc="start" data-part="${p.part}"${no}>Start</button>`);
+    return `<li title="${esc(p.unit || "")}">${esc(PART_NAMES[p.part] || p.part)} <span class="hst${
+      run || !p.installed ? "" : " bad"}">- ${esc(state)}</span> ${btns}<div class="help">${esc(PART_HELP[p.part] || "")}</div></li>`;
+  }).join("") + `</ul>` + (d.can_control ? "" : `<span class="help">This dispatcher is not the one the service runs, ` +
+    `so it leaves the service alone: use <code>imperatorium start|stop|restart</code> in a terminal.</span>`);
+}
+let svcCan = false;
+async function drawService(){
+  const box = document.getElementById("svc");
+  if (!box) return;
+  let d;
+  try { d = await get("/api/service"); } catch (e) { d = {error: "dispatcher not answering"}; }
+  svcCan = !!(d && d.can_control);
+  box.innerHTML = serviceRows(d);
+  for (const b of document.querySelectorAll('#sec-service [data-part="all"]')) b.disabled = !svcCan;
+}
+async function serviceDo(op, part){
+  let d;
+  try { d = await post("/api/service", {op, part}); } catch (e) { d = {error: "dispatcher not answering"}; }
+  if (!d.ok) { say(d.error || "not done", true); return; }
+  const what = part === "all" ? "everything" : PART_NAMES[part] || part;
+  const ends = part === "all" || part === "dispatcher";
+  say(op === "stop" && ends ? `Stopping ${what}: this window loses its dispatcher. Start it again with imperatorium start.`
+    : op === "restart" && ends ? `Restarting ${what}: this page reloads when the dispatcher is back.`
+    : `${op === "stop" ? "Stopping" : op === "start" ? "Starting" : "Restarting"} ${what}…`);
+  for (const ms of [2500, 6000]) setTimeout(drawService, ms);
+}
+function wireService(){
+  const sec = document.getElementById("sec-service");
+  if (!sec) return;
+  sec.onclick = e => {
+    if (e.target.closest("#svcrefresh")) { drawService(); return; }
+    const b = e.target.closest("[data-svc]");
+    if (!b || b.disabled) return;
+    const op = b.dataset.svc, part = b.dataset.part;
+    if (op === "stop" && (part === "dispatcher" || part === "all")) {
+      confirmIn(b, `Stop ${part === "all" ? "everything" : "the dispatcher"}? This window cannot start it again.`,
+        "Stop", () => serviceDo(op, part));
+    } else serviceDo(op, part);
+  };
+}
+
+// -- Dictation: the worker and the models ---------------------------------
+// `voice status` (`GET /api/voice/status`, with what the worker would run on)
+// and `voice fetch` as a job; the models are the saved settings' ones.
+function voiceFilesHtml(){
+  return `<div class="f" data-find="model files download worker whisper check"><label>Model files</label><div class="ctl">` +
+    `<div id="vfst"><span class="help">Not checked yet.</span></div>` +
+    `<label class="chk"><input type=checkbox id="vfcpu" checked> Also the CPU fallback model</label>` +
+    `<span><button type=button class="small" id="vfcheck">Check</button> ` +
+    `<button type=button class="small" id="vfget">Download what is missing</button></span>` +
+    `<pre class="rlog" id="vflog" hidden></pre>` +
+    `<span class="help">The worker comes from Imperatorium's release and each model from whisper.cpp's ` +
+    `repository on Hugging Face, every file checked against its SHA-256. The models are the saved ones: ` +
+    `save a change of model first.</span></div></div>`;
+}
+const mb = n => n ? Math.round(n / 1048576) + " MB" : "";
+function voiceRows(d){
+  if (!d || !d.ok) return `<span class="help">${esc((d && d.error) || "not answered")}</span>`;
+  return `<ul class="rrows">` +
+    `<li class="${d.worker_ok ? "ok" : "miss"}"><b>${d.worker_ok ? "ok" : "missing"}</b> worker: ${esc(d.worker)}${
+      d.devices ? ` <span class="help">(${esc(d.devices)})</span>` : ""}</li>` +
+    (d.vulkan_missing ? `<li class="miss"><b>missing</b> ${esc(d.vulkan_note)}</li>` : "") +
+    (d.models || []).map(m => `<li class="${m.ok ? "ok" : "miss"}"><b>${m.ok ? "ok" : "missing"}</b> ${esc(m.file)}${
+      m.ok ? "" : m.known ? ` <span class="help">${mb(m.bytes)}</span>` : ` <span class="help">not one this version can download</span>`}</li>`).join("") +
+    `</ul><span class="help">in ${esc(d.models_dir)}</span>`;
+}
+async function drawVoiceFiles(devices){
+  const box = document.getElementById("vfst");
+  if (!box) return;
+  let d;
+  try { d = await get("/api/voice/status" + (devices ? "?devices=1" : "")); } catch (e) { d = {error: "dispatcher not answering"}; }
+  box.innerHTML = voiceRows(d);
+}
+function wireVoiceFiles(){
+  const check = document.getElementById("vfcheck"), getb = document.getElementById("vfget");
+  if (!check) return;
+  check.onclick = async () => { check.disabled = true; await drawVoiceFiles(true); check.disabled = false; };
+  const after = j => {
+    getb.disabled = false;
+    say(j.code === 0 ? "Dictation's files are there." : "Some files could not be downloaded: the lines above say why.", j.code !== 0);
+    drawVoiceFiles(false);
+  };
+  getb.onclick = async () => {
+    getb.disabled = true;
+    let d;
+    try { d = await post("/api/voice/fetch", {cpu: document.getElementById("vfcpu").checked}); } catch (e) { d = {error: "dispatcher not answering"}; }
+    if (!d.ok) { say(d.error || "not started", true); getb.disabled = false; return; }
+    say("Downloading - a large model takes a few minutes.");
+    followJob("voice-fetch", document.getElementById("vflog"), after);
+  };
+  // A download started before this page was drawn.
+  get("/api/job?kind=voice-fetch").then(j => {
+    if (j && j.running) { getb.disabled = true; followJob("voice-fetch", document.getElementById("vflog"), after); }
+  }).catch(() => {});
+}
+
+// -- Event log ----------------------------------------------------------------
+// The newest hundred events (`GET /api/events`, newest first), as
+// `imperatorium events` prints them: when, what kind, and about what.
+function eventsHtml(){
+  return `<div class="f" data-find="event log events history"><label for="evq">Events</label><div class="ctl">` +
+    `<span><input type=search id="evq" spellcheck=false placeholder="Filter by kind or text"> ` +
+    `<button type=button class="small inl" id="evrefresh">Refresh</button></span>` +
+    `<div id="evlist"><span class="help">…</span></div>` +
+    `<span class="help">The newest hundred: prompts sent, sessions started and closed, worktrees made, ` +
+    `and the rest of what the dispatcher did.</span></div></div>`;
+}
+// Pure: one event as a row's three cells.
+function eventCells(e, now){
+  const at = new Date((e.at || 0) * 1000), day = new Date(now);
+  const sameDay = at.toDateString() === day.toDateString();
+  const when = (sameDay ? "" : at.toLocaleDateString() + " ") + at.toLocaleTimeString();
+  const text = e.summary || e.project || e.cwd || "";
+  return [when, e.kind || "", String(text)];
+}
+let eventsGot = [];
+function drawEventRows(){
+  const box = document.getElementById("evlist");
+  if (!box) return;
+  const q = (document.getElementById("evq").value || "").trim().toLowerCase();
+  const now = Date.now();
+  const rows = eventsGot.map(e => [e, eventCells(e, now)])
+    .filter(([e, c]) => !q || c.join(" ").toLowerCase().includes(q));
+  box.innerHTML = !eventsGot.length ? `<span class="help">No events yet.</span>`
+    : !rows.length ? `<span class="help">None matches.</span>`
+    : `<table class="keys ev"><tr><th>When</th><th>Kind</th><th>About</th></tr>` + rows.map(([e, c]) =>
+      `<tr title="${esc(JSON.stringify(e))}"><td>${esc(c[0])}</td><td>${esc(c[1])}</td><td>${esc(c[2])}</td></tr>`).join("") + `</table>`;
+}
+async function drawEvents(){
+  try { eventsGot = (await get("/api/events")).events || []; } catch (e) { eventsGot = []; }
+  drawEventRows();
+}
+function wireEvents(){
+  const r = document.getElementById("evrefresh");
+  if (!r) return;
+  r.onclick = drawEvents;
+  document.getElementById("evq").oninput = drawEventRows;
+}
+// Read when their category is first opened, not with the whole form.
+const onShow = {service: drawService, events: drawEvents, voice: () => drawVoiceFiles(false)};
+const shownOnce = new Set();
 function changes(){
   const out = {};
   for (const f of form.fields) {

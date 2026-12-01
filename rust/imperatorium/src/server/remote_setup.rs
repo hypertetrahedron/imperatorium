@@ -33,7 +33,7 @@ impl Shared {
         out
     }
 
-    fn configured_host(&self, name: &str) -> Option<Value> {
+    pub(super) fn configured_host(&self, name: &str) -> Option<Value> {
         load_config(self.home.as_deref())
             .get("remote")
             .and_then(|r| r.get("hosts"))
@@ -128,7 +128,7 @@ impl Shared {
 
     /// Only the live dispatcher, run by its own unit, restarts itself: a
     /// test's or a foreground copy would restart the machine's real one.
-    fn can_restart(&self) -> bool {
+    pub(super) fn can_restart(&self) -> bool {
         self.serves_live
             && self.store.is_some()
             && crate::service::Service::new("Imperatorium".into(), std::env::current_exe().unwrap_or_default(), paths::config_home(self.home.as_deref()), vec![])

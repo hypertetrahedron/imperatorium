@@ -179,13 +179,7 @@ fn rollback(prefix: &str) -> i32 {
         eprintln!("update: no {} - nothing to roll back to", prev.display());
         return 1;
     }
-    let was = std::process::Command::new(&prev)
-        .arg("version")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_start_matches("imperatorium ").to_string())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "the previous version".into());
+    let was = version_of(&prev).unwrap_or_else(|| "the previous version".into());
     let hold = exe.with_file_name(format!("{}.rollback", prev.file_name().unwrap_or_default().to_string_lossy()));
     let swapped = std::fs::copy(&exe, &hold)
         .map_err(|e| format!("{}: {e}", hold.display()))
@@ -200,6 +194,17 @@ fn rollback(prefix: &str) -> i32 {
     println!("rolled back: imperatorium {} -> {was} ({})", version(), exe.display());
     restart_services(prefix);
     0
+}
+
+/// What `<exe> version` says it is, if it says.
+fn version_of(exe: &Path) -> Option<String> {
+    let mut c = std::process::Command::new(exe);
+    c.arg("version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    crate::proc::no_window(&mut c);
+    c.output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_start_matches("imperatorium ").to_string())
+        .filter(|v| !v.is_empty())
 }
 
 /// Restart what runs from this binary, so the new one takes over.
@@ -218,13 +223,28 @@ fn restart_services(prefix: &str) {
 /// us, swaps the binary and restarts the services (this dispatcher last).
 pub struct Checker {
     state: std::sync::Mutex<Value>,
+    /// The kept previous binary's version, by its modification time: asked
+    /// of it once, not on every status.
+    previous: std::sync::Mutex<Option<(std::time::SystemTime, String)>>,
 }
 
 
 impl Default for Checker {
     fn default() -> Self {
-        Checker { state: std::sync::Mutex::new(serde_json::json!({})) }
+        Checker { state: std::sync::Mutex::new(serde_json::json!({})), previous: std::sync::Mutex::new(None) }
     }
+}
+
+/// What the window asks `Checker::apply` to install (Settings > Updates).
+pub enum Install {
+    /// The newest release the last check found.
+    Release,
+    /// The preview the last preview check found.
+    Preview,
+    /// One release by its version, newer or older (`update --version`).
+    Version(String),
+    /// The binary the last update replaced (`update --rollback`).
+    Rollback,
 }
 
 fn epoch() -> f64 {
@@ -258,6 +278,7 @@ impl Checker {
         if let Some(o) = s.as_object_mut() {
             o.insert("current".into(), Value::from(version()));
             o.insert("check".into(), Value::Bool(crate::pyish::truthy(Some(&crate::settings::value(cfg, "updates.check")))));
+            o.insert("previous".into(), self.previous().map(Value::from).unwrap_or(Value::Null));
             o.insert("ok".into(), Value::Bool(true));
         }
         s
@@ -287,6 +308,19 @@ impl Checker {
         *st = next;
     }
 
+    /// The version of the binary `--rollback` would put back, if one is kept.
+    fn previous(&self) -> Option<String> {
+        let prev = previous_of(&std::env::current_exe().ok()?);
+        let at = std::fs::metadata(&prev).and_then(|m| m.modified()).ok()?;
+        let mut known = self.previous.lk();
+        if let Some((_, v)) = known.as_ref().filter(|(t, _)| *t == at) {
+            return Some(v.clone());
+        }
+        let v = version_of(&prev).unwrap_or_else(|| "an earlier version".into());
+        *known = Some((at, v.clone()));
+        Some(v)
+    }
+
     fn keep_preview(&self, next: Value) {
         self.state.lk()["preview"] = next;
     }
@@ -306,29 +340,53 @@ impl Checker {
         });
     }
 
-    /// Run `imperatorium update` for the version the last check found: the
-    /// release, or with `preview` the preview the last preview check found.
+    /// Run `imperatorium update` for what the window asked: the release or
+    /// the preview the last check found, one version by name, or a rollback.
     /// A preview is installed by its own tag (`--version`), so it is the
     /// build whose notes the window showed even if the rolling preview has
     /// moved on since. Its output goes to `update.log` in the state folder.
-    pub fn apply(&self, log: &Path, preview: bool) -> Value {
+    pub fn apply(&self, log: &Path, what: Install) -> Value {
         let mut st = self.state.lk();
-        let found = if preview { st.get("preview").cloned().unwrap_or(Value::Null) } else { st.clone() };
-        let what = if preview { "preview" } else { "version" };
-        if found.get("newer") != Some(&Value::Bool(true)) {
-            return serde_json::json!({"ok": false, "error": format!("no newer {what} known - check first")});
-        }
-        if found.get("installable") == Some(&Value::Bool(false)) {
-            return serde_json::json!({"ok": false, "error": format!("the {} has no build for {}", if preview { "preview" } else { "release" }, this_triple())});
-        }
         if st.get("applying").and_then(Value::as_f64).is_some_and(|t| epoch() - t < 600.0) {
             return serde_json::json!({"ok": false, "error": "an update is already under way"});
         }
-        let latest = found.get("latest").and_then(Value::as_str).unwrap_or("").to_string();
-        if preview && parse(&latest).is_none() {
-            return serde_json::json!({"ok": false, "error": format!("the preview says it is {latest:?}, not a version")});
-        }
-        let args: Vec<&str> = if preview { vec!["update", "--version", &latest] } else { vec!["update", "--channel", "stable"] };
+        let (args, latest): (Vec<String>, String) = match what {
+            Install::Release | Install::Preview => {
+                let preview = matches!(what, Install::Preview);
+                let found = if preview { st.get("preview").cloned().unwrap_or(Value::Null) } else { st.clone() };
+                let what = if preview { "preview" } else { "version" };
+                if found.get("newer") != Some(&Value::Bool(true)) {
+                    return serde_json::json!({"ok": false, "error": format!("no newer {what} known - check first")});
+                }
+                if found.get("installable") == Some(&Value::Bool(false)) {
+                    return serde_json::json!({"ok": false, "error": format!("the {} has no build for {}", if preview { "preview" } else { "release" }, this_triple())});
+                }
+                let latest = found.get("latest").and_then(Value::as_str).unwrap_or("").to_string();
+                if preview && parse(&latest).is_none() {
+                    return serde_json::json!({"ok": false, "error": format!("the preview says it is {latest:?}, not a version")});
+                }
+                let args = if preview { vec!["update".into(), "--version".into(), latest.clone()] } else { vec!["update".into(), "--channel".into(), "stable".into()] };
+                (args, latest)
+            }
+            Install::Version(v) => {
+                let v = v.trim().trim_start_matches('v').to_string();
+                if parse(&v).is_none() {
+                    return serde_json::json!({"ok": false, "error": format!("{v:?} is not a version: 0.4.0, or 0.4.0-preview.2")});
+                }
+                if v == version() {
+                    return serde_json::json!({"ok": false, "error": format!("{v} is the version running now")});
+                }
+                (vec!["update".into(), "--version".into(), v.clone()], v)
+            }
+            Install::Rollback => {
+                drop(st);
+                let Some(was) = self.previous() else {
+                    return serde_json::json!({"ok": false, "error": "no earlier binary is kept here: nothing to roll back to"});
+                };
+                st = self.state.lk();
+                (vec!["update".into(), "--rollback".into()], was)
+            }
+        };
         let out = match std::fs::File::create(log) {
             Ok(f) => f,
             Err(e) => return serde_json::json!({"ok": false, "error": format!("{}: {e}", log.display())}),
@@ -471,10 +529,12 @@ pub fn main(args: &[String]) -> i32 {
             }
         }
     }
-    // The hosts' builds, so the dispatcher pushes the matching version.
+    // The hosts' builds, so the dispatcher pushes the matching version - on
+    // every platform, there before or not (2026-11-30): a remote Linux
+    // machine can be added at any time. Linux skips its own: it is the build.
     let targets: PathBuf = exe.parent().map(|d| d.join("targets")).unwrap_or_default();
-    for host_triple in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"] {
-        if host_triple == triple || !targets.join(host_triple).exists() && !cfg!(windows) {
+    for host_triple in crate::remote::HOST_TRIPLES {
+        if host_triple == triple {
             continue;
         }
         match fetch(&base, &m, host_triple) {
@@ -550,21 +610,30 @@ mod tests {
         assert_eq!(c.status(&cfg)["check"], false);
         // Nothing to install before a check has found something newer.
         let log = std::env::temp_dir().join("imperatorium-update-test.log");
-        assert_eq!(c.apply(&log, false)["ok"], false);
-        assert!(c.apply(&log, true)["error"].as_str().unwrap().contains("no newer preview"));
+        assert_eq!(c.apply(&log, Install::Release)["ok"], false);
+        assert!(c.apply(&log, Install::Preview)["error"].as_str().unwrap().contains("no newer preview"));
         *c.state.lk() = serde_json::json!({"newer": true, "latest": "9.9.9", "installable": false});
-        assert!(c.apply(&log, false)["error"].as_str().unwrap().contains("no build"));
+        assert!(c.apply(&log, Install::Release)["error"].as_str().unwrap().contains("no build"));
         // A newer release says nothing about the preview, and back.
-        assert!(c.apply(&log, true)["error"].as_str().unwrap().contains("no newer preview"));
+        assert!(c.apply(&log, Install::Preview)["error"].as_str().unwrap().contains("no newer preview"));
         *c.state.lk() = serde_json::json!({"preview": {"newer": true, "latest": "9.9.9-preview.1", "installable": false}});
-        assert!(c.apply(&log, false)["error"].as_str().unwrap().contains("no newer version"));
-        assert!(c.apply(&log, true)["error"].as_str().unwrap().contains("the preview has no build"));
+        assert!(c.apply(&log, Install::Release)["error"].as_str().unwrap().contains("no newer version"));
+        assert!(c.apply(&log, Install::Preview)["error"].as_str().unwrap().contains("the preview has no build"));
         *c.state.lk() = serde_json::json!({"preview": {"newer": true, "latest": "garbage"}});
-        assert!(c.apply(&log, true)["error"].as_str().unwrap().contains("not a version"));
+        assert!(c.apply(&log, Install::Preview)["error"].as_str().unwrap().contains("not a version"));
         *c.state.lk() = serde_json::json!({"newer": true, "latest": "9.9.9", "applying": epoch(),
                                            "preview": {"newer": true, "latest": "9.9.9-preview.1"}});
-        assert!(c.apply(&log, false)["error"].as_str().unwrap().contains("under way"));
-        assert!(c.apply(&log, true)["error"].as_str().unwrap().contains("under way"));
+        assert!(c.apply(&log, Install::Release)["error"].as_str().unwrap().contains("under way"));
+        assert!(c.apply(&log, Install::Preview)["error"].as_str().unwrap().contains("under way"));
+        // One version by name, and a rollback: refused before anything runs.
+        // (Never one that would start: this test must not update anything.)
+        assert!(c.apply(&log, Install::Version("1.2.3".into()))["error"].as_str().unwrap().contains("under way"));
+        *c.state.lk() = serde_json::json!({});
+        assert!(c.apply(&log, Install::Version("nonsense".into()))["error"].as_str().unwrap().contains("not a version"));
+        assert!(c.apply(&log, Install::Version(version().into()))["error"].as_str().unwrap().contains("running now"));
+        // The test binary has no `.previous` copy beside it.
+        assert!(c.apply(&log, Install::Rollback)["error"].as_str().unwrap().contains("nothing to roll back"));
+        assert!(c.status(&cfg)["previous"].is_null());
     }
 
     /// The daily (release) check keeps the last preview answer and an
