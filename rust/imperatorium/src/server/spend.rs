@@ -7,6 +7,15 @@ impl Shared {
     /// come with the notifier's port; the event is recorded as Python does.
     pub(super) fn budget_crossed(&self, crossing: &Value) {
         let window = crossing["window"].as_str().unwrap_or("");
+        // The plan's own windows running low: a provider with a key keeps
+        // sessions working (overflow, docs/research-openrouter.md).
+        let mut crossing = crossing.clone();
+        if ["five_hour", "seven_day"].contains(&window) {
+            if let Some(h) = self.overflow_hint() {
+                crossing["hint"] = json!(h);
+            }
+        }
+        let crossing = &crossing;
         // Pushed and spoken only by a dispatcher with a store of its own:
         // the read-only shadow must never buzz a phone.
         let channels = if self.store.is_some() {

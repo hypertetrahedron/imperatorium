@@ -57,8 +57,10 @@ mod pending;
 mod policy;
 mod procs;
 mod projects;
+mod providers;
 mod prs;
 mod pyish;
+mod qualify;
 mod registry;
 mod release;
 mod remote;
@@ -303,6 +305,9 @@ fn main() {
         Some("release-package") => release::main(&args[1..]),
         Some("release-keygen") => signing::keygen_main(),
         Some("voice") => models::main(&args[1..], home.as_deref()),
+        // Provider profiles (OpenRouter): keys, models, and Claude Code's
+        // apiKeyHelper (`provider key NAME`).
+        Some("provider") => providers::main(&args[1..], home.as_deref()),
         #[cfg(feature = "streamdeck")]
         Some("streamdeck") => streamdeck::main(&args[1..], home.as_deref()),
         Some("serve") => {

@@ -37,6 +37,8 @@ after `background.agent` and the `background` section, and
 `background.permission_mode`'s help naming the Send button's options.
 The `service` and `events` sections (2026-11-30, Settings' Service and Event
 log), after `updates` in every settings answer: they have no fields.
+The `providers` section (2026-12-02, Settings > Providers: OpenRouter), after
+`worktrees` in every settings answer: it has no fields.
 `inbox_twin/steps.jsonl` (2026-11-21): a session's record gains
 `last_stop_at` (when its last Stop hook came, for a "finishes" watch)
 after `last_event_at`; masked as a clock in both twins.

@@ -110,3 +110,15 @@ body{overflow:hidden}
   #catlist button{white-space:nowrap}
   #pane{overflow:visible;padding:16px 16px 96px}
 }
+
+/* Settings > Providers (2026-12-02) */
+#provs .prov{border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:4px 0 8px;display:flex;flex-direction:column;gap:6px}
+#provs .provhd{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+#provs .provrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#provs .provrow input[type=password],#provs .provrow input[type=search]{flex:1;min-width:16em}
+#provs .provmodels{border-collapse:collapse;width:100%}
+#provs .provmodels td{padding:3px 4px;border-top:1px solid var(--line);vertical-align:top}
+#provs .provmodels td.pm{white-space:nowrap;text-align:right}
+#provs .provhits{display:flex;flex-direction:column;gap:2px;max-height:18em;overflow:auto}
+#provs .provhit{display:flex;justify-content:space-between;gap:8px;align-items:center}
+#provs .bad{color:var(--fail)}

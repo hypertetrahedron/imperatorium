@@ -81,6 +81,10 @@ impl Shared {
                     payload.get("session_name").cloned().unwrap_or(Value::Null),
                 );
                 store.register(&key, token.as_ref(), &meta);
+                // Which provider it runs on, from its own environment: the
+                // truth for a resume, whoever started it.
+                let profile = payload.get("imperatorium_profile").and_then(Value::as_str).filter(|p| !p.is_empty());
+                store.set_profile(&key, profile);
                 // A new or resumed process has nothing in flight yet.
                 store.drop_fields(&key, &["stop_background_tasks", "stop_crons"]);
                 store.undismiss(&key);
@@ -632,7 +636,10 @@ fn hook_only_one(mut request: tiny_http::Request, shared: &Arc<Shared>, host: &s
     {
         let path = request.url().split('?').next().unwrap_or("").trim_end_matches('/').to_string();
         let park = path == "/permission/park";
-        let (code, body) = if request.method() != &tiny_http::Method::Post || !(path == "/hook" || park) {
+        // A provider's key for this host's sessions (providers.rs), for the
+        // token the dispatcher gave this host alone.
+        let key = path == "/provider/key";
+        let (code, body) = if request.method() != &tiny_http::Method::Post || !(path == "/hook" || park || key) {
             (404, json!({"error": "no such path"}))
         } else {
             let ctype = request
@@ -657,7 +664,9 @@ fn hook_only_one(mut request: tiny_http::Request, shared: &Arc<Shared>, host: &s
                         let empty = Map::new();
                         let p = v.as_object().unwrap_or(&empty);
                         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            if park {
+                            if key {
+                                shared.provider_key_for_host(p, host)
+                            } else if park {
                                 // Which host is the listener's to say; a pid
                                 // over there means nothing here.
                                 let mut p = p.clone();

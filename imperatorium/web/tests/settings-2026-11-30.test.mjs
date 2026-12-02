@@ -74,7 +74,8 @@ describe("Wiring", () => {
   it("each new part is drawn in its section and read when first opened", () => {
     for (const s of ['sec.id === "voice" ? voiceFilesHtml()', 'sec.id === "updates" ? updatesHtml() + updateMoreHtml()',
                      'sec.id === "service" ? serviceHtml()', 'sec.id === "events" ? eventsHtml()']) assertIn(s, SETTINGS_SCRIPT);
-    assertIn("const onShow = {service: drawService, events: drawEvents, voice: () => drawVoiceFiles(false)};", SETTINGS_SCRIPT);
+    assertIn("const onShow = {service: drawService, events: drawEvents, voice: () => drawVoiceFiles(false), providers: drawProviders};",
+             SETTINGS_SCRIPT);
     assertIn("if (onShow[id] && !shownOnce.has(id))", fn("showCat"));
   });
 

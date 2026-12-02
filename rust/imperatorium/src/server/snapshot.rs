@@ -380,6 +380,12 @@ impl Shared {
             sid.clone()
         };
         row.insert("key".into(), json!(key));
+        // The provider profile it runs on (providers.rs), for its badge and
+        // the model picker; none on the login.
+        if let Some(name) = self.store.as_ref().and_then(|s| s.profile(&key)).filter(|n| !n.is_empty()) {
+            row.insert("provider_label".into(), json!(self.profile_label(&name)));
+            row.insert("provider".into(), json!(name));
+        }
         let state = row.get("state").and_then(Value::as_str).map(str::to_string);
         let ended = matches!(
             state.as_deref(),

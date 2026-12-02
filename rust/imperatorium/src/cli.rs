@@ -902,6 +902,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("Window", "hotkey", "[--once] [--hotkey KEYS]", "The global hotkey that raises the window (Windows)"),
     ("Window", "streamdeck", "", "The Stream Deck surface"),
     ("Window", "voice", "...", "The dictation model: fetch and check"),
+    ("Sessions", "provider", "list | key NAME | set-key NAME [--from FILE] | forget-key NAME | models NAME [--refresh] | check NAME", "Provider profiles (OpenRouter): a session's model calls go to that provider's key; `key NAME` is what Claude Code's apiKeyHelper runs"),
     ("Sessions", "sessions", "[--json]", "List live sessions (* = wants attention); also: sessions chain|info|titles|items|list|stats ID, sessions batch (a whole corpus in one run)"),
     ("Sessions", "projects", "[--json]", "List the projects the dispatcher knows"),
     ("Sessions", "send", "PROMPT... (-s SESSION | -p PROJECT) [--mode auto|inject|launch|background] [--dry-run]", "Send a prompt to a session, or route it to a project"),

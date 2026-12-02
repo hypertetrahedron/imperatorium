@@ -49,6 +49,12 @@
       "rate": 0
     }
   },
+  "providers": {
+    "_comment": "Sessions whose model calls go to a gateway instead of your Claude login. OpenRouter is always here, off until Settings > Providers has its key (kept encrypted beside this file, never in it). models: what New session and /model offer, the first the default (unset: Imperatorium's tested list, which Settings > Providers can change); haiku: background calls; subagent: unset follows the session; permission_mode: how its sessions start (null: your own default). Another Anthropic-compatible gateway: a name, base_url and models.",
+    "openrouter": {
+      "permission_mode": "acceptEdits"
+    }
+  },
   "budget": {
     "_comment": "Rate-limit percentages that raise an event (and a push/speech when those are on), once per window. Needs the usage numbers from the mod or the statusline; `imperatorium install` sets up one of them.",
     "thresholds": [

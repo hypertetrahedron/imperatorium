@@ -42,6 +42,9 @@ fn opt(options: &Map<String, Value>, k: &str) -> Option<String> {
 /// "" keeps the session's own, which resuming wants.
 pub fn build_command(prompt: &str, options: &Map<String, Value>) -> Vec<String> {
     let mut cmd = vec!["claude".to_string(), "--bg".to_string()];
+    // A provider profile's settings: they reach a --bg session where a
+    // shell's environment may not (docs/openrouter-spike.md).
+    crate::launch::with_settings(&mut cmd, crate::launch::settings_of(options));
     let name = match options.get("name") {
         None | Some(Value::Null) => short_name(prompt),
         Some(v) => Some(crate::pyish::py_str(v)).filter(|s| !s.is_empty()),

@@ -119,7 +119,7 @@ describe("SidebarMenu", () => {
       assertIn(`<option value=${m}>`, page);
     assertIn('spawnFrom("new", bg ? "background" : "window", {session_id: null, cwd: p.path,', SCRIPT);
     // 2026-11-23: no greeting - a background session with no task starts idle.
-    assertIn('prompt: bg ? text : "", permission_mode: mode, model, effort});', SCRIPT);
+    assertIn('prompt: bg ? text : "", permission_mode: mode, model, effort, provider});', SCRIPT);
   });
 
   it("projects are found by name or folder", () => {

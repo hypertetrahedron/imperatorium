@@ -672,16 +672,49 @@ pub fn inject(host: &Host, deploy: &Deploy, socket: &str, token: Option<&str>, c
     Ok(())
 }
 
-/// remote.start_background: `claude --bg` in `cwd` on `host`.
+/// A provider profile on `host` (providers.rs): its settings and the
+/// host's token, on stdin to the host's own binary, which writes them under
+/// `~/.claude/imperatorium` for its user alone. The key is not sent: the
+/// host asks the dispatcher for it, through the tunnel, each time.
+pub fn install_profile(host: &Host, deploy: &Deploy, name: &str, settings: &Value, token: &str) -> Result<(), String> {
+    if !crate::providers::valid_name(name) {
+        return Err(format!("not a provider name: {name}"));
+    }
+    let Some((_, port)) = host.tunnel else {
+        return Err(format!("{} has no tunnel back here, which a provider's key needs", host.name));
+    };
+    deploy.ensure()?;
+    let body = json!({"settings": settings, "token": token, "port": port}).to_string();
+    let done = run(&host.name, &format!("{REMOTE_BIN} provider install {name}"), Some(body.into_bytes()), CALL_TIMEOUT)?;
+    if done.code != 0 {
+        return Err(format!("installing {name} there: {}", last_line(&text(&done.stderr), format!("ssh exited {}", done.code))));
+    }
+    Ok(())
+}
+
+/// Pure: the `--settings` argument for a profile installed on a host,
+/// double-quoted so the host expands $HOME (the name is a plain word).
+pub fn host_settings_arg(name: &str) -> String {
+    format!("--settings \"$HOME/.claude/imperatorium/profiles/{name}.settings.json\"")
+}
+
+/// remote.start_background: `claude --bg` in `cwd` on `host`; on a provider
+/// profile installed there when `options` names one (`remote_profile`).
 pub fn start_background(host: &Host, cwd: &str, prompt: &str, options: &Map<String, Value>) -> Result<Value, String> {
     if strip(prompt).is_empty() {
         return Err("prompt is empty".into());
     }
     let argv = crate::background::build_command(prompt, options);
+    let profile = options
+        .get("remote_profile")
+        .and_then(Value::as_str)
+        .filter(|n| crate::providers::valid_name(n))
+        .map(|n| format!("{} ", host_settings_arg(n)))
+        .unwrap_or_default();
     // The claude path is deliberately not quoted: it comes from config,
     // written with $HOME, and quoting would stop the host expanding it.
     let cmd = format!(
-        "cd {} && {} {}",
+        "cd {} && {} {profile}{}",
         sh_quote(cwd),
         host.claude,
         argv[1..].iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" ")
@@ -1141,6 +1174,11 @@ impl Fleet {
     pub fn read(&self, host: &str, session_id: &str, limit: usize, cwd: Option<&str>) -> Result<(Vec<Value>, String), String> {
         let p = self.per(host).ok_or_else(|| format!("host {host} is not configured"))?;
         p.reader.read(session_id, limit, cwd)
+    }
+
+    pub fn install_profile(&self, host: &str, name: &str, settings: &Value, token: &str) -> Result<(), String> {
+        let p = self.per(host).ok_or_else(|| format!("host {host} is not configured"))?;
+        install_profile(&p.host, &p.deploy, name, settings, token)
     }
 
     pub fn inject(&self, host: &str, socket: &str, token: Option<&str>, content: &str) -> Result<(), String> {

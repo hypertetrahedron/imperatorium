@@ -127,6 +127,11 @@ pub fn hook_main() -> i32 {
     ] {
         payload.insert(key.into(), env_value(var));
     }
+    // The provider profile the session started on (providers.rs), set by the
+    // profile's settings `env`; a session on the login sends nothing new.
+    if let Ok(p) = std::env::var("IMPERATORIUM_PROFILE") {
+        payload.insert("imperatorium_profile".into(), Value::String(p));
+    }
 
     let endpoint =
         std::env::var("IMPERATORIUM_ENDPOINT").unwrap_or_else(|_| DEFAULT_ENDPOINT.into());

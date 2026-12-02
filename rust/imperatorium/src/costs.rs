@@ -54,6 +54,10 @@ pub fn resolve(model: Option<&Value>) -> (String, bool) {
         &empty
     });
     let name = crate::pyish::strip(&re.replace_all(&raw, "")).to_lowercase();
+    // A gateway's model (an OpenRouter id), at the gateway's own price.
+    if crate::providers::price_of(&name).is_some() {
+        return (name, true);
+    }
     let mut best: Option<&str> = None;
     for (known, _, _) in PRICES {
         let hit = name == *known || name.starts_with(&format!("{known}-"));
@@ -89,12 +93,15 @@ pub fn rewrite_cost(model: Option<&Value>, tokens: Option<&Value>, ttl: Option<&
     let Some(t) = tokens.and_then(Value::as_f64) else {
         return Value::Null;
     };
+    let ttl = ttl.and_then(Value::as_f64).unwrap_or(0.0);
+    if let Some(p) = crate::providers::price_of(&key) {
+        return json!(t * p[3] / 1e6);
+    }
     let pin = PRICES
         .iter()
         .find(|p| p.0 == key)
         .map(|p| p.1)
         .unwrap_or(0.0);
-    let ttl = ttl.and_then(Value::as_f64).unwrap_or(0.0);
     let write = if ttl >= 3600.0 { WRITE_1H } else { WRITE_5M };
     json!(t * pin * write / 1e6)
 }
@@ -117,6 +124,12 @@ fn read_ratio(key: &str) -> f64 {
 /// costs.price: dollars for one token vector at a priced model's list price,
 /// the terms added in Python's order so the floats agree.
 pub fn price(key: &str, v: &[i64; 5]) -> f64 {
+    if !PRICES.iter().any(|p| p.0 == key) {
+        if let Some(p) = crate::providers::price_of(key) {
+            // [input, output, cache read, cache write]: what the gateway lists.
+            return (v[0] as f64 * p[0] + v[1] as f64 * p[1] + v[2] as f64 * p[2] + (v[3] + v[4]) as f64 * p[3]) / 1e6;
+        }
+    }
     let (pin, pout) = PRICES
         .iter()
         .find(|p| p.0 == key)
@@ -684,6 +697,20 @@ fn session_files(sid: &str, root: &std::path::Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gateway_model_is_priced_at_the_gateways_list() {
+        crate::providers::publish_prices(&crate::providers::parse_models(&json!({"data": [
+            {"id": "costtest/kimi", "pricing": {"prompt": "0.000001", "completion": "0.000004",
+                                                "input_cache_read": "0.0000001", "input_cache_write": "0.000002"}}]})));
+        assert_eq!(resolve(Some(&json!("CostTest/Kimi"))), ("costtest/kimi".into(), true));
+        // 1M in, 1M out, 1M read, 1M written at 5m and 1M at 1h.
+        let v = [1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000];
+        assert!((price("costtest/kimi", &v) - (1.0 + 4.0 + 0.1 + 2.0 * 2.0)).abs() < 1e-9);
+        assert_eq!(rewrite_cost(Some(&json!("costtest/kimi")), Some(&json!(1_000_000)), None), json!(2.0));
+        // Still unknown: not priced.
+        assert!(!resolve(Some(&json!("costtest/other"))).1);
+    }
 
     #[test]
     fn model_ids() {
