@@ -712,6 +712,10 @@
    "Worktrees"
   ],
   [
+   "providers",
+   "Providers"
+  ],
+  [
    "notify",
    "Notifications"
   ],

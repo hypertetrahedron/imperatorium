@@ -14,6 +14,25 @@ are optional.
 
 ### Added
 
+- OpenRouter models, picked the way Claude's are. Settings > Providers takes
+  an OpenRouter key, kept encrypted beside config.json (DPAPI on Windows) and
+  only ever shown masked. Its models (GLM, Kimi, DeepSeek, GPT, Gemini, Qwen
+  and the rest; the list is yours to change) then appear in New session and
+  in /model, grouped under the provider. A session on one still runs in
+  Claude Code, with hooks, approvals and this window as usual; only its model
+  calls go to OpenRouter, billed to that key. Picking a model on the other
+  side - OpenRouter from a Claude session, or back - ends the session and
+  resumes the same conversation there, its tool-call ids made acceptable to
+  the other side. Sessions on a provider carry a badge, start in the
+  provider's own mode (acceptEdits unless Settings changes it), show context
+  against the model's real window, and are costed at the price of the host
+  that served each request (else the provider's list price); the key's spend is read from OpenRouter and the
+  budget alerts apply to its limit. `imperatorium provider` manages keys and
+  models from a terminal. Other Anthropic-compatible gateways can be added
+  as profiles in config.json (`providers`). A remote host with a tunnel takes
+  them too: the dispatcher hands the key to that host's sessions through the
+  tunnel, for a token of that host's, and never stores it there. See
+  docs/research-openrouter.md.
 - Imperatorium is now a single native binary, `imperatorium`. There is no
   Python, no virtualenv and nothing else to install. It does everything the
   Python version did: the dispatcher, the window, the hooks, the command-line

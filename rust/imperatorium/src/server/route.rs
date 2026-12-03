@@ -191,6 +191,10 @@ impl Shared {
             "/api/fleet/watch",
             "/api/fleet/action",
             "/api/ask",
+            "/api/providers/key",
+            "/api/providers/save",
+            "/api/providers/refresh",
+            "/api/session/switch",
         ];
         if API.contains(&path) && object.is_none() {
             return (400, Body::Json(json!({"error": "expected an object"})));
@@ -443,6 +447,23 @@ impl Shared {
                     Body::Json(self.send_typed(store, p.get("session_id"), p.get("prompt"))),
                 )
             }
+            // Provider profiles (providers.rs): keys, the model list, and
+            // moving a session to another provider - the window's alone.
+            "/api/providers/key" | "/api/providers/save" | "/api/providers/refresh" | "/api/session/switch" => {
+                if !from_window {
+                    return (403, Body::Json(json!({"ok": false, "error": "only the Imperatorium window changes providers"})));
+                }
+                let Some(store) = &self.store else {
+                    return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
+                };
+                let got = match path {
+                    "/api/providers/key" => self.post_provider_key(p),
+                    "/api/providers/save" => self.post_provider_save(p),
+                    "/api/providers/refresh" => self.post_provider_refresh(),
+                    _ => self.switch_session(store, p),
+                };
+                (200, Body::Json(got))
+            }
             "/api/spawn" => {
                 // Starts processes and makes worktrees: only the window.
                 if !from_window {
@@ -483,6 +504,7 @@ impl Shared {
                                              permission_mode: text("permission_mode").as_deref(),
                                              model: text("model").as_deref(),
                                              effort: text("effort").as_deref(),
+                                             provider: p.get("provider").and_then(Value::as_str),
                                          })
                     }
                     _ => self.close_session(store, sid.as_deref()),
@@ -620,6 +642,10 @@ impl Shared {
             ("GET", "/settings") => (200, self.page(&ui::SETTINGS, &self.window_token, false)),
             ("GET", "/api/history") => (200, Body::Json(self.api_history(&q))),
             ("GET", "/api/claude/catalog") => (200, Body::Json(self.api_catalog())),
+            ("GET", "/api/providers") => (200, Body::Json(self.api_providers())),
+            ("GET", "/api/providers/catalog") => {
+                (200, Body::Json(self.api_provider_catalog(&arg("name"), &arg("q"))))
+            }
             ("GET", "/api/session/op") => {
                 let got = self.modlink.as_ref().and_then(|l| l.result(&arg("id")));
                 (200, Body::Json(json!({"ok": true, "done": got.is_some(), "result": got})))

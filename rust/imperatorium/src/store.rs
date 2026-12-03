@@ -12,6 +12,8 @@ use std::sync::Mutex;
 use serde_json::{json, Map, Value};
 
 const MAX_EVENTS: usize = 400;
+/// Sessions whose provider profile is remembered.
+const PROFILES_KEPT: usize = 2000;
 
 fn now() -> f64 {
     std::time::SystemTime::now()
@@ -69,6 +71,7 @@ impl Store {
                     "prefs",
                     "dismissed",
                     "reviewed",
+                    "profiles",
                 ] {
                     if let Some(v) = loaded.get(key).filter(|v| v.is_object() || v.is_array()) {
                         data.insert(key.into(), v.clone());
@@ -287,6 +290,53 @@ impl Store {
             let gone = Self::table(data, "reviewed").shift_remove(sid).is_some();
             (gone, gone)
         })
+    }
+
+    /// Which provider profile a session runs on (providers.rs): `None`
+    /// records the Claude login. Kept apart from `sessions`, which a
+    /// SessionEnd forgets: a resume of an ended session needs it. The
+    /// oldest entries go past PROFILES_KEPT.
+    pub fn set_profile(&self, sid: &str, profile: Option<&str>) {
+        self.put_profile(sid, profile, false)
+    }
+
+    /// set_profile, the login recorded even with nothing before it: a
+    /// session moved there whose transcript still ends on another
+    /// provider's model.
+    pub fn set_profile_always(&self, sid: &str, profile: Option<&str>) {
+        self.put_profile(sid, profile, true)
+    }
+
+    fn put_profile(&self, sid: &str, profile: Option<&str>, always: bool) {
+        if sid.is_empty() {
+            return;
+        }
+        self.with(|data| {
+            // The login is recorded only over an earlier profile: a machine
+            // that never uses one keeps no table at all.
+            if !always && profile.is_none() && !data.get("profiles").is_some_and(|t| t.get(sid).is_some()) {
+                return ((), false);
+            }
+            let t = Self::table(data, "profiles");
+            let want = json!(profile.unwrap_or(""));
+            if t.get(sid) == Some(&want) {
+                return ((), false);
+            }
+            // Re-inserted at the end, so the oldest are dropped first.
+            t.shift_remove(sid);
+            t.insert(sid.into(), want);
+            while t.len() > PROFILES_KEPT {
+                let Some(oldest) = t.keys().next().cloned() else { break };
+                t.shift_remove(&oldest);
+            }
+            ((), true)
+        })
+    }
+
+    /// The session's recorded profile: Some("") for the login, None when
+    /// nothing was ever recorded for it.
+    pub fn profile(&self, sid: &str) -> Option<String> {
+        self.data.lk().get("profiles")?.get(sid)?.as_str().map(str::to_string)
     }
 
     pub fn reviewed(&self) -> Map<String, Value> {
@@ -539,6 +589,32 @@ mod core_tests {
         assert!(again.unmark_reviewed("a"));
         assert!(!again.unmark_reviewed("a"));
         assert!(Store::open(&d.state()).unwrap().reviewed().is_empty());
+    }
+
+    #[test]
+    fn a_sessions_profile_outlives_the_session() {
+        let d = Dir::new("profiles");
+        let s = Store::open(&d.state()).unwrap();
+        assert_eq!(s.profile("a"), None, "never recorded");
+        s.register("a", None, &meta(json!({"cwd": "C:/x"})));
+        s.set_profile("a", Some("openrouter"));
+        s.set_profile("b", None);
+        assert!(!s.snapshot().contains_key("profiles") || s.profile("b").is_none(), "nothing recorded for the login alone");
+        s.set_profile("b", Some("x"));
+        s.set_profile("b", None);
+        s.forget("a");
+        let again = Store::open(&d.state()).unwrap();
+        assert_eq!(again.profile("a").as_deref(), Some("openrouter"));
+        assert_eq!(again.profile("b").as_deref(), Some(""), "the login, recorded");
+        // A session moved to the login is recorded there with nothing before.
+        again.set_profile_always("c", None);
+        assert_eq!(again.profile("c").as_deref(), Some(""));
+        // Only the newest PROFILES_KEPT are kept.
+        for i in 0..PROFILES_KEPT {
+            again.set_profile(&format!("s{i}"), Some("x"));
+        }
+        assert_eq!(again.profile("a"), None);
+        assert_eq!(again.profile(&format!("s{}", PROFILES_KEPT - 1)).as_deref(), Some("x"));
     }
 
     #[test]

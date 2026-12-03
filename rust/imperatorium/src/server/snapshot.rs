@@ -380,6 +380,12 @@ impl Shared {
             sid.clone()
         };
         row.insert("key".into(), json!(key));
+        // The provider profile it runs on (providers.rs), for its badge and
+        // the model picker; none on the login.
+        if let Some(name) = self.store.as_ref().and_then(|s| s.profile(&key)).filter(|n| !n.is_empty()) {
+            row.insert("provider_label".into(), json!(self.profile_label(&name)));
+            row.insert("provider".into(), json!(name));
+        }
         let state = row.get("state").and_then(Value::as_str).map(str::to_string);
         let ended = matches!(
             state.as_deref(),
@@ -401,6 +407,7 @@ impl Shared {
             let line = self.doing_line(&sid);
             row.insert("doing".into(), json!(line));
         }
+        let mut gateway_window: Option<u64> = None;
         if let Some(got) = self.usage.session(&key) {
             let mut u = Map::new();
             for k in [
@@ -415,6 +422,12 @@ impl Shared {
                 "lines_removed",
             ] {
                 u.insert(k.into(), got.get(k).cloned().unwrap_or(Value::Null));
+            }
+            // A gateway model's own window, not the 1M Claude Code assumes
+            // for a model it does not know (put right once `work` is in).
+            if truthy(row.get("provider")) {
+                gateway_window = [got.get("model_id"), u.get("model")].into_iter().flatten()
+                    .filter_map(Value::as_str).find_map(crate::providers::context_of).filter(|c| *c > 0);
             }
             row.insert("usage".into(), Value::Object(u));
         }
@@ -477,6 +490,20 @@ impl Shared {
             None
         };
         let work = self.work(row, stat);
+        // The share of a gateway model's window: from the tokens in context
+        // where known, else the statusline's whole-number share of 1M scaled.
+        if let (Some(ctx), Some(Value::Object(u))) = (gateway_window, row.get_mut("usage")) {
+            let said = u.get("context_size").and_then(Value::as_f64).filter(|s| *s > 0.0);
+            let pct = match (work.get("context_tokens").and_then(Value::as_f64), said, u.get("context_pct").and_then(Value::as_f64)) {
+                (Some(t), _, _) if t > 0.0 => Some(t * 100.0 / ctx as f64),
+                (_, Some(said), Some(p)) => Some(p * said / ctx as f64),
+                _ => None,
+            };
+            if let Some(p) = pct {
+                u.insert("context_pct".into(), json!((p * 10.0).round() / 10.0));
+            }
+            u.insert("context_size".into(), json!(ctx as f64));
+        }
         row.insert("work".into(), work);
     }
 

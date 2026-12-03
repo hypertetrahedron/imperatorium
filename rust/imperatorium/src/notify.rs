@@ -197,6 +197,10 @@ impl Notifier {
         {
             text.push_str(&format!(", resets {}", crate::paths::local_hm(r)));
         }
+        // Overflow (2026-12-02): where work can go on when the plan runs low.
+        if let Some(h) = crossing.get("hint").and_then(Value::as_str).filter(|h| !h.is_empty()) {
+            text.push_str(&format!(" - {h}"));
+        }
         if let Some((_, cfg, true)) = channel(channels, "ntfy") {
             self.push(
                 cfg,
@@ -262,6 +266,17 @@ impl Notifier {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_budget_alert_says_where_work_can_go_on() {
+        let n = Notifier::default();
+        // No channels: only the text.
+        assert_eq!(n.budget(&vec![], &json!({"window": "five_hour", "used": 81.4})), "5-hour limit at 81%");
+        assert_eq!(
+            n.budget(&vec![], &json!({"window": "seven_day", "used": 95, "hint": "pick one with /model"})),
+            "weekly limit at 95% - pick one with /model"
+        );
+    }
 
     #[test]
     fn lines_match_python() {

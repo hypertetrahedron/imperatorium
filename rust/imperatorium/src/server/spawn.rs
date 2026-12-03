@@ -226,6 +226,17 @@ impl Shared {
                 options.insert(k.into(), json!(v));
             }
         }
+        // The provider: the one the window picked, the model's, or for a
+        // resume or fork the parent's (providers.rs).
+        // A new session takes only what was picked; a resume or fork carries on
+        // where its parent ran.
+        let profile = self.start_profile(&mut options, p, if kind == Kind::New { None } else { parent })?;
+        if let Some(par) = parent.filter(|_| kind != Kind::New) {
+            self.api_safe_when_stopped(par);
+            if !truthy(p.get("model")) {
+                self.keep_model(&mut options, par, profile.as_deref());
+            }
+        }
         let queue_first = |sid: &str| {
             if !first.trim().is_empty() {
                 store.enqueue(sid, first, true);
@@ -240,7 +251,9 @@ impl Shared {
                     text("permission_mode").as_deref(),
                     text("model").as_deref(),
                     text("effort").as_deref(),
+                    crate::launch::settings_of(&options),
                 )?;
+                store.set_profile(&sid, profile.as_deref());
                 queue_first(&sid);
                 Ok(got)
             }
@@ -255,29 +268,38 @@ impl Shared {
                 let sid = uuid4();
                 self.print_fork(parent.unwrap_or(""), cut.as_deref().unwrap_or(""), &sid, run_in, first, &options,
                                 w == "window")?;
+                store.set_profile(&sid, profile.as_deref());
                 Ok(json!({"session_id": sid, "first_turn": "headless"}))
             }
             (Kind::Fork, "window") => {
                 let sid = uuid4();
                 let mut cmd = crate::launch::resume_command(parent.unwrap_or(""), true);
                 cmd.extend(["--session-id".into(), sid.clone()]);
+                crate::launch::with_settings(&mut cmd, crate::launch::settings_of(&options));
+                if let Some(m) = options.get("resume_model").or(options.get("model")).and_then(Value::as_str) {
+                    cmd.extend(["--model".into(), m.to_string()]);
+                }
                 let terminal = crate::launch::open_terminal(run_in, &cmd)?;
+                store.set_profile(&sid, profile.as_deref());
                 queue_first(&sid);
                 Ok(json!({"session_id": sid, "terminal": terminal, "command": cmd.join(" ")}))
             }
             (Kind::Fork, _) => {
                 let got = crate::launch::resume(parent.unwrap_or(""), Some(run_in), "background", true, Some(first), &options)?;
+                self.record_background(got["id"].as_str(), profile.as_deref());
                 Ok(json!({"bg_id": got["id"], "command": got["command"]}))
             }
             (Kind::Resume, "window") => {
                 let sid = parent.unwrap_or("");
                 let got = crate::launch::resume(sid, Some(run_in), "window", false, None, &options)?;
+                store.set_profile(sid, profile.as_deref());
                 queue_first(sid);
                 Ok(json!({"session_id": sid, "terminal": got["terminal"], "command": got["command"]}))
             }
             (Kind::Resume, _) => {
                 let sid = parent.unwrap_or("");
                 let got = crate::launch::resume(sid, Some(run_in), "background", false, Some(first), &options)?;
+                self.record_background(got["id"].as_str(), profile.as_deref());
                 Ok(json!({"session_id": sid, "bg_id": got["id"], "command": got["command"]}))
             }
         }
@@ -305,10 +327,13 @@ impl Shared {
             "--fork-session".into(), "--session-id".into(), sid.into(), "--output-format".into(), "json".into(),
         ];
         for (key, flag) in [("model", "--model"), ("permission_mode", "--permission-mode"), ("agent", "--agent")] {
-            if let Some(v) = options.get(key).filter(|v| truthy(Some(v))) {
+            let v = if key == "model" { options.get("resume_model").or(options.get(key)) } else { options.get(key) };
+            if let Some(v) = v.filter(|v| truthy(Some(v))) {
                 cmd.extend([flag.to_string(), crate::pyish::py_str(v)]);
             }
         }
+        let settings = crate::launch::settings_of(options).map(str::to_string);
+        crate::launch::with_settings(&mut cmd, settings.as_deref());
         cmd.push(first.to_string());
         let dir = self.state_dir().join("forks");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -336,7 +361,8 @@ impl Shared {
             let ok = status.as_ref().is_ok_and(|s| s.success());
             let mut e = json!({"kind": "fork_first_turn", "session_id": sid, "cwd": run_in, "ok": ok});
             if ok && then_window {
-                let cmd = crate::launch::resume_command(&sid, false);
+                let mut cmd = crate::launch::resume_command(&sid, false);
+                crate::launch::with_settings(&mut cmd, settings.as_deref());
                 match crate::launch::open_terminal(&run_in, &cmd) {
                     Ok(t) => e["terminal"] = json!(t),
                     Err(err) => e["error"] = json!(err),

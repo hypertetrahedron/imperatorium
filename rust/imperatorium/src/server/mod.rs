@@ -36,6 +36,7 @@ mod dispatch;
 mod fleet;
 mod hook;
 mod prefs;
+mod providers;
 mod remote_setup;
 mod route;
 mod snapshot;
@@ -168,6 +169,8 @@ pub struct Shared {
     /// What the watch loop saw at its last look. A leaf lock, as is `book`;
     /// the two are never held together.
     watch_mem: Mutex<crate::fleet::Memory>,
+    /// Provider profiles (providers.rs): each key's credit, and what failed.
+    providers_live: Mutex<providers::ProviderLive>,
 }
 
 impl Shared {
@@ -295,6 +298,7 @@ impl Shared {
             tunnels: Mutex::new(HashMap::new()),
             book: Mutex::new(crate::fleet::Book::open(book_path)),
             watch_mem: Mutex::new(crate::fleet::Memory::default()),
+            providers_live: Mutex::new(providers::ProviderLive::default()),
         }
     }
 
@@ -496,6 +500,17 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
                     .unwrap_or(crate::account_spend::EVERY);
                     std::thread::sleep(std::time::Duration::from_secs_f64(wait));
                 }
+            });
+        }
+        // Provider profiles: the cached prices at once, then each key's
+        // model list (daily) and credit (every few minutes) - only for a
+        // profile with a key, so nothing is asked of a gateway nobody uses.
+        shared.publish_cached_prices();
+        if shared.store.is_some() {
+            let poller = Arc::clone(&shared);
+            std::thread::spawn(move || loop {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poller.poll_providers(false)));
+                std::thread::sleep(std::time::Duration::from_secs_f64(crate::timing::secs(providers::CREDIT_EVERY)));
             });
         }
         let me = Arc::downgrade(&shared);

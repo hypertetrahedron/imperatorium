@@ -91,6 +91,7 @@ function draw(d){
       (sec.id === "voice" ? voiceFilesHtml() : "") +
       (sec.id === "updates" ? updatesHtml() + updateMoreHtml() : "") +
       (sec.id === "service" ? serviceHtml() : "") +
+      (sec.id === "providers" ? providersHtml() : "") +
       (sec.id === "events" ? eventsHtml() : "") + `</section>`).join("") +
     shortcutsHtml(d) + `<div id=nofind hidden>No setting matches.</div></div>`;
   $("#set").oninput = $("#set").onchange = e => { if (e.target.id !== "find") mark(); };
@@ -103,6 +104,7 @@ function draw(d){
   wireUpdates();
   wireUpdateMore();
   wireService();
+  wireProviders();
   wireVoiceFiles();
   wireEvents();
   // A key field takes the combination pressed in it rather than typed text.
@@ -719,6 +721,165 @@ function wireService(){
   };
 }
 
+// -- Providers: OpenRouter and other gateways (2026-12-02) ------------------
+// A profile sends a session's model calls to a gateway instead of the
+// Claude login (docs/research-openrouter.md). Its key is kept encrypted
+// beside config.json and only ever shown masked; its models are the ones
+// New Session and /model offer. Each change here is saved at once
+// (/api/providers/save), not with the form's Save.
+let provData = null;
+function providersHtml(){
+  return `<div class="f" data-find="openrouter provider gateway api key model kimi glm deepseek qwen gpt gemini grok">` +
+    `<label>Providers</label><div class="ctl"><div id="provs"><span class="help">…</span></div>` +
+    `<span class="help">A session started on a provider's model runs in Claude Code as usual - hooks, approvals, ` +
+    `this window - but its model calls go to that provider and are billed to its key, not your Claude plan. ` +
+    `Pick its models in New session or with /model; picking one on the other side resumes the session there.</span>` +
+    `</div></div>`;
+}
+// Pure: "$1.20 used today · $98.80 left of $100", from GET /v1/key.
+function creditLine(c){
+  if (!c) return "";
+  const m = v => "$" + (Math.round(v * 100) / 100).toFixed(2);
+  const parts = [];
+  if (c.usage_daily != null) parts.push(m(c.usage_daily) + " today");
+  if (c.usage_monthly != null) parts.push(m(c.usage_monthly) + " this month");
+  if (c.limit != null && c.limit_remaining != null) parts.push(m(c.limit_remaining) + " left of " + m(c.limit));
+  else if (c.limit == null) parts.push("no limit on this key");
+  return parts.join(" · ");
+}
+// Pure: one profile's block.
+function providerHtml(p, modes){
+  const rows = (p.models || []).map((m, i) => `<tr data-model="${esc(m.id)}"><td><b>${esc(shortName(m.name || m.id))}</b>` +
+    `<div class="help"><code>${esc(m.id)}</code>${m.description ? " · " + esc(m.description.replace(/^[^·]*· /, "")) : ""}` +
+    `${m.listed === false ? " · not in the provider's list" : ""}</div></td>` +
+    `<td class="pm"><button type=button class=small data-pmove="-1" ${i ? "" : "disabled"} aria-label="up">↑</button>` +
+    `<button type=button class=small data-pmove="1" ${i < p.models.length - 1 ? "" : "disabled"} aria-label="down">↓</button>` +
+    `<button type=button class="small" data-pdrop>Remove</button></td></tr>`).join("");
+  const opts = (sel, none) => `<option value="">${esc(none)}</option>` + (p.models || []).map(m =>
+    `<option value="${esc(m.id)}"${m.id === sel ? " selected" : ""}>${esc(shortName(m.name || m.id))}</option>`).join("") +
+    (sel && !(p.models || []).some(m => m.id === sel) ? `<option value="${esc(sel)}" selected>${esc(sel)}</option>` : "");
+  const key = p.key ? `key <code>${esc(p.key_masked || "")}</code>` : `<b>no key yet</b>`;
+  const credit = p.credit ? " · " + esc(creditLine(p.credit)) : "";
+  return `<div class="prov" data-prov="${esc(p.name)}">` +
+    `<div class="provhd"><label><input type=checkbox data-pon ${p.enabled ? "checked" : ""}> <b>${esc(p.label)}</b></label> ` +
+    `<span class="help">${key}${credit}${p.error ? ` · <span class="bad">${esc(p.error)}</span>` : ""}</span></div>` +
+    `<div class="provrow"><input type=password data-pkey autocomplete=off spellcheck=false placeholder="${
+      p.key ? "paste a new key to replace it" : p.openrouter ? "sk-or-… (openrouter.ai/keys)" : "API key"}">` +
+    `<button type=button class=small data-psavekey>Save key</button>` +
+    (p.key ? `<button type=button class="small danger" data-pforget>Forget key</button>` : "") + `</div>` +
+    `<div class="provrow"><span class="help">Models offered (first is the default):</span></div>` +
+    `<table class="provmodels">${rows || `<tr><td class="help">none - add one below</td></tr>`}</table>` +
+    `<div class="provrow"><input type=search data-pfind placeholder="Add a model: search the ${p.catalog_count || ""} models ${esc(p.label)} lists" ` +
+    `spellcheck=false><button type=button class=small data-prefresh>Refresh list</button></div><div class="provhits"></div>` +
+    `<div class="provrow"><label>Default model <select data-pf="main">${opts(p.main, "the first above")}</select></label> ` +
+    `<label>Background calls <select data-pf="haiku">${opts(p.haiku, "the default model")}</select></label> ` +
+    `<label>Subagents <select data-pf="subagent">${opts(p.subagent, "the session's model")}</select></label></div>` +
+    `<div class="provrow"><label>Starts in <select data-pf="permission_mode"><option value="">your own default mode</option>${
+      (modes || []).map(m => `<option${m === p.permission_mode ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label>` +
+    `<span class="help">unless New session picks a mode</span></div>` +
+    (p.catalog_at ? `<div class="help">model list from ${esc(new Date(p.catalog_at * 1000).toLocaleString())}</div>` : "") +
+    `</div>`;
+}
+// Pure: OpenRouter's "Vendor: Name" without the vendor.
+function shortName(n){ const i = String(n).indexOf(": "); return i > 0 ? String(n).slice(i + 2) : String(n); }
+async function drawProviders(){
+  const box = document.getElementById("provs");
+  if (!box) return;
+  let d;
+  try { d = await get("/api/providers"); } catch (e) { d = {ok: false, error: "dispatcher not answering"}; }
+  if (!d.ok) { box.innerHTML = `<span class="help bad">${esc(d.error || "unavailable")}</span>`; return; }
+  provData = d;
+  box.innerHTML = (d.providers || []).map(p => providerHtml(p, d.permission_modes)).join("");
+}
+async function provSave(name, body){
+  let d;
+  try { d = await post("/api/providers/save", {name, ...body}); } catch (e) { d = {ok: false, error: "dispatcher not answering"}; }
+  if (!d.ok) { say(d.error || "not saved", true); return; }
+  say("Saved.");
+  drawProviders();
+}
+function provOf(name){ return ((provData && provData.providers) || []).find(p => p.name === name); }
+let provFindTimer = 0;
+async function provFind(block, name, q){
+  const hits = block.querySelector(".provhits");
+  if (!q.trim()) { hits.innerHTML = ""; return; }
+  let d;
+  try { d = await get("/api/providers/catalog?name=" + encodeURIComponent(name) + "&q=" + encodeURIComponent(q)); }
+  catch (e) { d = {ok: false}; }
+  if (!d.ok) { hits.innerHTML = `<span class="help bad">${esc(d.error || "unavailable")}</span>`; return; }
+  hits.innerHTML = (d.models || []).slice(0, 30).map(m => `<div class="provhit"><span><b>${esc(shortName(m.name))}</b> ` +
+    `<code>${esc(m.id)}</code><span class="help"> ${esc(m.description || "")}</span></span>` +
+    (m.listed ? `<span class="help">offered</span>` : `<button type=button class=small data-padd="${esc(m.id)}">Add</button>`) +
+    `</div>`).join("") || (d.total ? `<span class="help">no match</span>`
+      : `<span class="help">the provider's list is not loaded yet: save a key, or press Refresh list</span>`);
+}
+function wireProviders(){
+  const sec = document.getElementById("sec-providers");
+  if (!sec) return;
+  sec.addEventListener("click", async e => {
+    const block = e.target.closest("[data-prov]");
+    if (!block) return;
+    const name = block.dataset.prov, p = provOf(name);
+    if (!p) return;
+    const ids = (p.models || []).map(m => m.id);
+    const t = e.target;
+    if (t.closest("[data-psavekey]")) {
+      const key = block.querySelector("[data-pkey]").value.trim();
+      if (!key) { say("paste the key first", true); return; }
+      say("checking the key with " + p.label + "…");
+      let d;
+      try { d = await post("/api/providers/key", {name, key}); } catch (x) { d = {ok: false, error: "dispatcher not answering"}; }
+      if (!d.ok) { say(d.error || "not saved", true); return; }
+      say("Key saved (" + d.key_masked + "). Its models are in New session and /model.");
+      drawProviders();
+    } else if (t.closest("[data-pforget]")) {
+      confirmIn(t.closest("[data-pforget]"), `Forget the ${p.label} key? Sessions on it stop working until a key is saved again.`,
+        "Forget", async () => {
+          try { await post("/api/providers/key", {name, forget: true}); } catch (x) {}
+          say("Key forgotten."); drawProviders();
+        });
+    } else if (t.closest("[data-pdrop]")) {
+      const id = t.closest("tr").dataset.model;
+      provSave(name, {models: ids.filter(x => x !== id)});
+    } else if (t.closest("[data-pmove]")) {
+      const id = t.closest("tr").dataset.model, by = +t.closest("[data-pmove]").dataset.pmove;
+      const i = ids.indexOf(id), j = i + by;
+      if (i < 0 || j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      provSave(name, {models: ids});
+    } else if (t.closest("[data-padd]")) {
+      const id = t.closest("[data-padd]").dataset.padd;
+      if (!ids.includes(id)) provSave(name, {models: [...ids, id]});
+    } else if (t.closest("[data-prefresh]")) {
+      say("asking " + p.label + " for its models…");
+      let d;
+      try { d = await post("/api/providers/refresh", {name}); } catch (x) { d = {ok: false}; }
+      say(d.ok ? "Model list refreshed." : "Could not refresh: " + Object.values(d.errors || {}).join("; "), !d.ok);
+      drawProviders();
+    }
+  });
+  sec.addEventListener("change", e => {
+    const block = e.target.closest("[data-prov]");
+    if (!block) return;
+    e.stopPropagation();
+    const name = block.dataset.prov;
+    if (e.target.matches("[data-pon]")) provSave(name, {enabled: e.target.checked});
+    else if (e.target.matches("[data-pf]")) {
+      const f = e.target.dataset.pf, v = e.target.value;
+      provSave(name, {[f]: v || null});
+    }
+  });
+  sec.addEventListener("input", e => {
+    if (!e.target.closest("[data-prov]")) return;
+    // Saved on their own, not with the form: no "unsaved" mark.
+    e.stopPropagation();
+    if (!e.target.matches("[data-pfind]")) return;
+    const block = e.target.closest("[data-prov]");
+    clearTimeout(provFindTimer);
+    provFindTimer = setTimeout(() => provFind(block, block.dataset.prov, e.target.value), 250);
+  });
+}
+
 // -- Dictation: the worker and the models ---------------------------------
 // `voice status` (`GET /api/voice/status`, with what the worker would run on)
 // and `voice fetch` as a job; the models are the saved settings' ones.
@@ -817,7 +978,7 @@ function wireEvents(){
   document.getElementById("evq").oninput = drawEventRows;
 }
 // Read when their category is first opened, not with the whole form.
-const onShow = {service: drawService, events: drawEvents, voice: () => drawVoiceFiles(false)};
+const onShow = {service: drawService, events: drawEvents, voice: () => drawVoiceFiles(false), providers: drawProviders};
 const shownOnce = new Set();
 function changes(){
   const out = {};

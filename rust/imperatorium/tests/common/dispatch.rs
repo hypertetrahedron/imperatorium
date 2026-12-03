@@ -383,6 +383,11 @@ fn main() {
             std::process::exit(1);
         }
         append("inject.log", &format!("{}\n{}", joined, stdin));
+    } else if joined.contains("provider install") {
+        let mut stdin = String::new();
+        let _ = std::io::stdin().read_to_string(&mut stdin);
+        append("install.log", &format!("{}
+{}", joined, stdin));
     } else if joined.contains("--bg") {
         println!("Background session started: b1abcde1");
     }

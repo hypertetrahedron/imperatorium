@@ -61,12 +61,19 @@ impl Shared {
                 return json!({"ok": false, "error": "that session is still running - focus it, or fork it to branch off"});
             }
         }
-        let options = self
+        let mut options = self
             .config()
             .get("background")
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
+        // It goes back to the provider it was on (providers.rs).
+        let profile = self.session_profile(session_id);
+        if let Err(e) = self.with_profile(&mut options, profile.as_deref()) {
+            return json!({"ok": false, "error": e});
+        }
+        self.api_safe_when_stopped(session_id);
+        self.keep_model(&mut options, session_id, profile.as_deref());
         // A fork runs beside the session it came from, so it gets a worktree
         // of its own, made from the branch that session has checked out -
         // else both edit the same files. A resume by id finds the session
@@ -96,6 +103,9 @@ impl Shared {
                     return json!({"ok": false, "error": e});
                 }
             };
+        if where_ == "background" {
+            self.record_background(got.get("id").and_then(Value::as_str), profile.as_deref());
+        }
         let mut e = json!({"kind": if fork { "fork" } else { "resume" }, "session_id": session_id,
                            "cwd": cwd, "summary": got["command"]});
         if let Some(m) = &made {
@@ -140,10 +150,17 @@ impl Shared {
             })
         });
         let sid = uuid4();
-        let mut got = match crate::launch::new_session(cwd.as_deref(), &sid, start.permission_mode, start.model, start.effort) {
+        let profile = self.choose_profile(start.provider.map(|v| json!(v)).as_ref(), start.model, None);
+        let settings = match profile.as_deref().map(|n| self.profile_settings(n)).transpose() {
+            Ok(s) => s,
+            Err(e) => return json!({"ok": false, "error": e}),
+        };
+        let mut got = match crate::launch::new_session(cwd.as_deref(), &sid, start.permission_mode, start.model, start.effort,
+                                                       settings.as_deref()) {
             Ok(g) => g,
             Err(e) => return json!({"ok": false, "error": e}),
         };
+        store.set_profile(&sid, profile.as_deref());
         let e = json!({"kind": "new", "cwd": cwd, "summary": got["command"], "session_id": got["session_id"]});
         store.add_event_json(e);
         if close {
@@ -719,7 +736,35 @@ impl Shared {
                     _ => {}
                 }
             }
-            match crate::remote::start_background(&host, &path, &prompt, &background_options()) {
+            // A model or provider picked in the window (New session on a
+            // host's project): the profile goes there first. Only the window
+            // may spend a provider's key this way.
+            let mut options = background_options();
+            if as_user {
+                if let Some(m) = text("model").filter(|m| m != "default") {
+                    if !crate::providers::valid_model(&m) {
+                        set(&mut out, json!({"ok": false, "error": format!("not a model name: {m}")}));
+                        return out;
+                    }
+                    options.insert("model".into(), json!(m));
+                }
+                if let Some(name) = self.choose_profile(p.get("provider"), text("model").as_deref(), None) {
+                    let installed = self.remote_profile_settings(&name).and_then(|settings| {
+                        let token = self.host_token(&host.name)?;
+                        self.fleet.as_ref().ok_or("no remote hosts".to_string())?
+                            .install_profile(&host.name, &name, &settings, &token)
+                    });
+                    if let Err(e) = installed {
+                        set(&mut out, json!({"ok": false, "error": e}));
+                        return out;
+                    }
+                    if text("permission_mode").is_none() {
+                        self.profile_mode(&mut options, Some(&name));
+                    }
+                    options.insert("remote_profile".into(), json!(name));
+                }
+            }
+            match crate::remote::start_background(&host, &path, &prompt, &options) {
                 Err(e) => set(&mut out, json!({"ok": false, "error": e})),
                 Ok(started) => {
                     let e = json!({"kind": "dispatch_remote", "cwd": path,
@@ -1347,7 +1392,8 @@ impl Shared {
     /// styles, agents and terminal-free commands (claude_catalog).
     pub(super) fn api_catalog(&self) -> Value {
         self.catalog.ensure(None, Self::now());
-        json!({"ok": true, "catalog": self.catalog.get(), "probing": self.catalog.probing()})
+        json!({"ok": true, "catalog": self.catalog.get(), "probing": self.catalog.probing(),
+               "providers": self.provider_catalog()})
     }
 
     /// GET /api/slash/commands?session=: every slash command the window
@@ -1448,7 +1494,7 @@ impl Shared {
 }
 
 /// dispatcher.NOT_RUNNING.
-const NOT_RUNNING: &str = "that session is not running here, so there is nothing to close";
+pub(super) const NOT_RUNNING: &str = "that session is not running here, so there is nothing to close";
 
 /// The short id `claude stop` takes, for a `claude --bg` session's row.
 /// Whether what a session waits on you for holds its queued prompts. A
@@ -1465,7 +1511,7 @@ pub(super) fn holds_queue(row: &Row) -> bool {
     !(kind == Some("complete") || (kind == Some("notification") && note == Some("idle_prompt")))
 }
 
-fn bg_id(row: &Row) -> Option<String> {
+pub(super) fn bg_id(row: &Row) -> Option<String> {
     if row.get("kind").and_then(Value::as_str) != Some("background") {
         return None;
     }

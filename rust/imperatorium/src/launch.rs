@@ -87,6 +87,21 @@ fn shim_target(text: &str) -> Option<String> {
     })
 }
 
+/// `--settings FILE` right after `claude`: the settings file of a provider
+/// profile (providers.rs), which sends the session's model calls to that
+/// provider. None or "" leaves the command as it was.
+pub fn with_settings(cmd: &mut Vec<String>, settings: Option<&str>) {
+    if let Some(s) = settings.filter(|s| !s.is_empty()) {
+        let at = cmd.len().min(1);
+        cmd.splice(at..at, ["--settings".to_string(), s.to_string()]);
+    }
+}
+
+/// The profile settings file an options map carries (`settings`), if any.
+pub fn settings_of(options: &Map<String, Value>) -> Option<&str> {
+    options.get("settings").and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
 /// history.resume_command: what a person would type.
 pub fn resume_command(session_id: &str, fork: bool) -> Vec<String> {
     let mut cmd = vec![
@@ -200,7 +215,11 @@ pub fn resume(
     let action = if fork { "fork" } else { "resume" };
     match where_ {
         "window" => {
-            let cmd = resume_command(session_id, fork);
+            let mut cmd = resume_command(session_id, fork);
+            with_settings(&mut cmd, settings_of(options));
+            // A resume may also move the session to another model (the
+            // window's model picker, across providers).
+            add_model(&mut cmd, options.get("resume_model").and_then(Value::as_str), None)?;
             let terminal = open_terminal(cwd, &cmd)?;
             Ok(json!({"ok": true, "action": action, "where": "window", "terminal": terminal,
                       "command": cmd.join(" ")}))
@@ -212,6 +231,9 @@ pub fn resume(
             }
             let mut opts = options.clone();
             opts.insert("name".into(), json!(""));
+            if let Some(m) = opts.shift_remove("resume_model").filter(|m| m.is_string()) {
+                opts.insert("model".into(), m);
+            }
             let mut all = opts
                 .get("extra")
                 .and_then(Value::as_array)
@@ -223,7 +245,9 @@ pub fn resume(
             // (2026-11-23), as a new background session does.
             let text = match prompt.filter(|p| !p.trim().is_empty()) {
                 Some(p) => p,
-                None if fork => "",
+                // A switch to another provider (the window's model picker)
+                // waits for the next prompt rather than starting a turn.
+                None if fork || options.get("idle") == Some(&json!(true)) => "",
                 None => "Continue where you left off.",
             };
             let started = crate::background::start(text, cwd, &opts)?;
@@ -265,6 +289,9 @@ pub struct Start<'a> {
     pub permission_mode: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    /// A provider profile by name ("" or "claude": the login); None lets
+    /// the model choose (providers.rs).
+    pub provider: Option<&'a str>,
 }
 
 /// The effort levels `claude --effort` takes.
@@ -301,10 +328,12 @@ pub fn new_session(
     permission_mode: Option<&str>,
     model: Option<&str>,
     effort: Option<&str>,
+    settings: Option<&str>,
 ) -> Result<Value, String> {
     let cwd = dir_ok(cwd)?;
     let mut cmd = new_command(session_id, permission_mode)?;
     add_model(&mut cmd, model, effort)?;
+    with_settings(&mut cmd, settings);
     let terminal = open_terminal(cwd, &cmd)?;
     Ok(
         json!({"ok": true, "action": "new", "where": "window", "terminal": terminal,
@@ -341,6 +370,20 @@ mod tests {
             assert!(add_model(&mut vec![], Some(bad), None).is_err(), "{bad}");
         }
         assert!(add_model(&mut vec![], None, Some("ultra")).is_err());
+    }
+
+    #[test]
+    fn a_profile_settings_file_goes_right_after_claude() {
+        let mut c = new_command("s1", Some("plan")).unwrap();
+        with_settings(&mut c, Some("C:/state/profiles/openrouter.settings.json"));
+        assert_eq!(c, ["claude", "--settings", "C:/state/profiles/openrouter.settings.json", "--session-id", "s1",
+                       "--permission-mode", "plan"]);
+        let mut c = resume_command("s1", false);
+        with_settings(&mut c, Some(""));
+        with_settings(&mut c, None);
+        assert_eq!(c, ["claude", "--resume", "s1"]);
+        let o = json!({"settings": "f.json"});
+        assert_eq!(settings_of(o.as_object().unwrap()), Some("f.json"));
     }
 
     #[test]

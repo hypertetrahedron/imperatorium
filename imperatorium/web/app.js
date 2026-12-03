@@ -224,6 +224,7 @@ function tile(s, short, depth){
       // hosts made five tiles alike (persona runs, 2026-11-24).
       s.host && prefs.group !== "host" ? `<span class="hb" title="on ${esc(s.host)}">${esc(s.host)}</span>` : ""}${
       s.elevated ? `<span class="hb adm" title="${esc(ADMIN_TIP)}">admin</span>` : ""}${
+      s.provider ? `<span class="hb prov" title="${esc(providerTip(s))}">${esc(s.provider_label || s.provider)}</span>` : ""}${
       pinned ? `<span class="pin">★</span>` : ""}</span>${
       plain ? "" : `<span class="why" title="${esc(label)}">${esc(label)}</span>`}<span class="sig">${
       tileSignals(s, now, open)}</span>${
@@ -472,11 +473,18 @@ function drawSessions(){
 function headSub(s, branch){
   const parts = [];
   if (s.elevated) parts.push(`<span class="hadm" title="${esc(ADMIN_TIP)}">admin</span>`);
+  if (s.provider) parts.push(`<span class="hprov" title="${esc(providerTip(s))}">${esc(s.provider_label || s.provider)}</span>`);
   if (branch) parts.push(`<span class="hbr" title="git branch">&#9095; ${esc(branch)}</span>`);
   if (s.worktree) parts.push(`<span class="hwt" title="a worktree, not the main checkout">${WT_ICON} worktree ${esc(s.worktree)}</span>`);
   else if (branch) parts.push(`<span class="hwt main" title="the project's main checkout">main checkout</span>`);
   const rest = s.cwd ? esc(s.cwd) : "";
   return parts.join(" ") + (parts.length && rest ? " <span class=hsep>·</span> " : "") + rest;
+}
+// A session whose model calls go to a provider profile (OpenRouter,
+// 2026-12-02) rather than the Claude login.
+function providerTip(s){
+  return "its model calls go to " + (s.provider_label || s.provider) +
+    ", billed to that key, not your Claude plan - change the model with /model";
 }
 // A session started from an administrator terminal (2026-11-24,
 // imperatorium-c9): Windows keeps the window from typing into it.
@@ -1194,8 +1202,10 @@ function statusHtml(s, d, now, folded){
     ].filter(Boolean).join(" · "), "", u.context_pct >= 80 ? "warn" : "");
   const sp = d.spend;
   if (sp && sp.cost_usd != null){
-    cell("cost", "≈$" + sp.cost_usd.toFixed(2), "the whole session, subagents included, estimated at API list prices" +
-      (u.cost_usd != null ? `; Claude Code reports $${u.cost_usd.toFixed(2)} for its current run` : ""));
+    cell("cost", "≈$" + sp.cost_usd.toFixed(2), s.provider
+      ? "the whole session, subagents included, at " + (s.provider_label || s.provider) + "'s list prices"
+      : "the whole session, subagents included, estimated at API list prices" +
+        (u.cost_usd != null ? `; Claude Code reports $${u.cost_usd.toFixed(2)} for its current run` : ""));
     sum.push("≈$" + sp.cost_usd.toFixed(2));
   } else if (u.cost_usd != null){
     cell("cost", "$" + u.cost_usd.toFixed(2), "as Claude Code reports it to the statusline, for its current run");
@@ -1211,6 +1221,7 @@ function statusHtml(s, d, now, folded){
   // The model and the permission mode close the folded line too (2026-11-29).
   const model = shortModel(u.model || st.model_id || "");
   cell("model", model);
+  if (s.provider) cell("provider", s.provider_label || s.provider, providerTip(s));
   cell("mode", st.permission_mode || "", "permission mode");
   if (model) sum.push(esc(model));
   if (st.permission_mode) sum.push(esc(MODE_WORD[st.permission_mode] || st.permission_mode));
@@ -4689,7 +4700,7 @@ async function spawnFrom(kind, where, o = {}){
   // A background session with nothing to do starts idle and waits for its
   // first message (2026-11-23: `claude --bg` needs no prompt).
   const body = {kind, where, session_id: sid, cwd: o.cwd || null, prompt: text,
-    permission_mode: o.permission_mode, model: o.model, effort: o.effort};
+    permission_mode: o.permission_mode, model: o.model, effort: o.effort, provider: o.provider};
   const title = SPAWN_TITLE[kind + " " + where] || "New session";
   say("checking where it would run…", k);
   const plan = await post("/api/spawn", {...body, plan: true});
@@ -5002,7 +5013,12 @@ async function loadCatalog(force){
   if (!force && claudeCatalog && Date.now() - catalogAt < 600000) return claudeCatalog;
   try {
     const r = await get("/api/claude/catalog");
-    if (r.catalog){ claudeCatalog = r.catalog; catalogAt = Date.now(); }
+    // The providers' models stand on their own: they are offered while
+    // Claude Code's own list is still being asked (or could not be).
+    if (r.catalog || (r.providers || []).length){
+      claudeCatalog = {...(r.catalog || {models: []}), providers: r.providers || []};
+      if (r.catalog) catalogAt = Date.now();
+    }
   } catch (e) {}
   return claudeCatalog;
 }
@@ -5039,6 +5055,33 @@ function catalogModel(cat, current){
   return (cat.models || []).find(x => x.value !== "default" && [x.value, x.resolvedModel, x.displayName]
     .some(v => v && String(v).toLowerCase() === m)) ||
     (cat.models || []).find(x => x.value !== "default" && x.displayName && m.includes(String(x.displayName).toLowerCase())) || null;
+}
+
+// Pure: every model the pickers offer, grouped: Claude Code's own (the
+// login) first, then each provider profile's (OpenRouter, 2026-12-02).
+// Each {value, label, desc, provider, efforts}; provider "" is the login.
+function modelGroups(cat){
+  const groups = [{name: "", label: "Claude", models: ((cat && cat.models) || []).filter(m => m.value !== "default")
+    .map(m => ({value: m.value, label: m.displayName || m.value, desc: m.description || "", provider: "",
+                efforts: m.supportedEffortLevels || null}))}];
+  for (const p of (cat && cat.providers) || [])
+    groups.push({name: p.name, label: p.label || p.name, models: (p.models || []).map(m => ({value: m.value,
+      label: m.displayName || m.value, desc: m.description || "", provider: p.name, efforts: null}))});
+  return groups.filter(g => g.models.length);
+}
+// Pure: what picking a model on `pickProvider` does to a session on
+// `sessionProvider`: "model" (/model, the same provider) or "switch" (it
+// is resumed on the other provider).
+function pickAction(sessionProvider, pickProvider){
+  return (sessionProvider || "") === (pickProvider || "") ? "model" : "switch";
+}
+// Pure: whether `m` is the model a session on `provider` runs now (`cur`,
+// as its usage names it).
+function isCurrentModel(cat, m, cur, provider){
+  if (!cur || (m.provider || "") !== (provider || "")) return false;
+  if (m.value === cur) return true;
+  const now = m.provider ? null : catalogModel(cat, cur);
+  return !!(now && now.value === m.value);
 }
 
 // Pure: the effort levels to offer: the current model's, else every one any
@@ -5167,14 +5210,17 @@ async function openPicker(s, what){
   openSheet("/" + what, "loading Claude Code's list…", "");
   const cat = await loadCatalog();
   const cur = (s.usage && s.usage.model) || "";
-  const row = (value, label, desc, on) => `<button class="slpick${on ? " on" : ""}" data-slval="${esc(value)}">` +
+  const row = (value, label, desc, on, prov) => `<button class="slpick${on ? " on" : ""}" data-slval="${esc(value)}"${
+    prov !== undefined ? ` data-slprov="${esc(prov)}"` : ""}>` +
     `<b>${esc(label)}</b>${on ? ' <span class="badge">now</span>' : ""}${desc ? `<small>${esc(desc)}</small>` : ""}</button>`;
   let rows = "", sub = "";
+  const groups = what === "model" ? modelGroups(cat) : [];
   if (what === "model"){
-    const now = catalogModel(cat, cur);
-    rows = cat ? (cat.models || []).map(m => row(m.value, m.displayName || m.value, m.description,
-      now && m.value === now.value)).join("") : "";
-    sub = cur ? "now: " + cur : "";
+    const mine = s.provider || "";
+    rows = groups.map(g => (groups.length > 1 ? `<div class="slgrp">${esc(g.label)}${g.name === mine ? " \u00b7 this session" :
+        " \u00b7 switches provider"}</div>` : "") +
+      g.models.map(m => row(m.value, m.label, m.desc, isCurrentModel(cat, m, cur, mine), m.provider)).join("")).join("");
+    sub = cur ? "now: " + cur + (s.provider ? " on " + (s.provider_label || s.provider) : "") : "";
   } else if (what === "effort"){
     rows = effortLevels(cat, cur).map(l => row(l, l, "")).join("");
     const m = catalogModel(cat, cur);
@@ -5193,9 +5239,43 @@ async function openPicker(s, what){
   openSheet("/" + what, sub || (cat ? "" : "Claude Code's list is not loaded yet - type the value"),
     `<div class="slpicks">${rows || '<div class="note">nothing listed</div>'}</div>${typed}`);
   const pick = v => { if (v) sendSlash(s, "/" + what + " " + v); };
-  $("#slashpane").querySelectorAll("[data-slval]").forEach(b => b.onclick = () => pick(b.dataset.slval));
+  $("#slashpane").querySelectorAll("[data-slval]").forEach(b => b.onclick = () => {
+    const prov = b.dataset.slprov;
+    if (what !== "model" || prov === undefined || pickAction(s.provider, prov) === "model") return pick(b.dataset.slval);
+    const m = groups.flatMap(g => g.models).find(x => x.value === b.dataset.slval && x.provider === prov);
+    if (m) confirmSwitch(s, m, groups);
+  });
   $("#slgo").onclick = () => pick($("#slother").value.trim());
   $("#slother").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); pick($("#slother").value.trim()); } });
+}
+
+// A model another provider serves (OpenRouter <-> the Claude login): the
+// session is ended and resumed by id on that provider, where it ran (a tab
+// or the background). The conversation carries over
+// (docs/openrouter-spike.md); asked first, in the sheet.
+function confirmSwitch(s, m, groups){
+  const g = groups.find(x => x.name === m.provider);
+  const to = m.provider ? (g ? g.label : m.provider) : "your Claude login";
+  const bg = s.kind === "background";
+  openSheet("/model", "switch provider",
+    `<div class="note">${esc(m.label)} runs on ${esc(to)}. Switching ends this session's process and resumes the same ` +
+    `conversation there ${bg ? "in the background" : "in a new tab"}; it remembers everything so far.` +
+    (m.provider ? ` Its model calls are billed to the ${esc(to)} key, not your Claude plan.` : "") + `</div>` +
+    `<div class="slrow"><button class=sm id=slyes>Switch to ${esc(m.label)}</button><button class=sm id=slno>Cancel</button></div>`);
+  $("#slyes").onclick = () => switchSession(s, m);
+  $("#slno").onclick = () => openPopup("slash", false);
+  $("#slyes").focus();
+}
+async function switchSession(s, m){
+  openPopup("slash", false);
+  say("switching to " + m.label + "\u2026", key(s));
+  let r;
+  try { r = await post("/api/session/switch", {session_id: key(s), model: m.value, provider: m.provider || ""}, undefined, 30000); }
+  catch (e) { r = {ok: false, error: "the dispatcher did not answer"}; }
+  if (!r.ok && r.same_provider) return sendSlash(s, "/model " + m.value);
+  say(r.ok ? "resumed on " + (r.provider_label || "Claude") + " with " + m.label +
+    (r.copy ? " - as a copy, " + r.copy + ": a background session keeps the options it started with" : "")
+    : (r.error || "refused"), key(s));
 }
 
 // -- views ----
@@ -5569,22 +5649,51 @@ const MODE_KEY = "imperatorium.newMode", MODEL_KEY = "imperatorium.newModel", BG
 // "" is Claude Code's default. The effort levels follow the model chosen.
 async function fillModelPicks(){
   const cat = await loadCatalog();
-  let want = ["", ""];
+  let want = ["", "", ""];
   try { want = JSON.parse(localStorage.getItem(MODEL_KEY) || "[]") || want; } catch (e) {}
-  const models = ((cat && cat.models) || []).filter(m => m.value !== "default");
-  $("#nmodel").innerHTML = `<option value="">Default${cat && cat.models && cat.models[0] && cat.models[0].value === "default"
+  const groups = modelGroups(cat);
+  const models = groups.flatMap(g => g.models);
+  const opt = m => `<option value="${esc(m.value)}" data-provider="${esc(m.provider)}">${esc(m.label)}${
+    m.desc ? " - " + esc(m.desc) : ""}</option>`;
+  $("#nmodel").innerHTML = `<option value="" data-provider="">Default${cat && cat.models && cat.models[0] && cat.models[0].value === "default"
     ? " - " + esc(cat.models[0].description || "") : ""}</option>` +
-    models.map(m => `<option value="${esc(m.value)}">${esc(m.displayName || m.value)}${m.description ? " - " + esc(m.description) : ""}</option>`).join("");
-  $("#nmodel").value = models.some(m => m.value === want[0]) ? want[0] : "";
+    groups.map(g => groups.length > 1 ? `<optgroup label="${esc(g.label)}">${g.models.map(opt).join("")}</optgroup>`
+                                      : g.models.map(opt).join("")).join("");
+  const at = [...$("#nmodel").options].findIndex(o => o.value === (want[0] || "") && o.dataset.provider === (want[2] || ""));
+  $("#nmodel").selectedIndex = Math.max(0, at);
   const efforts = () => {
     const cur = $("#neffort").value || want[1] || "";
-    const chosen = models.find(m => m.value === $("#nmodel").value);
-    const levels = chosen ? chosen.supportedEffortLevels || [] : effortLevels(cat, "");
+    const chosen = models.find(m => m.value === $("#nmodel").value && m.provider === newProvider());
+    const levels = chosen && chosen.efforts ? chosen.efforts : effortLevels(cat, "");
     $("#neffort").innerHTML = `<option value="">Default effort</option>` + levels.map(l => `<option>${esc(l)}</option>`).join("");
     $("#neffort").value = levels.includes(cur) ? cur : "";
   };
-  $("#nmodel").onchange = efforts;
+  // A provider's own starting mode (Settings > Providers > Starts in) is
+  // put in the mode list when one of its models is picked, and the person's
+  // own mode comes back with a Claude model: the dialog always sends a mode,
+  // so the provider's went unused (2026-12-02).
+  const follow = () => {
+    const m = providerMode(cat, newProvider());
+    let own = "default";
+    try { own = localStorage.getItem(MODE_KEY) || own; } catch (e) {}
+    $("#nmode").value = m || own;
+    if (!$("#nmode").value) $("#nmode").value = "default";
+  };
+  $("#nmodel").onchange = () => { efforts(); follow(); };
   efforts();
+  follow();
+}
+
+// Pure: the mode a provider's sessions start in ("" none of its own).
+function providerMode(cat, provider){
+  const p = provider && cat && (cat.providers || []).find(x => x.name === provider);
+  return (p && p.permission_mode) || "";
+}
+
+// The provider of the model New Session has chosen ("" the login).
+function newProvider(){
+  const o = $("#nmodel").selectedOptions && $("#nmodel").selectedOptions[0];
+  return (o && o.dataset.provider) || "";
 }
 
 // Pure: the catalogue entries matching `q`, at most 40.
@@ -5609,7 +5718,10 @@ function drawProjects(){
   $("#nbnote").textContent = !p ? "" : p.host
     ? "on " + p.host + ": starts as a background session there, in the mode Settings gives background sessions"
     : "";
-  $("#nmode").disabled = $("#nmodel").disabled = $("#neffort").disabled = $("#nbg").disabled = !!(p && p.host);
+  // A host's project still takes a model, an OpenRouter one too (the
+  // dispatcher hands that host the key through its tunnel, 2026-12-02).
+  $("#nmode").disabled = $("#neffort").disabled = $("#nbg").disabled = !!(p && p.host);
+  $("#nmodel").disabled = false;
   drawTaskBox(p);
   return hit;
 }
@@ -5636,25 +5748,28 @@ function noProjectsHtml(typed, roots){
 async function startProject(p){
   if (!p) return;
   const mode = $("#nmode").value;
-  try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}
+  // Remembered only as the person's own: a provider's mode is put back each
+  // time one of its models is picked.
+  if (!newProvider()) try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}
   if (p.host){
     // No terminal here for a remote host: a background session over there.
     const text = newTask($("#ntask").value);
     $("#say").textContent = "starting " + p.name + " on " + p.host + "…";
+    const hostModel = $("#nmodel").value, hostProvider = newProvider();
     const r = await post("/api/dispatch", {project: p.name, path: p.path, host: p.host,
-      prompt: text || "Ready when you are.", confirm: true, mode: "background"});
+      prompt: text || "Ready when you are.", confirm: true, mode: "background", model: hostModel, provider: hostProvider});
     $("#say").textContent = r.ok ? outcome(r) : (r.error || "refused");
     if (r.ok){ if (text) clearPrompt(undefined, text); openNew(false); }
     return;
   }
-  const model = $("#nmodel").value, effort = $("#neffort").value;
-  try { localStorage.setItem(MODEL_KEY, JSON.stringify([model, effort])); } catch (e) {}
+  const model = $("#nmodel").value, effort = $("#neffort").value, provider = newProvider();
+  try { localStorage.setItem(MODEL_KEY, JSON.stringify([model, effort, provider])); } catch (e) {}
   // In the background it needs a task: the prompt box, else a greeting.
   const bg = $("#nbg").checked, text = bg ? newTask($("#ntask").value) : "";
   try { localStorage.setItem(BG_KEY, bg ? "1" : ""); } catch (e) {}
   openNew(false);
   const r = await spawnFrom("new", bg ? "background" : "window", {session_id: null, cwd: p.path,
-    prompt: bg ? text : "", permission_mode: mode, model, effort});
+    prompt: bg ? text : "", permission_mode: mode, model, effort, provider});
   if (r && r.ok && bg && text) clearPrompt(undefined, text);
 }
 async function openNew(show){

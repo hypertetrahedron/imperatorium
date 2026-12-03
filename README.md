@@ -569,7 +569,13 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 | GET | `/api/worktrees` | `?project=` - linked worktrees, ahead/behind/dirty |
 | GET | `/api/worktree_diff` | `?project=&path=` - what a worktree's branch would bring |
 | POST | `/api/worktree` | `{project, path, action: merge\|pr\|discard, force}` |
-| POST | `/api/spawn` | `{kind: new\|fork\|resume, where: window\|background, session_id, cwd, prompt, plan, worktree, copy}` - only from the window: start another session where the worktree rules put it; with `plan`, only say where |
+| POST | `/api/spawn` | `{kind: new\|fork\|resume, where: window\|background, session_id, cwd, prompt, plan, worktree, copy, model, provider}` - only from the window: start another session where the worktree rules put it; with `plan`, only say where. A `model` only a provider profile serves (or `provider` by name) starts it on that profile; a resume or fork stays on its parent's |
+| GET | `/api/providers` | each provider profile: on, key set (masked), its models with context and prices, the key's credit, what failed |
+| GET | `/api/providers/catalog` | `?name=&q=` - the provider's whole model list (those that take tools), searched |
+| POST | `/api/providers/key` | `{name, key}` (checked with OpenRouter first) or `{name, forget: true}` (Settings window only) |
+| POST | `/api/providers/save` | `{name, enabled, models, main, haiku, subagent, permission_mode}` into `config.json`'s `providers` (Settings window only) |
+| POST | `/api/providers/refresh` | the model lists and credit, now (Settings window only) |
+| POST | `/api/session/switch` | `{session_id, model, provider}` - an idle local session on a model another provider serves: closed and resumed by id there (window only) |
 | GET | `/api/history` | `?q=&folder=&sort=modified\|created\|oldest\|title\|size&days=` - search past sessions; also lists every folder with its count |
 | POST | `/api/resume` | `{session_id, where: window\|background, fork, prompt}` |
 | POST | `/api/new` | `{session_id, cwd, close}` - a fresh session in that project, in a new tab; answers its `session_id`. With `close`, the old session is then ended (typed `/exit`, killed if it stays) |
@@ -768,6 +774,92 @@ not instructions. Register it once, for every project:
 ```
 claude mcp add --scope user imperatorium -- "%LOCALAPPDATA%\Programs\imperatorium\imperatorium.exe" mcp
 ```
+
+## Models from OpenRouter
+
+Sessions can run on the models [OpenRouter](https://openrouter.ai) serves -
+GLM, Kimi, DeepSeek, GPT, Gemini, Qwen, Grok and Claude itself - picked
+the way Claude's are. Claude Code stays the harness: hooks, the mod,
+approvals, the inbox, transcripts, resume and fork all work as for any
+session. Only its model calls go elsewhere, billed to your OpenRouter key
+rather than your Claude plan. (Why it is built this way, and what else was
+weighed: `docs/research-openrouter.md`; what was checked against Claude
+Code: `docs/openrouter-spike.md`.)
+
+- **Set up:** Settings > Providers > OpenRouter: paste the key
+  (openrouter.ai/keys) and Save key. It is checked with OpenRouter, then kept
+  encrypted beside `config.json` (`secrets/openrouter.key`, DPAPI on Windows,
+  mode 600 elsewhere) and only ever shown masked. Or from a terminal:
+  `imperatorium provider set-key openrouter`.
+- **Pick a model:** New session and `/model` list the profile's models
+  under **OpenRouter**, below Claude's. Within one provider `/model` switches
+  as usual. Picking a model on the *other* side - OpenRouter from a Claude
+  session, or back - asks first, then ends the session and resumes the same
+  conversation there (a new tab, or the background for a background
+  session); it remembers everything so far. A session must be idle to
+  switch. A background session carries on as a copy under a new id (Claude
+  Code keeps a background session's options); the original stays stopped
+  where it was. Tool-call ids another model wrote that Claude's API refuses
+  (some of OpenRouter's hosts write `functions.Read:0`) are renamed in the
+  transcript before it is resumed, so the conversation goes back to Claude
+  too. A resume from History goes back to the provider and the model the
+  conversation ended on.
+- **What is offered:** a tested list (`imperatorium provider models
+  openrouter` marks it). Settings > Providers adds any model OpenRouter lists
+  that takes tools, removes and reorders them, and sets the default (what
+  `opus`/`sonnet` mean on that provider), the model for background calls
+  and subagents, and the mode its sessions start in (acceptEdits unless you
+  change it): New session puts that mode in its list when one of the
+  provider's models is picked, and your own mode back for a Claude model. A
+  host where Claude Code's Bypass permissions disclaimer was never accepted
+  refuses a background session in that mode; accept it there once
+  (`claude --dangerously-skip-permissions`) or pick another mode.
+- **Where it shows:** a badge on the tile and in the header, a **provider**
+  row in the status panel. Context is shown against the model's own window
+  (Claude Code's statusline assumes 1M for a model it does not know). Cost
+  is the session's tokens at the price of the host that served each request
+  (OpenRouter names it in the transcript; its hosts charge differently, and
+  one serving a model more than one way is taken at its dearest), else at
+  OpenRouter's list price. It is an estimate - Claude Code's own figure for
+  these models is a guess - and what the key was actually billed is in
+  Settings > Providers. The key's
+  spend today, this month and what is left of its limit are in Settings >
+  Providers, and the budget alerts (Settings > Usage alerts) apply to that
+  limit as to the plan's windows.
+- **When the plan runs low:** a 5-hour or weekly alert says, when a provider
+  has a key, that a session can carry on with its models through `/model`.
+- **Which models work:** `imperatorium provider qualify openrouter [MODEL...]`
+  runs three small agentic tasks per model (a fix committed with git, a
+  search handed to a subagent, a rename everywhere) in throwaway
+  repositories, headless and without your settings, hooks or mod. It spends
+  the key's credit (about $0.05-0.30 a model) and runs only when asked; the
+  pickers then say "tested 3/3" or what failed.
+
+How it works: a profile is one settings file
+(`<state>/profiles/openrouter.settings.json`) that every launch path passes
+as `claude --settings FILE` - new, resume, fork, `--bg` and the print-mode
+fork. Its `env` points Claude Code at `https://openrouter.ai/api` and maps
+the model aliases; its `apiKeyHelper` runs `imperatorium provider key
+openrouter`, so the key is never on a command line or in a file Claude Code
+reads; its `modelPicker` lists the models, so Claude Code's own `/model`
+shows them; its `modelSettings` gives each model its real context window, so
+compaction comes in time. The session reports the profile through its hooks
+(`IMPERATORIUM_PROFILE`), which is how a resume finds it again. Your Claude
+login stays signed in for every other session. Another Anthropic-compatible
+gateway is one more entry under `providers` in `config.json` (a name,
+`base_url`, `models`).
+
+**On another machine** (a host with `"tunnel": true`), New session takes a
+provider's model too. The key never goes to the host: the dispatcher pushes
+the profile's settings and a random token for that host (kept in
+`provider-host-tokens.json` in the state folder) to the host's own binary,
+which writes them under `~/.claude/imperatorium`, readable by that user
+alone. The host's key helper, `imperatorium provider key NAME --remote`,
+asks the dispatcher for the key through the host's tunnel each time; the
+hook-only listener there answers `/provider/key` for that host's token and
+nothing else, and a wrong token is logged as an event. A host without a
+tunnel cannot take a profile. Only the window starts a host's session on a
+provider: a send from anywhere else stays on the host's own login.
 
 ## How dispatch actually works
 

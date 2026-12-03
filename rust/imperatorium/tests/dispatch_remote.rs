@@ -429,3 +429,71 @@ fn a_local_session_never_goes_to_a_host() {
     let after = rig.ssh_log().iter().filter(|l| l.contains("remote-channel")).count();
     assert_eq!(before, after);
 }
+
+// ------------------------------------------------------- provider profiles
+// A host's session on OpenRouter (2026-12-02): the profile goes to the host
+// with a token, never the key; the host's helper asks for the key through
+// its tunnel, which answers that token alone.
+
+const PKEY: &str = "test-key-0123456789abcdef";
+
+fn provider_rig() -> (Rig, String) {
+    let rig = Rig::remote(json!({"providers": {"openrouter": {"enabled": false},
+        "local": {"label": "Local GW", "base_url": "http://127.0.0.1:9/gw", "models": ["acme/coder-1"]}}}));
+    let token = rig.d.window_token();
+    let (_, r) = rig.d.post_window("/api/providers/key", &json!({"name": "local", "key": PKEY}), &token);
+    assert_eq!(r["ok"], true, "{r}");
+    remote_live(&rig, "idle", RSOCK);
+    (rig, token)
+}
+
+fn installed(rig: &Rig) -> String {
+    std::fs::read_to_string(rig.ssh.as_ref().unwrap().join("install.log")).unwrap_or_default()
+}
+
+#[test]
+fn a_hosts_session_on_a_provider_gets_the_profile_and_never_the_key() {
+    let (rig, token) = provider_rig();
+    let (_, out) = rig.d.post_window("/api/dispatch", &json!({"project": "pi/die-reader", "host": "pi", "prompt": "go",
+        "mode": "background", "confirm": true, "model": "acme/coder-1"}), &token);
+    assert_eq!(out["action"], json!("remote"), "{out}");
+    let log = installed(&rig);
+    assert!(log.starts_with("pi ") || log.contains("provider install local"), "{log}");
+    assert!(!log.contains(PKEY), "the key never goes to the host: {log}");
+    let body: Value = serde_json::from_str(log.lines().skip(1).collect::<Vec<_>>().join("
+").trim()).unwrap();
+    assert_eq!(body["port"], 8792);
+    assert_eq!(body["settings"]["env"]["ANTHROPIC_BASE_URL"], "http://127.0.0.1:9/gw");
+    assert_eq!(body["settings"]["env"]["IMPERATORIUM_PROFILE"], "local");
+    let host_token = body["token"].as_str().unwrap().to_string();
+    assert!(host_token.len() >= 32, "{host_token}");
+    let bg = started(&rig);
+    assert_eq!(bg.len(), 1, "{bg:?}");
+    assert!(bg[0].contains("c --settings \"$HOME/.claude/imperatorium/profiles/local.settings.json\" --bg"), "{}", bg[0]);
+    assert!(bg[0].contains("--model acme/coder-1"), "{}", bg[0]);
+
+    // The host's helper, through the tunnel: the key for its own token only.
+    let (code, got) = rig.tunnel_post("/provider/key", &json!({"name": "local", "token": host_token}));
+    assert_eq!((code, got["key"].as_str()), (200, Some(PKEY)), "{got}");
+    let (_, got) = rig.tunnel_post("/provider/key", &json!({"name": "local", "token": "x".repeat(43)}));
+    assert!(got.get("key").is_none() && got["error"].as_str().unwrap().contains("wrong token"), "{got}");
+    let (_, got) = rig.tunnel_post("/provider/key", &json!({"name": "local"}));
+    assert!(got.get("key").is_none(), "{got}");
+    let (_, got) = rig.tunnel_post("/provider/key", &json!({"name": "nope", "token": host_token}));
+    assert!(got.get("key").is_none(), "{got}");
+    // The same token next time: a session already on the host keeps working.
+    rig.d.post_window("/api/dispatch", &json!({"project": "pi/die-reader", "host": "pi", "prompt": "again",
+        "mode": "background", "confirm": true, "model": "acme/coder-1"}), &token);
+    assert!(installed(&rig).matches(&host_token).count() >= 2);
+}
+
+#[test]
+fn only_the_window_starts_a_hosts_session_on_a_provider() {
+    let (rig, _) = provider_rig();
+    let out = rig.dispatch(json!({"project": "pi/die-reader", "prompt": "go", "mode": "background", "confirm": true,
+        "model": "acme/coder-1", "provider": "local"}));
+    assert_eq!(out["action"], json!("remote"), "{out}");
+    assert!(installed(&rig).is_empty());
+    let bg = started(&rig);
+    assert!(!bg[0].contains("--settings") && !bg[0].contains("acme/coder-1"), "{}", bg[0]);
+}
