@@ -776,6 +776,28 @@ pub fn parse(text: &str) -> Vec<Map<String, Value>> {
     crate::transcript::objects(text, crate::transcript::Split::Newline)
 }
 
+/// Pure: the permission mode the `permission-mode` entries end on, and the
+/// one before it (Claude Code writes one with each prompt and change).
+pub fn modes_in(entries: &[Map<String, Value>]) -> crate::live::Seen {
+    let mut seen = crate::live::Seen::default();
+    for e in entries {
+        if e.get("type").and_then(Value::as_str) == Some("permission-mode") {
+            if let Some(m) = e.get("permissionMode").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+                seen.set_mode(m);
+            }
+        }
+    }
+    seen
+}
+
+/// The mode `sid`'s transcript ends on (its last 2 MB), for a session whose
+/// hooks have not reported since the dispatcher started.
+pub fn transcript_modes(sid: &str) -> crate::live::Seen {
+    let Some(path) = transcript_path(sid) else { return Default::default() };
+    let (tail, _, _) = crate::taskout::tail(&path, 2 * 1024 * 1024);
+    modes_in(&parse(&tail))
+}
+
 /// How long a found transcript path is trusted (while it still exists)
 /// before the folders are looked through again, and how long a miss is.
 const PATH_TRUSTED: Duration = Duration::from_secs(30);
@@ -1000,6 +1022,15 @@ mod py_ported {
     }
     fn f(v: &Value) -> f64 {
         v.as_f64().unwrap()
+    }
+
+    #[test]
+    fn the_mode_a_transcript_ends_on_and_the_one_before() {
+        let pm = |mode: &str| m(json!({"type": "permission-mode", "permissionMode": mode}));
+        let got = modes_in(&[pm("bypassPermissions"), m(json!({"type": "user"})), pm("bypassPermissions"),
+                             pm("acceptEdits"), pm("acceptEdits")]);
+        assert_eq!((got.mode.as_deref(), got.before.as_deref()), (Some("acceptEdits"), Some("bypassPermissions")));
+        assert_eq!(modes_in(&[m(json!({"type": "user"}))]).mode, None);
     }
 
     // class Background

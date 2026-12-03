@@ -21,6 +21,47 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 impl Shared {
+    /// How session `key` runs: its permission mode (and the one before) and
+    /// effort, as its hooks said, else as its transcript ends.
+    pub(super) fn seen(&self, key: &str) -> crate::live::Seen {
+        self.live.seen_or(key, || crate::sessionstat::transcript_modes(key))
+    }
+
+    /// The permission mode (and, carrying on, the effort) a start passes, put
+    /// into `options` (crate::spawn::start_mode). `parent`: the session a
+    /// resume, fork or switch carries on. A mode Claude Code has no name for
+    /// is refused.
+    pub(super) fn choose_mode(
+        &self,
+        options: &mut Map<String, Value>,
+        kind: Kind,
+        background: bool,
+        asked: Option<&str>,
+        parent: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(a) = asked.filter(|a| !a.is_empty() && !crate::launch::PERMISSION_MODES.contains(a)) {
+            return Err(format!("unknown permission mode: {a}"));
+        }
+        let own = parent.map(|p| self.seen(p)).unwrap_or_default();
+        let provider = profile.and_then(|name| self.profiles().into_iter().find(|p| p.name == name))
+            .and_then(|p| p.permission_mode);
+        let bg = self.config().get("background").and_then(|b| b.get("permission_mode"))
+            .and_then(Value::as_str).map(str::to_string);
+        let mode = rules::start_mode(kind, background, rules::Modes {
+            asked, own: own.mode.as_deref(), provider: provider.as_deref(), background: bg.as_deref()});
+        match mode {
+            Some(m) => options.insert("permission_mode".into(), json!(m)),
+            None => options.shift_remove("permission_mode"),
+        };
+        if kind != Kind::New && !options.contains_key("effort") {
+            if let Some(e) = own.effort.filter(|e| crate::launch::EFFORTS.contains(&e.as_str())) {
+                options.insert("effort".into(), json!(e));
+            }
+        }
+        Ok(())
+    }
+
     /// The folder a session ran in: its row, else the history.
     fn cwd_of(&self, sid: &str) -> Option<String> {
         let from_row = self
@@ -221,19 +262,21 @@ impl Shared {
             .into_iter()
             .filter(|(k, _)| ["model", "permission_mode", "agent", "extra"].contains(&k.as_str()))
             .collect();
-        // The New session dialog's choices win over the background defaults.
-        // "default" is a model choice meaning none, but a real permission
-        // mode: passed, so it is not the settings' defaultMode (2026-11-24).
-        for (k, field) in [("permission_mode", "permission_mode"), ("model", "model")] {
-            if let Some(v) = text(field).filter(|v| k == "permission_mode" || v != "default") {
-                options.insert(k.into(), json!(v));
-            }
+        // The New session dialog's model wins over the background default.
+        // "default" is a model choice meaning none.
+        if let Some(v) = text("model").filter(|v| v != "default") {
+            options.insert("model".into(), json!(v));
         }
         // The provider: the one the window picked, the model's, or for a
         // resume or fork the parent's (providers.rs).
         // A new session takes only what was picked; a resume or fork carries on
         // where its parent ran.
         let profile = self.start_profile(&mut options, p, if kind == Kind::New { None } else { parent })?;
+        // The mode (crate::spawn::start_mode): "default" is a real mode,
+        // passed, so it is not the settings' defaultMode (2026-11-24).
+        let asked = text("permission_mode");
+        self.choose_mode(&mut options, kind, where_ != "window", asked.as_deref(),
+                         parent.filter(|_| kind != Kind::New), profile.as_deref())?;
         if let Some(par) = parent.filter(|_| kind != Kind::New) {
             self.api_safe_when_stopped(par);
             if !truthy(p.get("model")) {
@@ -245,13 +288,21 @@ impl Shared {
                 store.enqueue(sid, first, true);
             }
         };
-        match (kind, where_) {
+        // The mode it starts in, said back: the window notes a change.
+        let mode = options.get("permission_mode").cloned().unwrap_or(Value::Null);
+        let said = |got: Result<Value, String>| got.map(|mut v| {
+            if v.is_object() {
+                v["permission_mode"] = mode.clone();
+            }
+            v
+        });
+        said(match (kind, where_) {
             (Kind::New, "window") => {
                 let sid = uuid4();
                 let got = crate::launch::new_session(
                     Some(run_in),
                     &sid,
-                    text("permission_mode").as_deref(),
+                    options.get("permission_mode").and_then(Value::as_str),
                     text("model").as_deref(),
                     text("effort").as_deref(),
                     crate::launch::settings_of(&options),
@@ -282,6 +333,9 @@ impl Shared {
                 if let Some(m) = options.get("resume_model").or(options.get("model")).and_then(Value::as_str) {
                     cmd.extend(["--model".into(), m.to_string()]);
                 }
+                // Its parent's mode and effort, as a resume passes them.
+                crate::launch::add_model(&mut cmd, None, options.get("effort").and_then(Value::as_str))?;
+                crate::launch::add_mode(&mut cmd, &options)?;
                 let terminal = crate::launch::open_terminal(run_in, &cmd)?;
                 store.set_profile(&sid, profile.as_deref());
                 queue_first(&sid);
@@ -305,7 +359,7 @@ impl Shared {
                 self.record_background(got["id"].as_str(), profile.as_deref());
                 Ok(json!({"session_id": sid, "bg_id": got["id"], "command": got["command"]}))
             }
-        }
+        })
     }
 
     /// A fork of a session that is mid-turn: `claude -p` runs its first turn

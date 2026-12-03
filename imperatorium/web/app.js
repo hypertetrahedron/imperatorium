@@ -225,6 +225,7 @@ function tile(s, short, depth){
       s.host && prefs.group !== "host" ? `<span class="hb" title="on ${esc(s.host)}">${esc(s.host)}</span>` : ""}${
       s.elevated ? `<span class="hb adm" title="${esc(ADMIN_TIP)}">admin</span>` : ""}${
       s.provider ? `<span class="hb prov" title="${esc(providerTip(s))}">${esc(s.provider_label || s.provider)}</span>` : ""}${
+      s.permission_mode ? modeBadge(s.permission_mode, "hb mode") : ""}${
       pinned ? `<span class="pin">★</span>` : ""}</span>${
       plain ? "" : `<span class="why" title="${esc(label)}">${esc(label)}</span>`}<span class="sig">${
       tileSignals(s, now, open)}</span>${
@@ -474,6 +475,8 @@ function headSub(s, branch){
   const parts = [];
   if (s.elevated) parts.push(`<span class="hadm" title="${esc(ADMIN_TIP)}">admin</span>`);
   if (s.provider) parts.push(`<span class="hprov" title="${esc(providerTip(s))}">${esc(s.provider_label || s.provider)}</span>`);
+  const mb = s.permission_mode ? modeBadge(s.permission_mode, "hmode") : "";
+  if (mb) parts.push(mb);
   if (branch) parts.push(`<span class="hbr" title="git branch">&#9095; ${esc(branch)}</span>`);
   if (s.worktree) parts.push(`<span class="hwt" title="a worktree, not the main checkout">${WT_ICON} worktree ${esc(s.worktree)}</span>`);
   else if (branch) parts.push(`<span class="hwt main" title="the project's main checkout">main checkout</span>`);
@@ -1151,14 +1154,39 @@ async function loadStatus(force){
 // The permission modes as the folded status line names them.
 const MODE_WORD = {default: "default mode", acceptEdits: "accept edits", plan: "plan mode", auto: "auto mode",
   dontAsk: "don't ask", bypassPermissions: "bypass permissions"};
+// The modes, in New session's order and words (launch::PERMISSION_MODES).
+const MODE_LIST = [["default", "ask before edits and commands"], ["acceptEdits", "file edits without asking"],
+  ["plan", "read and plan, change nothing"], ["auto", "safe actions run, risky ones are checked first"],
+  ["dontAsk", "only what your allow rules permit"], ["bypassPermissions", "never ask"]];
+// The modes in which a session goes on without asking anyone
+// (launch::UNATTENDED_MODES): a tile and the header say so.
+const UNATTENDED = {bypassPermissions: "bypass", dontAsk: "don't ask", auto: "auto"};
+const modeWord = m => MODE_WORD[m] || m;
+// Pure: the mode session `s` runs in: its row's (its hooks), else the
+// status panel's `st` (its transcript); "" not known.
+function modeOf(s, st){ return (s && s.permission_mode) || (st && st.permission_mode) || ""; }
+// Pure: the badge for a mode that asks nobody, with class `cls`; "" for
+// one that asks.
+function modeBadge(mode, cls){
+  if (!UNATTENDED[mode]) return "";
+  return `<span class="${cls}" title="permission mode: ${esc(modeWord(mode))} - it goes on without asking you">${
+    esc(UNATTENDED[mode])}</span>`;
+}
+// Pure: what the chat says when a restart left the session in another
+// mode than it ran in; "" when it is the same or either is not known.
+function modeNote(was, now){
+  return was && now && was !== now ? `now in ${modeWord(now)} (was ${modeWord(was)})` : "";
+}
 // Pure: the panel's HTML for row `s` and its /api/session_status answer `d`.
 function statusHtml(s, d, now, folded){
   const st = d.stat || {}, u = s.usage || {}, have = !!d.stat;
   const [dot, label] = stateOf(s);
   const cells = [], sum = [`<span class="dot ${dot}"></span>${esc(label)}`];
-  const cell = (k, v, title, cls) => {
+  // `act`: a cell that does something when clicked (data-stact).
+  const cell = (k, v, title, cls, act) => {
     if (v === "" || v == null) return;
-    cells.push(`<div class="c" title="${esc(title || "")}"><b>${esc(k)}</b><span class="${
+    cells.push(`<div class="c${act ? " act" : ""}" title="${esc(title || "")}"${
+      act ? ` data-stact="${esc(act)}" role=button tabindex=0` : ""}><b>${esc(k)}</b><span class="${
       cls || ""}">${esc(v)}</span></div>`);
   };
   const since = s.attention_since || s.status_changed_at;
@@ -1222,9 +1250,12 @@ function statusHtml(s, d, now, folded){
   const model = shortModel(u.model || st.model_id || "");
   cell("model", model);
   if (s.provider) cell("provider", s.provider_label || s.provider, providerTip(s));
-  cell("mode", st.permission_mode || "", "permission mode");
+  // The mode: its hooks' word first (the transcript's lags a change), and
+  // a click away from the picker that changes it (2026-12-03).
+  const mode = modeOf(s, st);
+  cell("mode", mode, "permission mode - click to change it", UNATTENDED[mode] ? "warn" : "", "mode");
   if (model) sum.push(esc(model));
-  if (st.permission_mode) sum.push(esc(MODE_WORD[st.permission_mode] || st.permission_mode));
+  if (mode) sum.push(esc(modeWord(mode)));
   if (st.prompts != null) cell("prompts", st.prompts + (st.turns ? ` · ${st.turns} turns` : ""));
   if (st.last_turn_ms) cell("last turn", span(st.last_turn_ms / 1000));
   if (st.started) cell("age", span(now - st.started));
@@ -4706,8 +4737,13 @@ async function spawnFrom(kind, where, o = {}){
   const text = fromBox ? $("#prompt").value.trim() : o.prompt;
   // A background session with nothing to do starts idle and waits for its
   // first message (2026-11-23: `claude --bg` needs no prompt).
+  // A new session the Send menu starts takes the mode New session last
+  // started one in, as the dialog would (2026-12-03): not Claude Code's
+  // default here and the dialog's there. A resume or fork names none: it
+  // carries on in its parent's (crate::spawn::start_mode).
+  const mode = o.permission_mode !== undefined ? o.permission_mode : kind === "new" ? rememberedMode() : undefined;
   const body = {kind, where, session_id: sid, cwd: o.cwd || null, prompt: text,
-    permission_mode: o.permission_mode, model: o.model, effort: o.effort, provider: o.provider};
+    permission_mode: mode, model: o.model, effort: o.effort, provider: o.provider};
   const title = SPAWN_TITLE[kind + " " + where] || "New session";
   say("checking where it would run…", k);
   const plan = await post("/api/spawn", {...body, plan: true});
@@ -4748,9 +4784,18 @@ async function spawnFrom(kind, where, o = {}){
     if (!p.match.id && !p.match.bg) provGone(p);   // nothing to know it by: the board will list it
     else setNote(p.note, loading.replace(/… it is loading\.$/, "") + ": " + spawnOutcome(r) + ".");
   }
-  say(spawnOutcome(r), k);
+  // A resume or fork in another mode than its parent ran in says so.
+  const was = kind !== "new" ? modeOf(sessions.find(x => key(x) === sid), null) : "";
+  const changed = modeNote(was, r.permission_mode);
+  say(spawnOutcome(r) + (changed ? " - " + changed : ""), k);
   lastSig = ""; loadLog(true);
   return r;
+}
+
+// The mode New session last started a session in, on the person's own
+// login; undefined when it has started none.
+function rememberedMode(){
+  try { return localStorage.getItem(MODE_KEY) || undefined; } catch (e) { return undefined; }
 }
 
 // A session launched from here is selected once it shows up on the board -
@@ -5240,49 +5285,114 @@ async function openPicker(s, what){
       cat && cat.fast_mode ? "Claude Code started with it " + cat.fast_mode : "";
   } else if (what === "output-style"){
     rows = ((cat && cat.output_styles) || []).map(o => row(o, o, "", cat.output_style === o)).join("");
+  } else if (what === "mode"){
+    // The permission mode (2026-12-03): no command changes it in a running
+    // session, so a pick restarts it in that mode, as a switch does.
+    const now = modeOf(s, statusFor === key(s) && statusData ? statusData.stat : null);
+    rows = MODE_LIST.map(([v, desc]) => row(v, modeWord(v), desc, v === now)).join("");
+    sub = now ? "now: " + modeWord(now) : "its mode is not known yet";
   }
-  const typed = `<div class="slrow"><input id=slother placeholder="or type it: /${esc(what)} …" autocomplete=off>` +
+  const typed = what === "mode" ? "" : `<div class="slrow"><input id=slother placeholder="or type it: /${esc(what)} …" autocomplete=off>` +
     `<button class=sm id=slgo>Set</button></div>`;
-  openSheet("/" + what, sub || (cat ? "" : "Claude Code's list is not loaded yet - type the value"),
+  openSheet(what === "mode" ? "permission mode" : "/" + what, sub || (cat ? "" : "Claude Code's list is not loaded yet - type the value"),
     `<div class="slpicks">${rows || '<div class="note">nothing listed</div>'}</div>${typed}`);
   const pick = v => { if (v) sendSlash(s, "/" + what + " " + v); };
   $("#slashpane").querySelectorAll("[data-slval]").forEach(b => b.onclick = () => {
+    if (what === "mode") return confirmMode(s, b.dataset.slval);
     const prov = b.dataset.slprov;
     if (what !== "model" || prov === undefined || pickAction(s.provider, prov) === "model") return pick(b.dataset.slval);
     const m = groups.flatMap(g => g.models).find(x => x.value === b.dataset.slval && x.provider === prov);
-    if (m) confirmSwitch(s, m, groups);
+    if (m) confirmSwitch(s, m, groups, cat);
   });
+  if (what === "mode") return;
   $("#slgo").onclick = () => pick($("#slother").value.trim());
   $("#slother").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); pick($("#slother").value.trim()); } });
+}
+
+// Pure: the mode list for a switch, `now` (the session's mode) selected;
+// with `now` not known, a first choice that leaves it to Claude Code.
+function modeOptions(now){
+  return (now ? "" : `<option value="" selected>as it resumes (its mode is not known here)</option>`) +
+    MODE_LIST.map(([v, desc]) => `<option value="${esc(v)}"${v === now ? " selected" : ""}>${esc(modeWord(v))} - ${esc(desc)}</option>`).join("");
+}
+
+// Pure: what the switch sheet says of the mode: the session keeps its own
+// even where the provider's sessions start in another (Settings > Providers
+// > Starts in), and its effort; fast mode does not carry over.
+function switchModeNote(now, providerStart, providerLabel, effort){
+  const keep = now && providerStart && providerStart !== now
+    ? `This session runs in ${modeWord(now)}; new ${providerLabel} sessions start in ${modeWord(providerStart)}. ` +
+      `It keeps ${modeWord(now)} unless you pick another. ` : "";
+  return keep + (effort ? `Its effort (${effort}) carries over` : "Its effort carries over") +
+    "; fast mode does not - /fast turns it back on.";
 }
 
 // A model another provider serves (OpenRouter <-> the Claude login): the
 // session is ended and resumed by id on that provider, where it ran (a tab
 // or the background). The conversation carries over
-// (docs/openrouter-spike.md); asked first, in the sheet.
-function confirmSwitch(s, m, groups){
+// (docs/openrouter-spike.md); asked first, in the sheet, with the mode it
+// resumes in - its own unless changed here (2026-12-03: a bypass session
+// could come back asking, and sit unattended).
+function confirmSwitch(s, m, groups, cat){
   const g = groups.find(x => x.name === m.provider);
   const to = m.provider ? (g ? g.label : m.provider) : "your Claude login";
   const bg = s.kind === "background";
+  const now = modeOf(s, statusFor === key(s) && statusData ? statusData.stat : null);
   openSheet("/model", "switch provider",
     `<div class="note">${esc(m.label)} runs on ${esc(to)}. Switching ends this session's process and resumes the same ` +
     `conversation there ${bg ? "in the background" : "in a new tab"}; it remembers everything so far.` +
     (m.provider ? ` Its model calls are billed to the ${esc(to)} key, not your Claude plan.` : "") + `</div>` +
+    `<div class="slrow"><label>Permission mode <select id=slmode>${modeOptions(now)}</select></label></div>` +
+    `<div class="note">${esc(switchModeNote(now, providerMode(cat, m.provider), m.provider ? to : "Claude", s.effort))}</div>` +
     `<div class="slrow"><button class=sm id=slyes>Switch to ${esc(m.label)}</button><button class=sm id=slno>Cancel</button></div>`);
-  $("#slyes").onclick = () => switchSession(s, m);
+  $("#slyes").onclick = () => switchSession(s, m, $("#slmode").value);
   $("#slno").onclick = () => openPopup("slash", false);
   $("#slyes").focus();
 }
-async function switchSession(s, m){
+async function switchSession(s, m, mode){
   openPopup("slash", false);
-  say("switching to " + m.label + "\u2026", key(s));
+  say("switching to " + m.label + "…", key(s));
   let r;
-  try { r = await post("/api/session/switch", {session_id: key(s), model: m.value, provider: m.provider || ""}, undefined, 30000); }
+  try { r = await post("/api/session/switch", {session_id: key(s), model: m.value, provider: m.provider || "",
+                                               permission_mode: mode || ""}, undefined, 30000); }
   catch (e) { r = {ok: false, error: "the dispatcher did not answer"}; }
   if (!r.ok && r.same_provider) return sendSlash(s, "/model " + m.value);
-  say(r.ok ? "resumed on " + (r.provider_label || "Claude") + " with " + m.label +
-    (r.copy ? " - as a copy, " + r.copy + ": a background session keeps the options it started with" : "")
+  say(r.ok ? "resumed on " + (r.provider_label || "Claude") + " with " + m.label + restartWords(r)
     : (r.error || "refused"), key(s));
+}
+
+// Pure: what a restart's reply adds to "resumed …": the mode, and a note
+// when it is not the one the session ran in; a background copy's id.
+function restartWords(r){
+  const note = modeNote(r.was_mode, r.permission_mode);
+  return (note ? ", " + note : r.permission_mode ? " in " + modeWord(r.permission_mode) : "") +
+    (r.copy ? " - as a copy, " + r.copy + ": a background session keeps the options it started with" : "");
+}
+
+// The mode picker's choice: the session is ended and resumed by id in that
+// mode, on the same provider and model - no command changes a running
+// session's mode. Asked first, in the sheet.
+function confirmMode(s, mode){
+  const now = modeOf(s, statusFor === key(s) && statusData ? statusData.stat : null);
+  if (mode === now){ openPopup("slash", false); return say("it already runs in " + modeWord(mode), key(s)); }
+  const bg = s.kind === "background";
+  const asks = !!(now && UNATTENDED[now] && !UNATTENDED[mode]);
+  openSheet("permission mode", "restart in " + modeWord(mode),
+    `<div class="note">Changing the mode ends this session's process and resumes the same conversation ` +
+    `${bg ? "in the background" : "in a new tab"}, in ${esc(modeWord(mode))}, on the same model; it remembers everything so far.` +
+    (asks ? " From then on it stops and waits for you when it needs a permission, where it now goes on without asking." : "") +
+    `</div><div class="slrow"><button class=sm id=slyes>Restart in ${esc(modeWord(mode))}</button><button class=sm id=slno>Cancel</button></div>`);
+  $("#slyes").onclick = () => changeMode(s, mode);
+  $("#slno").onclick = () => openPopup("slash", false);
+  $("#slyes").focus();
+}
+async function changeMode(s, mode){
+  openPopup("slash", false);
+  say("restarting in " + modeWord(mode) + "…", key(s));
+  let r;
+  try { r = await post("/api/session/switch", {session_id: key(s), permission_mode: mode}, undefined, 30000); }
+  catch (e) { r = {ok: false, error: "the dispatcher did not answer"}; }
+  say(r.ok ? "resumed" + restartWords(r) : (r.error || "refused"), key(s));
 }
 
 // -- views ----
@@ -5372,6 +5482,10 @@ function drawSettingsView(s, what, d){
   if (what === "permissions"){
     const p = d.permissions || {};
     $("#slsub").textContent = "merged over every settings file" + (p.defaultMode ? " · default mode " + p.defaultMode : "");
+    // The mode it runs in now, and the picker that changes it (2026-12-03).
+    const now = modeOf(s, statusFor === key(s) && statusData ? statusData.stat : null);
+    html += `<div class="slrow">this session runs in <b>${esc(now ? modeWord(now) : "a mode not known yet")}</b>` +
+      `<button class=sm data-slmode>Change mode…</button></div>`;
     for (const k of ["allow", "ask", "deny"]){
       const list = p[k] || [];
       html += `<h4>${k}</h4>` + (list.length ? `<ul class="sllist">${list.map(r => `<li><code>${esc(r)}</code></li>`).join("")}</ul>` : `<div class="note">none</div>`);
@@ -5390,6 +5504,8 @@ function drawSettingsView(s, what, d){
     }
   }
   $("#slashpane").innerHTML = html + `<div class="note">change these in the settings files, or with /${what} in the terminal</div>`;
+  const b = $("#slashpane").querySelector("[data-slmode]");
+  if (b) b.onclick = () => openPicker(s, "mode");
 }
 
 // /config as a form: each row the menu would draw, changed as if there.
@@ -5679,12 +5795,14 @@ async function fillModelPicks(){
   // put in the mode list when one of its models is picked, and the person's
   // own mode comes back with a Claude model: the dialog always sends a mode,
   // so the provider's went unused (2026-12-02).
+  // Said beside the list, so the change is not a silent one (2026-12-03).
   const follow = () => {
     const m = providerMode(cat, newProvider());
     let own = "default";
     try { own = localStorage.getItem(MODE_KEY) || own; } catch (e) {}
     $("#nmode").value = m || own;
     if (!$("#nmode").value) $("#nmode").value = "default";
+    $("#nmodenote").textContent = providerModeNote(cat, newProvider());
   };
   $("#nmodel").onchange = () => { efforts(); follow(); };
   efforts();
@@ -5695,6 +5813,15 @@ async function fillModelPicks(){
 function providerMode(cat, provider){
   const p = provider && cat && (cat.providers || []).find(x => x.name === provider);
   return (p && p.permission_mode) || "";
+}
+
+// Pure: what New session says beside the mode a provider's model put
+// there: whose starting mode it is and where it is set; "" for none.
+function providerModeNote(cat, provider){
+  const m = providerMode(cat, provider);
+  if (!m) return "";
+  const p = (cat.providers || []).find(x => x.name === provider) || {};
+  return (p.label || provider) + "'s starting mode (Settings > Providers > Starts in)";
 }
 
 // The provider of the model New Session has chosen ("" the login).
@@ -6283,7 +6410,13 @@ document.addEventListener("keydown", e => {
 });
 $("#curhd").onclick = () => { currentFolded = !currentFolded; drawCurrent(); };
 $("#jprev").onclick = () => jump(-1);
+$("#status").addEventListener("keydown", e => {
+  const a = e.target.closest("[data-stact]");
+  if (a && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); a.click(); }
+});
 $("#status").addEventListener("click", e => {
+  const a = e.target.closest("[data-stact]");
+  if (a && a.dataset.stact === "mode" && current()) return openPicker(current(), "mode");
   if (!e.target.closest(".hd")) return;
   statusFolded = !statusFolded;
   try { localStorage.setItem("imperatorium.statusFolded", statusFolded ? "1" : ""); } catch (e) {}

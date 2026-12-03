@@ -219,7 +219,11 @@ pub fn resume(
             with_settings(&mut cmd, settings_of(options));
             // A resume may also move the session to another model (the
             // window's model picker, across providers).
-            add_model(&mut cmd, options.get("resume_model").and_then(Value::as_str), None)?;
+            add_model(&mut cmd, options.get("resume_model").and_then(Value::as_str),
+                      options.get("effort").and_then(Value::as_str))?;
+            // The mode it ran in, passed: not left to what Claude Code
+            // restores or to a settings file's defaultMode (2026-12-03).
+            add_mode(&mut cmd, options)?;
             let terminal = open_terminal(cwd, &cmd)?;
             Ok(json!({"ok": true, "action": action, "where": "window", "terminal": terminal,
                       "command": cmd.join(" ")}))
@@ -265,6 +269,37 @@ pub fn resume(
 /// The permission modes `claude --permission-mode` takes; the New Session
 /// dialog offers these.
 pub const PERMISSION_MODES: &[&str] = &["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];
+
+/// The modes in which a session goes on without asking anyone: left
+/// unattended in one, a person does not expect it to stop and wait.
+pub const UNATTENDED_MODES: &[&str] = &["bypassPermissions", "dontAsk", "auto"];
+
+/// Pure: a mode as the window names it (app.js MODE_WORD).
+pub fn mode_word(mode: &str) -> &str {
+    match mode {
+        "default" => "default mode",
+        "acceptEdits" => "accept edits",
+        "plan" => "plan mode",
+        "auto" => "auto mode",
+        "dontAsk" => "don't ask",
+        "bypassPermissions" => "bypass permissions",
+        other => other,
+    }
+}
+
+/// `--permission-mode` for a resume or fork's command line, from `options`
+/// (crate::spawn::start_mode chose it). A mode Claude Code has no name for
+/// is refused.
+pub fn add_mode(cmd: &mut Vec<String>, options: &Map<String, Value>) -> Result<(), String> {
+    match options.get("permission_mode").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+        None => Ok(()),
+        Some(m) if PERMISSION_MODES.contains(&m) => {
+            cmd.extend(["--permission-mode".into(), m.to_string()]);
+            Ok(())
+        }
+        Some(m) => Err(format!("unknown permission mode: {m}")),
+    }
+}
 
 /// Pure: a fresh session's command line, starting in `permission_mode`.
 /// None leaves the person's own default (their settings' defaultMode);

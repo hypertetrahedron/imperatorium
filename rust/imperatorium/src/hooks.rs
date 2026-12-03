@@ -84,6 +84,13 @@ pub fn trim_tool_payload(payload: &Map<String, Value>) -> Map<String, Value> {
     ] {
         keep.insert(k.into(), payload.get(k).cloned().unwrap_or(Value::Null));
     }
+    // How the session runs (live.rs `note_mode`): the window shows it, and
+    // a restart passes it on.
+    for k in ["permission_mode", "effort"] {
+        if let Some(v) = payload.get(k) {
+            keep.insert(k.into(), v.clone());
+        }
+    }
     if let Some(Value::Object(tool_input)) = payload.get("tool_input") {
         let mut summary = Map::new();
         for k in SUMMARY_KEYS {
@@ -439,8 +446,10 @@ mod tests {
     fn tool_payloads_lose_file_contents() {
         let out = trim_tool_payload(&obj(json!({
             "hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Write",
-            "tool_use_id": "t", "tool_input": {"file_path": "a.py", "content": "x".repeat(100_000)}})));
+            "tool_use_id": "t", "tool_input": {"file_path": "a.py", "content": "x".repeat(100_000)},
+            "permission_mode": "bypassPermissions", "effort": {"level": "high"}})));
         assert_eq!(out["tool_input"], json!({"file_path": "a.py"}));
+        assert_eq!((&out["permission_mode"], &out["effort"]), (&json!("bypassPermissions"), &json!({"level": "high"})));
         assert!(json_dumps(&Value::Object(out), true).len() < 1000);
     }
 

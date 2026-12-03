@@ -52,8 +52,9 @@ describe("Picker", () => {
   it("draws the groups and asks before switching provider", () => {
     assertIn("const groups = what === \"model\" ? modelGroups(cat) : [];", SCRIPT);
     assertIn("pickAction(s.provider, prov) === \"model\") return pick(b.dataset.slval);", SCRIPT);
-    assertIn("if (m) confirmSwitch(s, m, groups);", SCRIPT);
-    assertIn('post("/api/session/switch", {session_id: key(s), model: m.value, provider: m.provider || ""}', SCRIPT);
+    assertIn("if (m) confirmSwitch(s, m, groups, cat);", SCRIPT);
+    assertIn('post("/api/session/switch", {session_id: key(s), model: m.value, provider: m.provider || "",', SCRIPT);
+    assertIn("permission_mode: mode || \"\"}", SCRIPT);
     // A model the dispatcher finds on the same provider after all: /model.
     assertIn('if (!r.ok && r.same_provider) return sendSlash(s, "/model " + m.value);', SCRIPT);
   });

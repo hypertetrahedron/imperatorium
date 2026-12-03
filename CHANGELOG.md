@@ -14,6 +14,12 @@ are optional.
 
 ### Added
 
+- A running session's permission mode can be changed from the window: click
+  the mode on the status line, or Change mode in `/permissions`. No command
+  changes a running session's mode, so the session is restarted in the new
+  mode, on the same model and provider, with the same conversation. Tiles and
+  the header badge a session that does not stop to ask (bypass permissions,
+  don't ask, auto).
 - OpenRouter models, picked the way Claude's are. Settings > Providers takes
   an OpenRouter key, kept encrypted beside config.json (DPAPI on Windows) and
   only ever shown masked. Its models (GLM, Kimi, DeepSeek, GPT, Gemini, Qwen
@@ -155,6 +161,20 @@ are optional.
 
 ### Fixed
 
+- A session restarted by Imperatorium could come back in a mode that asks
+  for permission, and then sit waiting while nobody watched it. This
+  affected a /model switch to another provider (OpenRouter or back), a
+  resume, and a fork, whether in a tab or in the background. Every restart
+  now passes the mode the session was running in, and its effort level.
+  Settings > Background's mode and a provider's Starts in now apply only to
+  new sessions. The /model switch confirmation shows the mode the session
+  will resume in (its current mode, which you can change). When the mode
+  does change, the chat says so. A session that had been running without
+  asking and then starts waiting for a permission sends its push
+  notification at once, without the usual delay, and says which mode it had
+  been in. Quick new sessions from the Send menu start in the mode New
+  session last used. When picking a provider's model changes New session's
+  mode, the dialog says so.
 - A repository git would not work in (one it takes to be another account's:
   network shares, OneDrive, a folder IT made) read as "not a git repository"
   in New session and the Worktrees tab, while the session's header showed its

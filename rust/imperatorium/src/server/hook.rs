@@ -24,6 +24,8 @@ impl Shared {
             None => sid.to_string(),
         };
         if let Some(sid) = &sid {
+            // How it runs, from whichever hook says so (live.rs).
+            self.live.note_mode(&qualified(sid), payload);
             if event == "imperatorium_statusline" || event == "ccontrol_statusline" {
                 // Several a minute per session: memory only, never the store.
                 if let Some(crossing) = self.usage.ingest(&qualified(sid), payload, Self::now()) {
@@ -140,7 +142,12 @@ impl Shared {
                         if truthy(token.as_ref()) {
                             store.register(&key, token.as_ref(), &Map::new());
                         }
-                        self.announce(&key, c);
+                        // One that ran without asking anyone: at once, and why.
+                        match (c == "needs permission").then(|| self.ran_unattended(&key)).flatten() {
+                            Some(m) => self.announce_as(&key, &format!("{c} - it was running in {}",
+                                                                       crate::launch::mode_word(&m)), true),
+                            None => self.announce(&key, c),
+                        }
                     }
                     None => store.register(&key, token.as_ref(), &meta),
                 }

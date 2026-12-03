@@ -72,6 +72,12 @@ impl Shared {
         if let Err(e) = self.with_profile(&mut options, profile.as_deref()) {
             return json!({"ok": false, "error": e});
         }
+        // In the mode it ran in, not Settings > Background's (2026-12-03).
+        let kind = if fork { crate::spawn::Kind::Fork } else { crate::spawn::Kind::Resume };
+        if let Err(e) = self.choose_mode(&mut options, kind, where_ == "background", None, Some(session_id),
+                                         profile.as_deref()) {
+            return json!({"ok": false, "error": e});
+        }
         self.api_safe_when_stopped(session_id);
         self.keep_model(&mut options, session_id, profile.as_deref());
         // A fork runs beside the session it came from, so it gets a worktree
@@ -758,8 +764,11 @@ impl Shared {
                         set(&mut out, json!({"ok": false, "error": e}));
                         return out;
                     }
-                    if text("permission_mode").is_none() {
-                        self.profile_mode(&mut options, Some(&name));
+                    // Its starting mode, as any new session's (crate::spawn::start_mode).
+                    if let Err(e) = self.choose_mode(&mut options, crate::spawn::Kind::New, true, None, None,
+                                                     Some(&name)) {
+                        set(&mut out, json!({"ok": false, "error": e}));
+                        return out;
                     }
                     options.insert("remote_profile".into(), json!(name));
                 }

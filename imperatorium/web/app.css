@@ -184,6 +184,8 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 .s .n .hb.adm{color:var(--warn);border-color:var(--warn)}
 /* A session on a provider profile (OpenRouter), not the Claude login. */
 .s .n .hb.prov{color:var(--comp);border-color:var(--comp)}
+/* A mode that asks nobody (2026-12-03): left alone, it does not stop to ask. */
+.s .n .hb.mode{color:var(--warn);border-color:var(--warn)}
 .s .why{flex:0 100 auto;min-width:0;color:var(--muted);font-size:12px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .s.attn .why{color:var(--warn)}
@@ -322,6 +324,7 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 #sub .hwt{color:var(--ok);font-weight:600}
 #sub .hadm{color:var(--warn);font:600 12px var(--mono);border:1px solid var(--warn);border-radius:4px;padding:0 5px}
 #sub .hprov{color:var(--comp);font:600 12px var(--mono);border:1px solid var(--comp);border-radius:4px;padding:0 5px}
+#sub .hmode{color:var(--warn);font:600 12px var(--mono);border:1px solid var(--warn);border-radius:4px;padding:0 5px}
 #sub .hwt.main{color:var(--muted);font-weight:400}
 #sub .hwt svg{width:10px;height:12px;vertical-align:-1px}
 #sessionpane{flex:1;display:flex;flex-direction:column;min-height:0;position:relative}
@@ -565,6 +568,10 @@ button:disabled{opacity:.45;cursor:default}
 #status .c span{color:var(--ink)}
 #status .c span.hot{color:var(--busy)}#status .c span.ok{color:var(--ok)}
 #status .c span.warn{color:var(--warn)}
+/* A cell that does something: the mode opens its picker. */
+#status .c.act{cursor:pointer;border-radius:4px}
+#status .c.act:hover,#status .c.act:focus-visible{background:var(--sel)}
+#status .c.act:focus-visible{outline:2px solid var(--busy);outline-offset:1px}
 #status .ri{font:12px/1.5 var(--mono);white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis}
 #status .ri .k{color:var(--busy);margin-right:6px}

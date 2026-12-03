@@ -6,6 +6,21 @@ impl Shared {
     /// Control._announce: tell the notifier a session started waiting,
     /// named by its project, which reads better aloud than `gem-trip-4`.
     pub(super) fn announce(&self, key: &str, caption: &str) {
+        self.announce_as(key, caption, false);
+    }
+
+    /// A session that went on without asking anyone - in bypass
+    /// permissions, don't ask or auto mode, now or before its last change -
+    /// is waiting on a permission: the mode it ran in, which it no longer
+    /// runs without asking in (2026-12-03: left alone, it sat for hours).
+    pub(super) fn ran_unattended(&self, key: &str) -> Option<String> {
+        let seen = self.seen(key);
+        [seen.mode, seen.before].into_iter().flatten()
+            .find(|m| crate::launch::UNATTENDED_MODES.contains(&m.as_str()))
+    }
+
+    /// `announce`, at once past the channels' delay when `urgent`.
+    pub(super) fn announce_as(&self, key: &str, caption: &str, urgent: bool) {
         let (Some(store), Some(me)) = (
             &self.store,
             self.me.get().and_then(std::sync::Weak::upgrade),
@@ -30,7 +45,7 @@ impl Shared {
             .or(name);
         let owner: Arc<dyn crate::notify::Waiting> = me;
         self.notifier
-            .attention(owner, key, project, Some(caption.to_string()), since);
+            .attention(owner, key, project, Some(caption.to_string()), since, urgent);
     }
 
     /// Each notification channel on or off: config.json at start, with the

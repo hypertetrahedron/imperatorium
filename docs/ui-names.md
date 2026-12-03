@@ -69,7 +69,8 @@ the Chat Matrix; everything else is filled in by the script).
       session only), Pin, Close, Unarchive, Dismiss (archived, nothing running);
       in the open tile's top right corner (end of its Name Line), on no closed tile
     - Name Line `.n`: App Icon (or VS Code Icon), Worktree Icon, Host Badge
-      (`.hb`, a remote session's machine), Pin Star, New Badge
+      (`.hb`, a remote session's machine), Mode Badge (`.hb.mode`, a mode
+      that asks nobody: bypass, don't ask, auto), Pin Star, New Badge
     - Unreachable Line `.w.unr`: in place of the Window Title Line while the
       session's machine is not answering, with Retry Now
     - Window Title Line `.w`
@@ -94,7 +95,8 @@ the Chat Matrix; everything else is filled in by the script).
 - **Session Header** `#head`: one row, the title on the left and the
   Header Controls on the right
   - Session Title `#title`
-  - Session Subtitle `#sub`: Branch Badge (`.hbr`), Worktree Tag (`.hwt`,
+  - Session Subtitle `#sub`: Mode Badge (`.hmode`, as on the tile), Branch
+    Badge (`.hbr`), Worktree Tag (`.hwt`,
     or "main checkout"), then the folder (not the window title, which the
     tile shows)
   - **Header Controls** `#headctl`, left to right:
@@ -196,7 +198,9 @@ the Chat Matrix; everything else is filled in by the script).
   - **Heavy Warning** `#heavy`
   - **Status Panel** `#status`
     - Status Line `.hd`: the line that stays when the panel is folded
-    - Status Grid `.grid` of Status Cells (`.c`)
+    - Status Grid `.grid` of Status Cells (`.c`); the Mode Cell
+      (`.c.act[data-stact=mode]`) opens the Mode Picker (the Slash Sheet's
+      `permission mode` picker, also Change mode in `/permissions`)
     - Run List `.run`
   - **Queue List** `#queued`: Queued Items (`.qi`), numbered in the order
     they are sent, each with Earlier / Later (`[data-qmv]`) and Cancel
@@ -216,6 +220,7 @@ opens from the Prompt Box
 - Project Search `#find`
 - Project List `#projects`, made of Project Rows (`.p`)
 - Permission Mode `#nmode`, Model `#nmodel`, Effort `#neffort`
+- Provider Mode Note `#nmodenote`: whose starting mode a provider's model put in Permission Mode
 - Background Option `#nbg`: start it in the background
 - Task Box `#ntask`: a background session's task (shown when it starts in the
   background or on a host; filled from the Prompt Box; empty starts it idle)

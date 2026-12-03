@@ -154,6 +154,8 @@ fn a_session_starts_and_resumes_on_the_provider_it_was_given() {
     assert_eq!(r["ok"], false, "{r}");
     let (_, r) = d.post_window("/api/session/switch", &json!({"session_id": B, "model": "a;b"}), &token);
     assert!(r["error"].as_str().unwrap().contains("not a model name"), "{r}");
+    let (_, r) = d.post_window("/api/session/switch", &json!({"session_id": B, "permission_mode": "yolo"}), &token);
+    assert!(r["error"].as_str().unwrap().contains("unknown permission mode"), "{r}");
 
     // Settings > Providers saves to config.json, and the pickers follow.
     let (_, r) = d.post_window("/api/providers/save", &json!({"name": "local", "models": ["acme/coder-2"],

@@ -569,13 +569,13 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 | GET | `/api/worktrees` | `?project=` - linked worktrees, ahead/behind/dirty |
 | GET | `/api/worktree_diff` | `?project=&path=` - what a worktree's branch would bring |
 | POST | `/api/worktree` | `{project, path, action: merge\|pr\|discard, force}` |
-| POST | `/api/spawn` | `{kind: new\|fork\|resume, where: window\|background, session_id, cwd, prompt, plan, worktree, copy, model, provider}` - only from the window: start another session where the worktree rules put it; with `plan`, only say where. A `model` only a provider profile serves (or `provider` by name) starts it on that profile; a resume or fork stays on its parent's |
+| POST | `/api/spawn` | `{kind: new\|fork\|resume, where: window\|background, session_id, cwd, prompt, plan, worktree, copy, model, provider}` - only from the window: start another session where the worktree rules put it; with `plan`, only say where. A `model` only a provider profile serves (or `provider` by name) starts it on that profile; a resume or fork stays on its parent's, in its parent's permission mode and effort (Settings > Background's mode and a provider's starting mode are for new sessions); the answer names the `permission_mode` it started in |
 | GET | `/api/providers` | each provider profile: on, key set (masked), its models with context and prices, the key's credit, what failed |
 | GET | `/api/providers/catalog` | `?name=&q=` - the provider's whole model list (those that take tools), searched |
 | POST | `/api/providers/key` | `{name, key}` (checked with OpenRouter first) or `{name, forget: true}` (Settings window only) |
 | POST | `/api/providers/save` | `{name, enabled, models, main, haiku, subagent, permission_mode}` into `config.json`'s `providers` (Settings window only) |
 | POST | `/api/providers/refresh` | the model lists and credit, now (Settings window only) |
-| POST | `/api/session/switch` | `{session_id, model, provider}` - an idle local session on a model another provider serves: closed and resumed by id there (window only) |
+| POST | `/api/session/switch` | `{session_id, model, provider, permission_mode}` - an idle local session on a model another provider serves, or in another permission mode: closed and resumed by id there, in its own mode and effort unless `permission_mode` names another; answers `permission_mode` and `was_mode` (window only) |
 | GET | `/api/history` | `?q=&folder=&sort=modified\|created\|oldest\|title\|size&days=` - search past sessions; also lists every folder with its count |
 | POST | `/api/resume` | `{session_id, where: window\|background, fork, prompt}` |
 | POST | `/api/new` | `{session_id, cwd, close}` - a fresh session in that project, in a new tab; answers its `session_id`. With `close`, the old session is then ended (typed `/exit`, killed if it stays) |
