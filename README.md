@@ -797,16 +797,32 @@ Code: `docs/openrouter-spike.md`.)
   session, or back - asks first, then ends the session and resumes the same
   conversation there (a new tab, or the background for a background
   session); it remembers everything so far. A session must be idle to
-  switch.
+  switch. A background session carries on as a copy under a new id (Claude
+  Code keeps a background session's options); the original stays stopped
+  where it was. Tool-call ids another model wrote that Claude's API refuses
+  (some of OpenRouter's hosts write `functions.Read:0`) are renamed in the
+  transcript before it is resumed, so the conversation goes back to Claude
+  too. A resume from History goes back to the provider and the model the
+  conversation ended on.
 - **What is offered:** a tested list (`imperatorium provider models
   openrouter` marks it). Settings > Providers adds any model OpenRouter lists
   that takes tools, removes and reorders them, and sets the default (what
   `opus`/`sonnet` mean on that provider), the model for background calls
-  and subagents, and the mode its sessions start in - acceptEdits unless New
-  session picks one, since your own default may be bypassPermissions.
+  and subagents, and the mode its sessions start in (acceptEdits unless you
+  change it): New session puts that mode in its list when one of the
+  provider's models is picked, and your own mode back for a Claude model. A
+  host where Claude Code's Bypass permissions disclaimer was never accepted
+  refuses a background session in that mode; accept it there once
+  (`claude --dangerously-skip-permissions`) or pick another mode.
 - **Where it shows:** a badge on the tile and in the header, a **provider**
-  row in the status panel. Cost is the session's tokens at OpenRouter's list
-  prices (Claude Code's own figure for these models is a guess). The key's
+  row in the status panel. Context is shown against the model's own window
+  (Claude Code's statusline assumes 1M for a model it does not know). Cost
+  is the session's tokens at the price of the host that served each request
+  (OpenRouter names it in the transcript; its hosts charge differently, and
+  one serving a model more than one way is taken at its dearest), else at
+  OpenRouter's list price. It is an estimate - Claude Code's own figure for
+  these models is a guess - and what the key was actually billed is in
+  Settings > Providers. The key's
   spend today, this month and what is left of its limit are in Settings >
   Providers, and the budget alerts (Settings > Usage alerts) apply to that
   limit as to the plan's windows.

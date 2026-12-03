@@ -487,20 +487,223 @@ fn price_table() -> &'static RwLock<Prices> {
     T.get_or_init(Default::default)
 }
 
-/// Give `costs` the gateway's prices for these models.
+fn context_table() -> &'static RwLock<HashMap<String, u64>> {
+    static T: OnceLock<RwLock<HashMap<String, u64>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+/// Give `costs` the gateway's prices for these models, and the session rows
+/// their context windows.
 pub fn publish_prices(models: &[ModelInfo]) {
     let mut t = price_table().write().unwrap_or_else(|e| e.into_inner());
+    let mut w = context_table().write().unwrap_or_else(|e| e.into_inner());
     for m in models {
         if let Some(p) = m.prices {
             t.insert(m.id.to_lowercase(), p);
         }
+        if let Some(c) = m.context {
+            w.insert(m.id.to_lowercase(), c);
+        }
     }
+}
+
+// -- what each of OpenRouter's hosts charges ------------------------------------
+
+/// Pure: the price key for a gateway model as `host` served it.
+pub fn host_key(model: &str, host: &str) -> String {
+    format!("{}@{}", model.to_lowercase(), host.to_lowercase())
+}
+
+/// Pure: each host's prices for one model, from OpenRouter's
+/// `/models/{id}/endpoints`, by lowercase host name. A host serving it more
+/// than one way (Moonshot AI's standard and highspeed Kimi) is taken at the
+/// dearest, so an estimate is not under the bill.
+pub fn parse_endpoints(body: &Value) -> HashMap<String, [f64; 4]> {
+    let mut out: HashMap<String, [f64; 4]> = HashMap::new();
+    for e in body.pointer("/data/endpoints").and_then(Value::as_array).into_iter().flatten() {
+        let Some(host) = e.get("provider_name").and_then(Value::as_str).filter(|h| !h.is_empty()) else { continue };
+        let p = e.get("pricing");
+        let (Some(i), Some(o)) = (per_m(p.and_then(|p| p.get("prompt"))), per_m(p.and_then(|p| p.get("completion")))) else {
+            continue;
+        };
+        let row = [
+            i,
+            o,
+            per_m(p.and_then(|p| p.get("input_cache_read"))).unwrap_or(i),
+            per_m(p.and_then(|p| p.get("input_cache_write"))).unwrap_or(i),
+        ];
+        let slot = out.entry(host.to_lowercase()).or_insert(row);
+        for k in 0..4 {
+            slot[k] = slot[k].max(row[k]);
+        }
+    }
+    out
+}
+
+pub fn endpoints_path(state: &Path, name: &str) -> PathBuf {
+    state.join(format!("provider-{name}-endpoints.json"))
+}
+
+type HostPrices = HashMap<String, HashMap<String, [f64; 4]>>;
+
+/// Each host's prices for the profile's models (OpenRouter only), cached
+/// beside its model list. A model it cannot look up is left out.
+pub fn fetch_endpoints(state: &Path, profile: &Profile, key: Option<&str>) -> HostPrices {
+    let mut all = HostPrices::new();
+    if !profile.is_openrouter() {
+        return all;
+    }
+    for id in profile.models.iter().filter(|m| valid_model(m) && !m.contains(':')) {
+        if let Ok(body) = get_json(&profile.api(&format!("models/{id}/endpoints")), key, Duration::from_secs(20)) {
+            let hosts = parse_endpoints(&body);
+            if !hosts.is_empty() {
+                all.insert(id.to_lowercase(), hosts);
+            }
+        }
+    }
+    if !all.is_empty() {
+        let _ = std::fs::create_dir_all(state);
+        let _ = crate::paths::write_atomic(&endpoints_path(state, &profile.name),
+                                           serde_json::to_string(&all).unwrap_or_default().as_bytes());
+    }
+    all
+}
+
+/// The cached host prices for a profile.
+pub fn cached_endpoints(state: &Path, name: &str) -> HostPrices {
+    std::fs::read_to_string(endpoints_path(state, name))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Give `costs` each host's prices, under host_key.
+pub fn publish_host_prices(all: &HostPrices) {
+    let mut t = price_table().write().unwrap_or_else(|e| e.into_inner());
+    for (model, hosts) in all {
+        for (host, p) in hosts {
+            t.insert(host_key(model, host), *p);
+        }
+    }
+}
+
+/// A gateway model's context window, as its catalog gives it. The
+/// statusline reports 1M for a model Claude Code does not know (seen
+/// 2026-12-02 for Kimi K2.7 Code, whose window is 262K).
+pub fn context_of(model: &str) -> Option<u64> {
+    context_table().read().unwrap_or_else(|e| e.into_inner()).get(&model.to_lowercase()).copied()
 }
 
 /// USD per million tokens (input, output, cache read, cache write) for a
 /// gateway model id, as its transcript spells it.
 pub fn price_of(model: &str) -> Option<[f64; 4]> {
     price_table().read().unwrap_or_else(|e| e.into_inner()).get(&model.to_lowercase()).copied()
+}
+
+// -- moving a conversation between providers -----------------------------------
+
+/// Pure: an id the Anthropic API takes: `^[a-zA-Z0-9_-]+$`.
+fn api_safe_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn rename_strings(v: &mut Value, map: &HashMap<String, String>) {
+    match v {
+        Value::String(s) => {
+            if let Some(n) = map.get(s.as_str()) {
+                *s = n.clone();
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| rename_strings(x, map)),
+        Value::Object(o) => {
+            // Keys too: Claude Code keeps some by tool-call id.
+            if o.keys().any(|k| map.contains_key(k)) {
+                *o = std::mem::take(o)
+                    .into_iter()
+                    .map(|(k, v)| (map.get(&k).cloned().unwrap_or(k), v))
+                    .collect();
+            }
+            o.values_mut().for_each(|x| rename_strings(x, map));
+        }
+        _ => {}
+    }
+}
+
+/// Pure: a transcript with every tool-call id the Anthropic API would refuse
+/// renamed, everywhere it appears; and how many were renamed. Another
+/// model's ids (Kimi's `functions.Read:0`) made a conversation moved back to
+/// the Claude login fail on its next turn with a 400 (2026-12-02). Lines
+/// without one are kept byte for byte.
+pub fn api_safe_transcript(text: &str) -> (String, usize) {
+    let mut taken = std::collections::HashSet::new();
+    let mut bad = Vec::new();
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(blocks) = v.pointer("/message/content").and_then(Value::as_array) else { continue };
+        for b in blocks {
+            if b.get("type").and_then(Value::as_str) == Some("tool_use") {
+                if let Some(id) = b.get("id").and_then(Value::as_str) {
+                    if !taken.insert(id.to_string()) {
+                        continue;
+                    }
+                    if !api_safe_id(id) {
+                        bad.push(id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if bad.is_empty() {
+        return (text.to_string(), 0);
+    }
+    let mut map = HashMap::new();
+    for id in &bad {
+        let base: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+        let base = if base.is_empty() { "toolu".to_string() } else { base };
+        let (mut name, mut n) = (base.clone(), 1);
+        while taken.contains(&name) {
+            n += 1;
+            name = format!("{base}_{n}");
+        }
+        taken.insert(name.clone());
+        map.insert(id.clone(), name);
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let changed = bad.iter().any(|id| body.contains(id.as_str()))
+            .then(|| serde_json::from_str::<Value>(body).ok())
+            .flatten()
+            .map(|mut v| {
+                rename_strings(&mut v, &map);
+                v.to_string()
+            });
+        match changed {
+            Some(c) => {
+                out.push_str(&c);
+                out.push_str(&line[body.len()..]);
+            }
+            None => out.push_str(line),
+        }
+    }
+    (out, bad.len())
+}
+
+/// Rewrite a stopped session's transcript so the Anthropic API takes its
+/// tool-call ids; how many it renamed. Written beside it, then moved over it.
+pub fn make_transcript_api_safe(path: &Path) -> Result<usize, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (fixed, n) = api_safe_transcript(&text);
+    if n == 0 {
+        return Ok(0);
+    }
+    let tmp = path.with_extension("jsonl.imperatorium-tmp");
+    std::fs::write(&tmp, fixed).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })?;
+    Ok(n)
 }
 
 // -- the profile's settings file -----------------------------------------------
@@ -932,6 +1135,71 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_ids_the_api_refuses_are_renamed_everywhere() {
+        let text = concat!(
+            r#"{"type":"assistant","message":{"model":"moonshotai/kimi-k2.7-code","content":[{"type":"thinking","thinking":"x"},{"type":"tool_use","id":"functions.Read:0","name":"Read","input":{}},{"type":"tool_use","id":"functions_Read_0","name":"Read","input":{}}]}}"#, "\r\n",
+            r#"{"type":"user","toolUseID":"functions.Read:0","wireToolInputs":{"functions.Read:0":{"a":1}},"message":{"content":[{"type":"tool_result","tool_use_id":"functions.Read:0","content":"ok"}]}}"#, "\n",
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_01AbC-d_9","name":"Bash","input":{}}]}}  "#, "\n",
+            "not json\n",
+        );
+        let (out, n) = api_safe_transcript(text);
+        assert_eq!(n, 1);
+        let lines: Vec<&str> = out.split_inclusive('\n').collect();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0].ends_with("\r\n"), "line endings kept");
+        // The safe name was taken already, so the renamed one gets a suffix.
+        assert!(lines[0].contains(r#""id":"functions_Read_0_2""#) && lines[0].contains(r#""id":"functions_Read_0""#));
+        assert!(lines[1].contains(r#""tool_use_id":"functions_Read_0_2""#) && lines[1].contains(r#""toolUseID":"functions_Read_0_2""#));
+        assert!(lines[1].contains(r#""wireToolInputs":{"functions_Read_0_2":{"a":1}}"#), "{}", lines[1]);
+        // Lines with nothing to rename stay byte for byte, invalid JSON too.
+        assert_eq!(lines[2], r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_01AbC-d_9","name":"Bash","input":{}}]}}  "#.to_string() + "\n");
+        assert_eq!(lines[3], "not json\n");
+        let clean = "{\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_1\"}]}}\n";
+        assert_eq!(api_safe_transcript(clean), (clean.to_string(), 0));
+    }
+
+    #[test]
+    fn a_transcript_on_disk_is_rewritten_in_place() {
+        let dir = std::env::temp_dir().join(format!("imp-safe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("s.jsonl");
+        std::fs::write(&f, "{\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"functions.Bash:2\"}]}}\n").unwrap();
+        assert_eq!(make_transcript_api_safe(&f), Ok(1));
+        assert!(std::fs::read_to_string(&f).unwrap().contains("functions_Bash_2"));
+        assert_eq!(make_transcript_api_safe(&f), Ok(0));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_host_is_priced_and_the_dearest_way_it_serves_a_model_counts() {
+        let body = json!({"data": {"endpoints": [
+            {"provider_name": "Inceptron", "pricing": {"prompt": "0.00000063", "completion": "0.0000035", "input_cache_read": "0.00000015"}},
+            {"provider_name": "Moonshot AI", "pricing": {"prompt": "0.00000095", "completion": "0.000004", "input_cache_read": "0.00000019"}},
+            {"provider_name": "Moonshot AI", "pricing": {"prompt": "0.0000019", "completion": "0.000008", "input_cache_read": "0.00000038"}},
+            {"provider_name": "", "pricing": {"prompt": "1", "completion": "1"}},
+            {"provider_name": "Free", "pricing": {}}]}});
+        let hosts = parse_endpoints(&body);
+        assert_eq!(hosts.len(), 2, "{hosts:?}");
+        let near = |a: [f64; 4], b: [f64; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
+        assert!(near(hosts["inceptron"], [0.63, 3.5, 0.15, 0.63]), "no cache-write price: the input price");
+        assert!(near(hosts["moonshot ai"], [1.9, 8.0, 0.38, 1.9]));
+        let mut all = HostPrices::new();
+        all.insert("hosttest/kimi".into(), hosts);
+        publish_host_prices(&all);
+        assert!(price_of(&host_key("HostTest/Kimi", "Moonshot AI")).is_some());
+        assert_eq!(price_of(&host_key("hosttest/kimi", "Nobody")), None);
+    }
+
+    #[test]
+    fn a_gateway_models_context_window_is_published() {
+        publish_prices(&[ModelInfo { id: "Test/Ctx-Model".into(), name: "x".into(), context: Some(262_144),
+                                     prices: None, tools: true, reasoning: false }]);
+        assert_eq!(context_of("test/ctx-model"), Some(262_144));
+        assert_eq!(context_of("nobody/knows-ctx"), None);
+    }
 
     #[test]
     fn openrouter_is_there_even_when_config_names_no_provider() {

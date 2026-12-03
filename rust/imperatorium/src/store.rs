@@ -297,13 +297,24 @@ impl Store {
     /// SessionEnd forgets: a resume of an ended session needs it. The
     /// oldest entries go past PROFILES_KEPT.
     pub fn set_profile(&self, sid: &str, profile: Option<&str>) {
+        self.put_profile(sid, profile, false)
+    }
+
+    /// set_profile, the login recorded even with nothing before it: a
+    /// session moved there whose transcript still ends on another
+    /// provider's model.
+    pub fn set_profile_always(&self, sid: &str, profile: Option<&str>) {
+        self.put_profile(sid, profile, true)
+    }
+
+    fn put_profile(&self, sid: &str, profile: Option<&str>, always: bool) {
         if sid.is_empty() {
             return;
         }
         self.with(|data| {
             // The login is recorded only over an earlier profile: a machine
             // that never uses one keeps no table at all.
-            if profile.is_none() && !data.get("profiles").is_some_and(|t| t.get(sid).is_some()) {
+            if !always && profile.is_none() && !data.get("profiles").is_some_and(|t| t.get(sid).is_some()) {
                 return ((), false);
             }
             let t = Self::table(data, "profiles");
@@ -595,6 +606,9 @@ mod core_tests {
         let again = Store::open(&d.state()).unwrap();
         assert_eq!(again.profile("a").as_deref(), Some("openrouter"));
         assert_eq!(again.profile("b").as_deref(), Some(""), "the login, recorded");
+        // A session moved to the login is recorded there with nothing before.
+        again.set_profile_always("c", None);
+        assert_eq!(again.profile("c").as_deref(), Some(""));
         // Only the newest PROFILES_KEPT are kept.
         for i in 0..PROFILES_KEPT {
             again.set_profile(&format!("s{i}"), Some("x"));

@@ -65,6 +65,18 @@ describe("Picker", () => {
     assertIn("effort: o.effort, provider: o.provider};", SCRIPT);
   });
 
+  it("New session puts a provider's own starting mode in the mode list, and remembers only the person's", () => {
+    const fn = between(SCRIPT, "// Pure: the mode a provider's sessions start in", "\n// The provider of the model New Session");
+    const mode = expr => evalJson(cat(fn, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+    const c = `{providers: [{name: "openrouter", permission_mode: "bypassPermissions"}, {name: "plain", permission_mode: null}]}`;
+    assert.deepEqual(mode(`[providerMode(${c}, "openrouter"), providerMode(${c}, "plain"), providerMode(${c}, ""),
+                            providerMode(${c}, "gone"), providerMode(null, "openrouter")]`),
+      ["bypassPermissions", "", "", "", ""]);
+    assertIn('$("#nmodel").onchange = () => { efforts(); follow(); };', SCRIPT);
+    assertIn("$(\"#nmode\").value = m || own;", SCRIPT);
+    assertIn("if (!newProvider()) try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}", SCRIPT);
+  });
+
   it("badges a session on a provider, on its tile and in its header", () => {
     assertIn('s.provider ? `<span class="hb prov"', SCRIPT);
     assertIn('if (s.provider) parts.push(`<span class="hprov"', SCRIPT);

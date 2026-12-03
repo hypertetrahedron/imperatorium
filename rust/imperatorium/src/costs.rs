@@ -294,7 +294,18 @@ impl File {
             return;
         };
         let day = crate::paths::ymd(crate::paths::local_date(at));
-        let (name, priced) = resolve(Some(model));
+        let (mut name, priced) = resolve(Some(model));
+        // A gateway's request at the price of the host that served it, when
+        // the transcript names one: OpenRouter's hosts charge differently
+        // (2026-12-02: Kimi on Moonshot AI billed at twice the listed price).
+        if priced {
+            if let Some(host) = msg.get("provider").and_then(Value::as_str).filter(|h| !h.is_empty()) {
+                let k = crate::providers::host_key(&name, host);
+                if crate::providers::price_of(&k).is_some() {
+                    name = k;
+                }
+            }
+        }
         let key: Key = (
             day,
             project_of(self.cwd.as_deref()),
@@ -957,6 +968,26 @@ mod history_tests {
         r.write("s1", &[entry_with("m1", "claude-fable-9-9", r"C:\work\app", &stamp(0, 12),
                                    json!({"input_tokens": M, "output_tokens": 0}))]);
         near(r.summary(30)["total"].as_f64().unwrap(), 8.0);
+    }
+
+    #[test]
+    fn a_gateway_request_is_priced_at_the_host_that_served_it() {
+        crate::providers::publish_prices(&crate::providers::parse_models(&json!({"data": [
+            {"id": "hostcost/kimi", "pricing": {"prompt": "0.000001", "completion": "0.000004"}}]})));
+        let mut hosts = std::collections::HashMap::new();
+        hosts.insert("hostcost/kimi".to_string(), crate::providers::parse_endpoints(&json!({"data": {"endpoints": [
+            {"provider_name": "Dear Host", "pricing": {"prompt": "0.000002", "completion": "0.000008"}}]}})));
+        crate::providers::publish_host_prices(&hosts);
+        let mut r = Rig::new();
+        let mut served = entry_with("m1", "hostcost/kimi", r"C:\work\app", &stamp(0, 12),
+                                    json!({"input_tokens": M, "output_tokens": M}));
+        served["message"]["provider"] = json!("Dear Host");
+        let mut elsewhere = entry_with("m2", "hostcost/kimi", r"C:\work\app", &stamp(0, 12),
+                                       json!({"input_tokens": M, "output_tokens": M}));
+        elsewhere["message"]["provider"] = json!("Unlisted Host");
+        r.write("s1", &[served, elsewhere]);
+        // At the host's own price (2 + 8), then at the listed one (1 + 4).
+        near(r.summary(30)["total"].as_f64().unwrap(), 15.0);
     }
 
     #[test]

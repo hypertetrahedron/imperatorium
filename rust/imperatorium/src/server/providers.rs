@@ -24,20 +24,24 @@ pub(super) struct ProviderLive {
 /// Whether the background session `id` failed within its first seconds,
 /// as `claude agents` says; false once it is up, or when nobody can tell.
 fn bg_failed(id: Option<&str>) -> bool {
-    let Some(id) = id.filter(|i| !i.is_empty()) else { return false };
+    bg_settled(id).is_some_and(|a| a.get("state").and_then(Value::as_str) == Some("failed"))
+}
+
+/// Background session `id` as `claude agents` lists it once it has settled
+/// (failed, idle, working or blocked), waiting up to 10 s.
+fn bg_settled(id: Option<&str>) -> Option<Value> {
+    let id = id.filter(|i| !i.is_empty())?;
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while std::time::Instant::now() < until {
-        let state = crate::registry::agents(std::time::Duration::from_secs(10))
+        let found = crate::registry::agents(std::time::Duration::from_secs(10))
             .into_iter()
-            .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
-            .and_then(|a| a.get("state").and_then(Value::as_str).map(str::to_string));
-        match state.as_deref() {
-            Some("failed") => return true,
-            Some("idle" | "working" | "blocked") => return false,
+            .find(|a| a.get("id").and_then(Value::as_str) == Some(id));
+        match found.as_ref().and_then(|a| a.get("state")).and_then(Value::as_str) {
+            Some("failed" | "idle" | "working" | "blocked") => return found,
             _ => std::thread::sleep(std::time::Duration::from_millis(700)),
         }
     }
-    false
+    None
 }
 
 /// Pure: a model's description and, when it was put through `provider
@@ -139,12 +143,6 @@ impl Shared {
         Ok(())
     }
 
-    fn record_profile(&self, sid: &str, profile: Option<&str>) {
-        if let Some(s) = &self.store {
-            s.set_profile(sid, profile);
-        }
-    }
-
     /// What a plan limit's alert adds when a provider could take the work:
     /// "switch with /model to OpenRouter's models". None with no profile
     /// that can start a session.
@@ -243,6 +241,7 @@ impl Shared {
     pub(super) fn publish_cached_prices(&self) {
         for p in self.profiles() {
             prov::publish_prices(&prov::cached_models(&self.state_dir(), &p.name).0);
+            prov::publish_host_prices(&prov::cached_endpoints(&self.state_dir(), &p.name));
         }
     }
 
@@ -262,6 +261,7 @@ impl Shared {
                 match prov::fetch_models(&self.state_dir(), &p, Some(&key), now) {
                     Ok(models) => {
                         prov::publish_prices(&models);
+                        prov::publish_host_prices(&prov::fetch_endpoints(&self.state_dir(), &p, Some(&key)));
                         self.providers_live.lk().errors.remove(&p.name);
                     }
                     Err(e) => {
@@ -337,7 +337,7 @@ impl Shared {
                         None => json!({"value": id, "displayName": id, "description": p.label, "provider": p.name}),
                     })
                     .collect();
-                json!({"name": p.name, "label": p.label, "models": models})
+                json!({"name": p.name, "label": p.label, "models": models, "permission_mode": p.permission_mode})
             })
             .collect();
         Value::Array(out)
@@ -588,6 +588,8 @@ impl Shared {
                 std::thread::sleep(std::time::Duration::from_secs(4));
             }
         }
+        // Its process has gone: nothing has the transcript open.
+        let renamed = api_safe(&sid);
         let launch = || crate::launch::resume(&sid, Some(&cwd), where_, false, None, &options);
         let mut got = match launch() {
             Ok(g) => g,
@@ -603,9 +605,8 @@ impl Shared {
                 got = again;
             }
         }
-        self.record_profile(&sid, target.as_deref());
         let label = target.as_deref().map(|t| self.profile_label(t)).unwrap_or_else(|| "Claude".into());
-        store.add_event_json(json!({"kind": "switch", "session_id": sid, "cwd": cwd,
+        store.add_event_json(json!({"kind": "switch", "session_id": sid, "cwd": cwd, "renamed_tool_ids": renamed,
                                     "summary": format!("to {} on {label}", if model.is_empty() { "its default" } else { &model })}));
         self.invalidate();
         // A background session keeps the options it started with, so with
@@ -613,9 +614,68 @@ impl Shared {
         // of it under a new id (Claude Code 2.1.334): the conversation
         // carries on there, the original stays stopped.
         let copy = got.get("id").and_then(Value::as_str).filter(|id| where_ == "background" && !sid.starts_with(*id));
+        // The provider is the one the conversation carries on in: the copy's,
+        // while the original keeps its own - resumed from History it goes
+        // back where its transcript ends (2026-12-02: recorded on the
+        // original, it was resumed on the login with Kimi's model).
+        match copy {
+            Some(id) => self.record_background(Some(id), target.as_deref()),
+            None => {
+                if let Some(store) = &self.store {
+                    store.set_profile_always(&sid, target.as_deref());
+                }
+            }
+        }
         json!({"ok": true, "session_id": sid, "where": where_, "provider": target, "provider_label": label,
                "model": model, "command": got.get("command").cloned().unwrap_or(Value::Null),
-               "bg_id": got.get("id").cloned().unwrap_or(Value::Null), "copy": copy})
+               "bg_id": got.get("id").cloned().unwrap_or(Value::Null), "copy": copy, "renamed_tool_ids": renamed})
+    }
+
+    /// Before a session that is not running is resumed or forked: another
+    /// model's tool-call ids renamed in its transcript, which the Anthropic
+    /// API would refuse with a 400 on the next turn (2026-12-02: Kimi's
+    /// `functions.Read:0`, resumed on the Claude login). A running session's
+    /// transcript is its own to write, and it carries on where it was.
+    pub(super) fn api_safe_when_stopped(&self, sid: &str) -> usize {
+        if self.row(sid).is_some_and(|r| truthy(r.get("pid"))) {
+            return 0;
+        }
+        api_safe(sid)
+    }
+
+    /// A resume or fork onto a profile that names no model carries on with
+    /// the model its transcript ends on, when the profile serves it: else
+    /// Claude Code takes the profile's main model (seen 2026-12-02: a Kimi
+    /// session resumed on GLM). On the login Claude Code chooses, as ever.
+    pub(super) fn keep_model(&self, options: &mut Map<String, Value>, sid: &str, profile: Option<&str>) {
+        let Some(name) = profile else { return };
+        if options.contains_key("resume_model") {
+            return;
+        }
+        let Some(path) = crate::sessionstat::transcript_path(sid) else { return };
+        let (tail, _, _) = crate::taskout::tail(std::path::Path::new(&path), 512 * 1024);
+        let Some(model) = last_model(&tail).filter(|m| prov::valid_model(m)) else { return };
+        let all = self.profiles();
+        let serves = match prov::owner_of(&all, &model) {
+            Some(p) => p.name == name,
+            None => name == prov::OPENROUTER
+                && prov::cached_models(&self.state_dir(), name).0.iter().any(|m| m.id == model),
+        };
+        if serves {
+            options.insert("resume_model".into(), json!(model));
+        }
+    }
+
+    /// The provider of a background start, recorded under its own session
+    /// id once Claude Code lists it: a resume or fork with flags runs as a
+    /// copy under a new id, whose SessionStart does not report in under it
+    /// (2026-12-02), so its tile showed no provider.
+    pub(super) fn record_background(&self, bg_id: Option<&str>, profile: Option<&str>) {
+        let Some(store) = &self.store else { return };
+        let sid = bg_settled(bg_id).and_then(|a| a.get("sessionId").and_then(Value::as_str).map(str::to_string));
+        if let Some(sid) = sid {
+            store.set_profile_always(&sid, profile);
+        }
     }
 
     /// The profile for a start the window asked for (`provider`, `model`),
@@ -629,7 +689,34 @@ impl Shared {
         let model = p.get("model").and_then(Value::as_str);
         let chosen = self.choose_profile(p.get("provider"), model, parent);
         self.with_profile(options, chosen.as_deref())?;
+        if !truthy(p.get("permission_mode")) {
+            self.profile_mode(options, chosen.as_deref());
+        }
         Ok(chosen)
+    }
+
+    /// A provider's own starting mode (Settings > Providers > Starts in) over
+    /// `background.permission_mode`, for a start that named none: a flag on
+    /// the command line beats the settings' defaultMode, so the provider's
+    /// went unused (2026-12-02).
+    pub(super) fn profile_mode(&self, options: &mut Map<String, Value>, profile: Option<&str>) {
+        let Some(name) = profile else { return };
+        if let Some(mode) = self.profiles().into_iter().find(|p| p.name == name).and_then(|p| p.permission_mode) {
+            options.insert("permission_mode".into(), json!(mode));
+        }
+    }
+}
+
+/// `sid`'s transcript made API-safe (providers::make_transcript_api_safe);
+/// how many ids it renamed.
+fn api_safe(sid: &str) -> usize {
+    match crate::sessionstat::transcript_path(sid).map(|f| prov::make_transcript_api_safe(&f)) {
+        Some(Ok(n)) => n,
+        Some(Err(e)) => {
+            eprintln!("imperatorium: {sid}: transcript tool ids not checked: {e}");
+            0
+        }
+        None => 0,
     }
 }
 

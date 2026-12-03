@@ -1,6 +1,6 @@
 # Research: OpenRouter models in Imperatorium
 
-> **Status 2026-12-02:** Track A is built. That covers profiles, the window's pickers, switching, costs and credit, overflow alerts and `provider qualify`. Remote hosts and per-run sub-keys are deferred. Track B is not needed: all 15 models qualified inside Claude Code. See [openrouter-spike.md](openrouter-spike.md), README "Models from OpenRouter" and ROADMAP.md.
+> **Status 2026-12-02:** Track A is built and was tested on the live install, a real remote host included. That covers profiles, the window's pickers, switching, costs and credit, overflow alerts, remote hosts and `provider qualify`. Per-run sub-keys are deferred. Track B is not needed: all 15 models qualified inside Claude Code. See [openrouter-spike.md](openrouter-spike.md), README "Models from OpenRouter" and ROADMAP.md.
 
 2026-12-02. This answers a request: Imperatorium should be able to use the models OpenRouter offers, especially the ones that are good for software development. Should Claude Code be the harness, or should other harnesses be added? What should be built, and in what order?
 

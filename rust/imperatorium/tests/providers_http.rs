@@ -128,11 +128,26 @@ fn a_session_starts_and_resumes_on_the_provider_it_was_given() {
     hook("SessionStart");
     hook("SessionEnd");
     assert_eq!(d.state_json()["profiles"][B], "local");
+    // Its model wrote tool-call ids the Anthropic API refuses (Kimi's, seen
+    // 2026-12-02): renamed in the transcript before it is resumed.
+    let dir = d.claude.join("projects").join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let transcript = dir.join(format!("{B}.jsonl"));
+    std::fs::write(&transcript, concat!(
+        r#"{"type":"assistant","sessionId":"8888bbbb-2222-4222-8222-222222222222","message":{"model":"acme/coder-1","content":[{"type":"tool_use","id":"functions.Read:0","name":"Read","input":{}}]}}"#, "\n",
+        r#"{"type":"user","sessionId":"8888bbbb-2222-4222-8222-222222222222","message":{"content":[{"type":"tool_result","tool_use_id":"functions.Read:0","content":"x"}]}}"#, "\n")).unwrap();
     let (_, r) = d.post_window("/api/resume", &json!({"session_id": B, "where": "window", "cwd": p}), &token);
     assert_eq!(r["ok"], true, "{r}");
     let cl = claude_part(&wt_calls(&d, 3)[2]);
     assert_eq!(cl[1], "--settings", "{cl:?}");
     assert!(cl.windows(2).any(|w| w == ["--resume", B]), "{cl:?}");
+    // On the model its transcript ends on, not the profile's main one.
+    assert!(cl.windows(2).any(|w| w == ["--model", "acme/coder-1"]), "{cl:?}");
+    let fixed = std::fs::read_to_string(&transcript).unwrap();
+    assert!(!fixed.contains("functions.Read:0") && fixed.matches("\"functions_Read_0\"").count() == 2, "{fixed}");
+    // The window is told the mode its sessions start in.
+    let (_, cat) = d.get("/api/claude/catalog");
+    assert_eq!(cat["providers"][0]["permission_mode"], "acceptEdits", "{cat}");
 
     // Switching needs a running, idle session here.
     let (_, r) = d.post_window("/api/session/switch", &json!({"session_id": B, "model": "opus"}), &token);

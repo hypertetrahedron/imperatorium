@@ -231,6 +231,12 @@ impl Shared {
         // A new session takes only what was picked; a resume or fork carries on
         // where its parent ran.
         let profile = self.start_profile(&mut options, p, if kind == Kind::New { None } else { parent })?;
+        if let Some(par) = parent.filter(|_| kind != Kind::New) {
+            self.api_safe_when_stopped(par);
+            if !truthy(p.get("model")) {
+                self.keep_model(&mut options, par, profile.as_deref());
+            }
+        }
         let queue_first = |sid: &str| {
             if !first.trim().is_empty() {
                 store.enqueue(sid, first, true);
@@ -270,6 +276,9 @@ impl Shared {
                 let mut cmd = crate::launch::resume_command(parent.unwrap_or(""), true);
                 cmd.extend(["--session-id".into(), sid.clone()]);
                 crate::launch::with_settings(&mut cmd, crate::launch::settings_of(&options));
+                if let Some(m) = options.get("resume_model").or(options.get("model")).and_then(Value::as_str) {
+                    cmd.extend(["--model".into(), m.to_string()]);
+                }
                 let terminal = crate::launch::open_terminal(run_in, &cmd)?;
                 store.set_profile(&sid, profile.as_deref());
                 queue_first(&sid);
@@ -277,6 +286,7 @@ impl Shared {
             }
             (Kind::Fork, _) => {
                 let got = crate::launch::resume(parent.unwrap_or(""), Some(run_in), "background", true, Some(first), &options)?;
+                self.record_background(got["id"].as_str(), profile.as_deref());
                 Ok(json!({"bg_id": got["id"], "command": got["command"]}))
             }
             (Kind::Resume, "window") => {
@@ -289,6 +299,7 @@ impl Shared {
             (Kind::Resume, _) => {
                 let sid = parent.unwrap_or("");
                 let got = crate::launch::resume(sid, Some(run_in), "background", false, Some(first), &options)?;
+                self.record_background(got["id"].as_str(), profile.as_deref());
                 Ok(json!({"session_id": sid, "bg_id": got["id"], "command": got["command"]}))
             }
         }
@@ -316,7 +327,8 @@ impl Shared {
             "--fork-session".into(), "--session-id".into(), sid.into(), "--output-format".into(), "json".into(),
         ];
         for (key, flag) in [("model", "--model"), ("permission_mode", "--permission-mode"), ("agent", "--agent")] {
-            if let Some(v) = options.get(key).filter(|v| truthy(Some(v))) {
+            let v = if key == "model" { options.get("resume_model").or(options.get(key)) } else { options.get(key) };
+            if let Some(v) = v.filter(|v| truthy(Some(v))) {
                 cmd.extend([flag.to_string(), crate::pyish::py_str(v)]);
             }
         }

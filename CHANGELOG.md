@@ -22,9 +22,11 @@ are optional.
   Claude Code, with hooks, approvals and this window as usual; only its model
   calls go to OpenRouter, billed to that key. Picking a model on the other
   side - OpenRouter from a Claude session, or back - ends the session and
-  resumes the same conversation there. Sessions on a provider carry a badge,
-  start in acceptEdits unless you pick a mode, and are costed at the
-  provider's list prices; the key's spend is read from OpenRouter and the
+  resumes the same conversation there, its tool-call ids made acceptable to
+  the other side. Sessions on a provider carry a badge, start in the
+  provider's own mode (acceptEdits unless Settings changes it), show context
+  against the model's real window, and are costed at the price of the host
+  that served each request (else the provider's list price); the key's spend is read from OpenRouter and the
   budget alerts apply to its limit. `imperatorium provider` manages keys and
   models from a terminal. Other Anthropic-compatible gateways can be added
   as profiles in config.json (`providers`). A remote host with a tunnel takes

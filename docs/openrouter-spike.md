@@ -76,6 +76,25 @@ This is one small task. It shows the plumbing works for each model, not how good
 | No conversation, no copy | A session that never had a turn has no transcript, so a copy of it crashes with `source session ... not found` (`~/.claude/daemon.log`). |
 | Live check | A background session on the login (Haiku, one exchange) was switched to Kimi on OpenRouter through a sandbox dispatcher. The copy started, idle, holding the earlier exchange. |
 
+## Live test on the real install (2026-12-02)
+
+The built feature was run on the live dispatcher with the user's key, in a scratch repository, and on a real remote host (developmenthost1, x86_64, Claude Code 2.1.332). Every step went through the window's own endpoints with the window's token. Six things were found and fixed, each with a test, and redeployed:
+
+| # | Found | Fix |
+|---|---|---|
+| 1 | **A conversation moved from Kimi to the Claude login failed on its next turn:** `400 messages.2.content.2.tool_use.id: String should match pattern '^[a-zA-Z0-9_-]+$'`. Some of OpenRouter's hosts (Inceptron) write tool-call ids like `functions.Read:0`; others (Moonshot AI) write `Bash_6_e1f26a44`. The spike's own round trip had no tool calls. Unsigned thinking blocks from Kimi were not a problem: Claude Code handles them. | Before a switch, and before any resume or fork of a session that is not running, the transcript's tool-call ids the API refuses are renamed, everywhere they appear (`providers::api_safe_transcript`). A running session's transcript is left alone. |
+| 2 | **A provider's "Starts in" mode never applied.** New session always sends its own mode, and a background start passes `background.permission_mode`; a flag beats the settings' `defaultMode`. | New session puts the provider's mode in its list when one of its models is picked, and the person's own mode back for a Claude model; a start that names no mode takes the provider's over the background default. |
+| 3 | **The tile showed a 1M window for Kimi** (262K): Claude Code's statusline reports 1M for a model it does not know, whatever `modelSettings` says. | The row shows the model's window from the catalog, and the share from the tokens in context. |
+| 4 | **After a background switch the original was recorded on the new provider.** The switch makes a copy; the original stays stopped where it was. Resumed from History it went to the login with Kimi's model ("There's an issue with the selected model"). | The provider is recorded for the copy, found by `claude agents`; the original keeps its own. |
+| 5 | **A resume or fork on a provider fell back to the provider's main model** (a Kimi conversation resumed on GLM), and a background copy's tile showed no provider: a `--fork-session` copy's SessionStart does not report in under the new id. | A resume or fork that names no model passes the model the transcript ends on, when the profile serves it; a background start's provider is recorded under its own id. |
+| 6 | **Costs were under the bill by a third.** OpenRouter's hosts charge differently: Kimi K2.7 Code on Moonshot AI cost 1.5x or 3x the listed price (its standard and highspeed services); on Inceptron and GLM on Modal the estimate matched OpenRouter's per-request figure (`/api/v1/generation`) exactly. | Each request is priced at the host that served it (the transcript's `message.provider`), from `/api/v1/models/{id}/endpoints`, cached as `provider-NAME-endpoints.json`. A host serving a model more than one way is taken at its dearest, since the transcript does not say which. |
+
+What worked first time: a background Kimi session (fix, test, commit); parked permission prompts; the window's cost figure at OpenRouter prices; switching background and terminal-tab sessions both ways; resuming the rewritten conversation on Haiku; and the remote host. On the host, the dispatcher pushed its current build, installed the profile and token (mode 600, no key in any file), and Kimi fixed and committed a bug there. Its permission prompts parked here, and its key came through the tunnel. A wrong token was refused and logged as `provider_key_refused`.
+
+One limit stays: **a host where Claude Code's Bypass permissions disclaimer was never accepted refuses `--bg` in that mode** ("requires accepting the disclaimer first"). The window shows the error. Accept it there once, or pick another mode.
+
+Spend: $0.52 on the key for the whole test.
+
 ## What it means for the design
 
 - **One settings file per profile carries everything.** It holds the gateway, the key helper, the alias mapping, the picker rows and each model's window. Imperatorium only has to add `--settings FILE` after `claude` on each launch path.

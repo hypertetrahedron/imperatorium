@@ -5668,8 +5668,26 @@ async function fillModelPicks(){
     $("#neffort").innerHTML = `<option value="">Default effort</option>` + levels.map(l => `<option>${esc(l)}</option>`).join("");
     $("#neffort").value = levels.includes(cur) ? cur : "";
   };
-  $("#nmodel").onchange = efforts;
+  // A provider's own starting mode (Settings > Providers > Starts in) is
+  // put in the mode list when one of its models is picked, and the person's
+  // own mode comes back with a Claude model: the dialog always sends a mode,
+  // so the provider's went unused (2026-12-02).
+  const follow = () => {
+    const m = providerMode(cat, newProvider());
+    let own = "default";
+    try { own = localStorage.getItem(MODE_KEY) || own; } catch (e) {}
+    $("#nmode").value = m || own;
+    if (!$("#nmode").value) $("#nmode").value = "default";
+  };
+  $("#nmodel").onchange = () => { efforts(); follow(); };
   efforts();
+  follow();
+}
+
+// Pure: the mode a provider's sessions start in ("" none of its own).
+function providerMode(cat, provider){
+  const p = provider && cat && (cat.providers || []).find(x => x.name === provider);
+  return (p && p.permission_mode) || "";
 }
 
 // The provider of the model New Session has chosen ("" the login).
@@ -5730,7 +5748,9 @@ function noProjectsHtml(typed, roots){
 async function startProject(p){
   if (!p) return;
   const mode = $("#nmode").value;
-  try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}
+  // Remembered only as the person's own: a provider's mode is put back each
+  // time one of its models is picked.
+  if (!newProvider()) try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}
   if (p.host){
     // No terminal here for a remote host: a background session over there.
     const text = newTask($("#ntask").value);

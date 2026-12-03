@@ -167,6 +167,7 @@ pub fn reading(payload: &Map<String, Value>) -> Map<String, Value> {
         "lines_added": jnum(num(sub(cost, "total_lines_added"))),
         "lines_removed": jnum(num(sub(cost, "total_lines_removed"))),
         "model": model_name,
+        "model_id": sub(model, "id").cloned().unwrap_or(Value::Null),
         "provider": provider_of(payload).map(Value::String).unwrap_or(Value::Null),
         "limits": limits,
     })

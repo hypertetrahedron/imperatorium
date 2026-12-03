@@ -72,6 +72,8 @@ impl Shared {
         if let Err(e) = self.with_profile(&mut options, profile.as_deref()) {
             return json!({"ok": false, "error": e});
         }
+        self.api_safe_when_stopped(session_id);
+        self.keep_model(&mut options, session_id, profile.as_deref());
         // A fork runs beside the session it came from, so it gets a worktree
         // of its own, made from the branch that session has checked out -
         // else both edit the same files. A resume by id finds the session
@@ -101,6 +103,9 @@ impl Shared {
                     return json!({"ok": false, "error": e});
                 }
             };
+        if where_ == "background" {
+            self.record_background(got.get("id").and_then(Value::as_str), profile.as_deref());
+        }
         let mut e = json!({"kind": if fork { "fork" } else { "resume" }, "session_id": session_id,
                            "cwd": cwd, "summary": got["command"]});
         if let Some(m) = &made {
@@ -752,6 +757,9 @@ impl Shared {
                     if let Err(e) = installed {
                         set(&mut out, json!({"ok": false, "error": e}));
                         return out;
+                    }
+                    if text("permission_mode").is_none() {
+                        self.profile_mode(&mut options, Some(&name));
                     }
                     options.insert("remote_profile".into(), json!(name));
                 }
