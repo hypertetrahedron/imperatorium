@@ -434,7 +434,7 @@ pub fn cached_models(state: &Path, name: &str) -> (Vec<ModelInfo>, f64) {
 }
 
 fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    crate::http::agent_builder()
         .timeout_connect(timeout)
         .timeout_read(timeout)
         .timeout_write(timeout)

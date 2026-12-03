@@ -155,6 +155,23 @@ are optional.
 
 ### Fixed
 
+- A repository git would not work in (one it takes to be another account's:
+  network shares, OneDrive, a folder IT made) read as "not a git repository"
+  in New session and the Worktrees tab, while the session's header showed its
+  branch. It is now told apart: the dialog and the tab give git's reason and
+  the `git config --global --add safe.directory` line to trust it. And a
+  folder on a mapped drive is no longer swapped for its `\\server\share` path
+  when a New session goes to the main checkout.
+- The /model, /effort, /fast and /output-style pickers drew each choice on the
+  accent blue, where its grey description and the "now" badge were all but
+  invisible (1.08:1). A choice is now a row on the panel colour: its
+  description reads at 5.3:1 or better in both themes.
+- Behind a company firewall that inspects TLS, Imperatorium's own https calls
+  (OpenRouter's models, key and costs; updates; account spend; model
+  downloads; ntfy) failed with `invalid peer certificate: UnknownIssuer`: they
+  trusted only a bundled root list. They now ask the operating system to check
+  certificates (the Windows certificate stores, the macOS Keychain, the Linux
+  system bundle), so a root the machine trusts, as curl does, is trusted here.
 - A Linux install could not set up a remote Linux machine of its own kind: it
   looked for a second copy of itself in `targets/` that nothing put there. It
   now pushes itself.

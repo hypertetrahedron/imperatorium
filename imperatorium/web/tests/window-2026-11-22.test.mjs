@@ -135,6 +135,13 @@ describe("SendToNewSession", () => {
     const s = ask({...base, placement: "here", warning: "shared"}, true);
     assert.deepEqual(s.keys, ["here", "cancel"]);
     assertIn("not a git repository", s.body);
+    // A repository git refuses (2026-12-03): git's reason, escaped, not "not a git repository".
+    const r = ask({...base, placement: "here", warning: "refused",
+                   reason: "git refuses //srv/app: <run> git config --global --add safe.directory '//srv/app'"}, true);
+    assert.deepEqual(r.keys, ["here", "cancel"]);
+    assertIn("is a git repository, but git would not work in it", r.body);
+    assertIn("&lt;run&gt; git config --global --add safe.directory", r.body);
+    assert.ok(!r.body.includes("not a git repository"), r.body);
   });
 
   it("mid-turn, it says where the context ends", () => {

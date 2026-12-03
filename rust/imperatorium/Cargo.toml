@@ -27,9 +27,15 @@ indexmap = "2"
 # The window token, as secrets.token_urlsafe.
 getrandom = "0.2"
 regex = "1"
-# http to 127.0.0.1 for the hooks; TLS (rustls) only for an ntfy push to
-# an https server.
+# http to 127.0.0.1 for the hooks; https (feature `tls`) to OpenRouter,
+# GitHub for updates, Anthropic for account spend, and an ntfy server.
 ureq = { version = "2", default-features = false }
+# Feature `tls`: every https certificate is checked by the operating
+# system's own verifier (the Windows certificate stores, the Keychain, the
+# system bundle), not a bundled root list, so a root a company installs for
+# its TLS-inspecting firewall is trusted here as it is by curl.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+rustls-platform-verifier = { version = "0.7", optional = true }
 # The Stream Deck surface (feature `streamdeck`).
 elgato-streamdeck = { version = "0.14", optional = true }
 hidapi = { version = "2.6", default-features = false, features = ["windows-native"], optional = true }
@@ -37,11 +43,11 @@ image = { version = "0.25", default-features = false, features = ["png"], option
 ab_glyph = { version = "0.2", optional = true }
 
 [features]
-# TLS for an ntfy push to an https server - the dispatcher's only https.
+# TLS for https, checked by the OS verifier (see `rustls-platform-verifier`).
 # A remote host's build leaves it out (`--no-default-features`): rustls'
 # ring needs a C compiler for the target, and the host never sends one.
 default = ["tls", "streamdeck"]
-tls = ["ureq/tls"]
+tls = ["ureq/tls", "dep:rustls", "dep:rustls-platform-verifier"]
 # `imperatorium streamdeck` (phase 5): the Stream Deck surface, over hidapi's
 # own Windows backend (no hidapi.dll). Left out of a remote host's build.
 streamdeck = ["dep:elgato-streamdeck", "dep:hidapi", "dep:image", "dep:ab_glyph"]

@@ -58,6 +58,13 @@ describe("Picker", () => {
     assertIn('if (!r.ok && r.same_provider) return sendSlash(s, "/model " + m.value);', SCRIPT);
   });
 
+  it("draws a pick as a row on --panel, not on the accent, so its subtext reads", () => {
+    // 2026-12-03: --muted subtext on the accent blue was 1.08:1, invisible.
+    assertIn("background:var(--panel);color:var(--ink);border:1px solid var(--line)}", CSS);
+    assertIn("#slashpane .slpick:hover,#slashpane .slpick:focus-visible{background:var(--sel)}", CSS);
+    assertIn("#slashpane .slpick small{color:var(--muted);", CSS);
+  });
+
   it("New session groups the models and sends the provider of the one chosen", () => {
     assertIn('<optgroup label="${esc(g.label)}">', SCRIPT);
     assertIn('data-provider="${esc(m.provider)}"', SCRIPT);

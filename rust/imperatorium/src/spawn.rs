@@ -12,7 +12,8 @@
 //! - a resumed session goes back to its own folder, or to a new worktree
 //!   when that folder is taken (its uncommitted edits stay behind);
 //! - a folder that is not a git repository cannot have worktrees: the
-//!   session shares it, with a warning.
+//!   session shares it, with a warning; so does a repository git will not
+//!   work in (another account's: safe.directory), with git's reason.
 //!
 //! Uncommitted files in the source folder are a warning for a fork (its
 //! memory would not match a worktree made from the last commit, so going on
@@ -60,6 +61,9 @@ pub struct Facts {
     /// resume) or the main checkout (new).
     pub source: String,
     pub repo: bool,
+    /// Why git would not work in the repository `source` is in (another
+    /// account's, a timeout); then `repo` is false.
+    pub refused: Option<String>,
     /// A live session (other than the one being resumed) runs in `source`.
     pub occupied: bool,
     /// The parent is still running (fork only).
@@ -78,7 +82,9 @@ pub struct Plan {
     pub reason: String,
     /// "dirty" (a fork from uncommitted work: going on copies it),
     /// "behind" (a resume into a worktree leaves edits behind),
-    /// "shared" (not git, and another session is in the folder), or "".
+    /// "shared" (not git, and another session is in the folder),
+    /// "refused" (the same, for a repository git would not work in: the
+    /// reason is git's), or "".
     pub warning: &'static str,
 }
 
@@ -106,6 +112,9 @@ pub fn decide(kind: Kind, f: &Facts) -> Plan {
             Kind::Fork => here("the session it comes from has ended and nobody else is in its folder", ""),
             Kind::Resume => here("its folder is free", ""),
         };
+    }
+    if let Some(why) = f.refused.as_deref().filter(|_| !f.repo) {
+        return here(why, "refused");
     }
     if !f.repo {
         return here("this folder is not a git repository, so it cannot have a worktree", "shared");
@@ -136,14 +145,16 @@ impl Plan {
 }
 
 /// The main checkout of the repository `folder` is in (the first entry of
-/// `git worktree list`), or None outside git.
+/// `git worktree list`), or None outside git. Named as `folder` names it:
+/// git gives a mapped drive's folder as `//server/share/...` (2026-12-03).
 pub fn main_checkout(folder: &str) -> Option<String> {
     if !crate::changes::is_repo(folder) {
         return None;
     }
     let listed = crate::changes::parse_worktrees(&git(folder, &["worktree", "list", "--porcelain"], true).ok()?);
     let first = listed.first().filter(|m| !crate::pyish::truthy(m.get("bare")))?;
-    first.get("path").and_then(Value::as_str).map(|p| p.replace('/', std::path::MAIN_SEPARATOR_STR))
+    let path = crate::changes::as_seen_from(first.get("path").and_then(Value::as_str)?, folder);
+    Some(path.replace('/', std::path::MAIN_SEPARATOR_STR))
 }
 
 /// Whether a `git status` path is ours to count: not a worktree folder
@@ -298,6 +309,7 @@ mod tests {
         Facts {
             source: "C:\\p".into(),
             repo,
+            refused: None,
             occupied,
             parent_live,
             dirty: dirty.iter().map(|s| s.to_string()).collect(),
@@ -331,6 +343,19 @@ mod tests {
         let p = decide(Kind::New, &facts(true, false, false, &[]));
         assert_eq!((p.placement, p.warning), ("here", "shared"));
         assert_eq!(decide(Kind::New, &facts(false, false, false, &[])).warning, "");
+        // 10: a repository git will not work in (2026-12-03): shared, with
+        // git's reason rather than "not a git repository"; nothing to say
+        // when the folder is free.
+        let refused = Facts {
+            refused: Some("git refuses Y:/p: it belongs to another account".into()),
+            ..facts(true, false, false, &[])
+        };
+        let p = decide(Kind::New, &refused);
+        assert_eq!(
+            (p.placement, p.warning, p.reason.as_str()),
+            ("here", "refused", "git refuses Y:/p: it belongs to another account")
+        );
+        assert_eq!(decide(Kind::Fork, &Facts { occupied: false, ..refused }).warning, "");
     }
 
     #[test]

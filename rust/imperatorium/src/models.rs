@@ -36,7 +36,7 @@ fn download(url: &str, dst: &std::path::Path, sha: &str, size: u64) -> Result<()
     if let Some(d) = dst.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::http::agent_builder()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(120))
         .redirects(8)

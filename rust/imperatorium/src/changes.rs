@@ -332,21 +332,68 @@ pub fn git(cwd: &str, args: &[&str], check: bool) -> Result<String, String> {
     let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
     if check && !status.success() {
         let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
-        let stderr = crate::pyish::strip(&stderr);
-        return Err(match splitlines(stderr).last() {
-            Some(last) if !stderr.is_empty() => last.to_string(),
-            _ => format!("git {} failed", args[0]),
-        });
+        return Err(git_failure(crate::pyish::strip(&stderr), args[0]));
     }
     Ok(stdout)
 }
 
 pub fn is_repo(cwd: &str) -> bool {
+    repo_state(cwd) == Ok(true)
+}
+
+/// Whether `cwd` is in a git working tree git will work in: Ok(false) when
+/// there is no repository, Err with git's reason when there is one (a `.git`
+/// in it or above) that git would not read - one it takes to be another
+/// account's (safe.directory: network shares, OneDrive, a folder IT made),
+/// a timeout, no git. Such a folder used to read as "not a git repository"
+/// while Claude Code, reading HEAD, showed its branch (2026-12-03).
+pub fn repo_state(cwd: &str) -> Result<bool, String> {
     if cwd.is_empty() || !std::path::Path::new(cwd).is_dir() {
-        return false;
+        return Ok(false);
     }
-    git(cwd, &["rev-parse", "--is-inside-work-tree"], true)
-        .is_ok_and(|o| crate::pyish::strip(&o) == "true")
+    match git(cwd, &["rev-parse", "--is-inside-work-tree"], true) {
+        Ok(o) => Ok(crate::pyish::strip(&o) == "true"),
+        Err(e) => match locate(std::path::Path::new(cwd)) {
+            Located::NoRepo => Ok(false),
+            _ => Err(e),
+        },
+    }
+}
+
+/// Pure: what to say when git fails, from its stderr. git's refusal of a
+/// repository it takes to be another account's ends on its own advice (the
+/// `git config --global --add safe.directory` line), which alone read as
+/// nonsense, so the whole of it is said.
+fn git_failure(stderr: &str, what: &str) -> String {
+    let lines: Vec<&str> = splitlines(stderr).into_iter().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.iter().any(|l| l.contains("detected dubious ownership")) {
+        let at = lines
+            .iter()
+            .find_map(|l| l.split_once("repository at '").and_then(|(_, r)| r.strip_suffix('\'')))
+            .unwrap_or("this folder");
+        let fix = lines.iter().find(|l| l.starts_with("git config ") && l.contains("safe.directory"));
+        return format!(
+            "git refuses {at}: it belongs to another account, and git works only in repositories it trusts{}",
+            fix.map(|f| format!(" - if you trust it, run: {f}")).unwrap_or_default()
+        );
+    }
+    match lines.last() {
+        Some(last) => last.to_string(),
+        None => format!("git {what} failed"),
+    }
+}
+
+/// `git_path`, which git gives as the real path (a mapped drive's folder as
+/// `//server/share/...`), as the folder of `near` or one of its parents
+/// that is the same place, so a session opens where the person chose and is
+/// matched with the others there; `git_path` itself when none is.
+pub fn as_seen_from(git_path: &str, near: &str) -> String {
+    let Ok(real) = std::fs::canonicalize(git_path) else { return git_path.to_string() };
+    let Ok(near) = std::path::absolute(near) else { return git_path.to_string() };
+    near.ancestors()
+        .find(|a| std::fs::canonicalize(a).is_ok_and(|c| c == real))
+        .map(|a| a.to_string_lossy().into_owned())
+        .unwrap_or_else(|| git_path.to_string())
 }
 
 fn branch_line() -> &'static Regex {
@@ -718,8 +765,10 @@ fn measure_worktree(
 /// `worktrees`, measuring only the worktree at `only` (and leaving the
 /// others out) when given: what `finish` needs to find one.
 fn worktrees_for(project: &str, only: Option<&str>) -> Value {
-    if !is_repo(project) {
-        return json!({"ok": true, "repo": false, "worktrees": []});
+    match repo_state(project) {
+        Ok(true) => {}
+        Ok(false) => return json!({"ok": true, "repo": false, "worktrees": []}),
+        Err(e) => return json!({"ok": false, "error": e}),
     }
     let listed = match git(project, &["worktree", "list", "--porcelain"], true) {
         Ok(t) => parse_worktrees(&t),
@@ -852,7 +901,7 @@ pub fn make_worktree(source: &str, name: &str) -> Result<Option<Value>, String> 
     let Some(first) = listed.first().filter(|m| !crate::pyish::truthy(m.get("bare"))) else {
         return Ok(None);
     };
-    let main = first["path"].as_str().unwrap_or("").to_string();
+    let main = as_seen_from(first["path"].as_str().unwrap_or(""), source);
     let base = git(source, &["symbolic-ref", "--quiet", "--short", "HEAD"], false)
         .map(|t| crate::pyish::strip(&t).to_string())
         .unwrap_or_default();
@@ -1071,6 +1120,53 @@ mod tests {
         std::fs::write(wt.join(".git"), "gitdir: meta\n").unwrap();
         std::fs::write(wt.join("meta").join("HEAD"), "ref: refs/heads/rel\n").unwrap();
         assert_eq!(head_branch(&wt), Head::Branch("rel".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 2026-12-03: a repository git refuses (another account's) was "not a
+    /// git repository"; it is a repository, and git's reason is said whole.
+    #[test]
+    fn a_repository_git_refuses_is_told_apart_from_none() {
+        let refusal = "fatal: detected dubious ownership in repository at '//srv/Home/app'\n\
+            'C:/x' is owned by:\n\tBUILTIN/Administrators (S-1-5-32-544)\nbut the current user is:\n\tCORP/me (S-1-5-21-1)\n\
+            To add an exception for this directory, call:\n\n\tgit config --global --add safe.directory '%(prefix)///srv/Home/app'\n";
+        assert_eq!(
+            git_failure(refusal, "rev-parse"),
+            "git refuses //srv/Home/app: it belongs to another account, and git works only in repositories it trusts \
+             - if you trust it, run: git config --global --add safe.directory '%(prefix)///srv/Home/app'"
+        );
+        assert_eq!(git_failure("fatal: not a git repository (or any of the parent directories): .git", "status"),
+                   "fatal: not a git repository (or any of the parent directories): .git");
+        assert_eq!(git_failure("", "status"), "git status failed");
+
+        // A `.git` git cannot use: a repository it would not work in, not none.
+        let d = scratch("refused");
+        if head_branch(&std::env::temp_dir()) == Head::NoRepo {
+            assert_eq!(repo_state(&d.to_string_lossy()), Ok(false));
+            std::fs::create_dir_all(d.join(".git")).unwrap();
+            assert!(repo_state(&d.to_string_lossy()).is_err());
+            assert!(!is_repo(&d.to_string_lossy()));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// git names a folder by its real path (a mapped drive's as
+    /// //server/share/...): said as the person's folder, or a parent of it,
+    /// names the same place.
+    #[test]
+    fn a_folder_git_names_is_said_the_way_the_person_named_it() {
+        let d = scratch("seen");
+        let sub = d.join("a").join("b");
+        std::fs::create_dir_all(&sub).unwrap();
+        let top = d.join("a");
+        let git_form = top.to_string_lossy().replace('\\', "/");
+        assert_eq!(as_seen_from(&git_form, &sub.to_string_lossy()), top.to_string_lossy());
+        assert_eq!(as_seen_from(&git_form, &top.to_string_lossy()), top.to_string_lossy());
+        // Not a parent of the folder: git's own name for it.
+        let elsewhere = d.join("c");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert_eq!(as_seen_from(&git_form, &elsewhere.to_string_lossy()), git_form);
+        assert_eq!(as_seen_from("Z:/nowhere/at/all", &sub.to_string_lossy()), "Z:/nowhere/at/all");
         let _ = std::fs::remove_dir_all(&d);
     }
 

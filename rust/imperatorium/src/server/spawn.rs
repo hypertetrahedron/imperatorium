@@ -67,9 +67,12 @@ impl Shared {
         if kind == Kind::Resume && row.as_ref().is_some_and(live) {
             return Err("that session is still running - focus it, or start a new one with its context".into());
         }
-        let repo = crate::changes::is_repo(&source);
+        let (repo, refused) = match crate::changes::repo_state(&source) {
+            Ok(repo) => (repo, None),
+            Err(why) => (false, Some(why)),
+        };
         let dirty = if repo { rules::dirty(&source) } else { vec![] };
-        Ok(Facts { source, repo, occupied, parent_live, dirty })
+        Ok(Facts { source, repo, refused, occupied, parent_live, dirty })
     }
 
     /// POST /api/spawn.
