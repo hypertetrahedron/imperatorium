@@ -72,7 +72,7 @@ pub enum Failure {
 }
 
 pub fn fetch(token: &str, timeout: Duration) -> Result<Value, Failure> {
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::http::agent_builder()
         .timeout_connect(timeout)
         .timeout_read(timeout)
         .timeout_write(timeout)

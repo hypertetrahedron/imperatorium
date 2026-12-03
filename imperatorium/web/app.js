@@ -4557,6 +4557,13 @@ function spawnAsk(p, confirm){
     lines.push(`<p class="sbwarn">${where} is not a git repository, so it cannot have a worktree: both sessions will ` +
       `work in the same folder and may change the same files.</p>`);
     buttons.push(["here", "Start anyway", ""]);
+  } else if (warn === "refused"){
+    // A repository git will not work in (another account's, 2026-12-03):
+    // git's own reason, not "not a git repository".
+    lines.push(`<p class="sbwarn">${where} is a git repository, but git would not work in it, so it cannot have a ` +
+      `worktree: both sessions will work in the same folder and may change the same files.</p>` +
+      `<p class="sbmute">${esc(p.reason || "")}</p>`);
+    buttons.push(["here", "Start anyway", ""]);
   } else if (tree){
     buttons.push(["tree", "Create worktree", ""]);
   }

@@ -1009,8 +1009,14 @@ label.sw{display:flex;gap:7px;align-items:center;font-size:13px;margin:4px 0}
 #slashpane{padding:10px 14px}
 #slashpane h4{margin:12px 0 4px;font-size:13px}
 #slashpane .slpicks{display:flex;flex-direction:column;gap:4px}
-#slashpane .slpick{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:6px 10px}
-#slashpane .slpick.on{border-color:var(--busy)}
+/* A pick is a row, not an accent button: ink and --muted on --panel (or
+   --sel when pointed at), each 5:1 or better in both themes. On the accent
+   blue, --muted subtext and the "now" badge were near invisible. */
+#slashpane .slpick{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:6px 10px;
+  background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+#slashpane .slpick:hover,#slashpane .slpick:focus-visible{background:var(--sel)}
+#slashpane .slpick:focus-visible{outline:2px solid var(--busy);outline-offset:1px}
+#slashpane .slpick.on{border-color:var(--busy);box-shadow:inset 3px 0 0 var(--busy)}
 #slashpane .slpick small{color:var(--muted);font-weight:400}
 #slashpane .slgrp{color:var(--muted);font-size:12px;font-weight:600;margin:6px 2px 0;text-transform:uppercase;letter-spacing:.04em}
 #slashpane .slrow{display:flex;gap:6px;margin-top:10px}

@@ -97,7 +97,7 @@ fn base(from: Option<&str>, channel: &str, pinned: Option<&str>) -> String {
 }
 
 fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::http::agent_builder()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(120))
         .redirects(8)

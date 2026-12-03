@@ -227,7 +227,7 @@ impl Notifier {
 
     fn push(&self, cfg: &Map<String, Value>, message: &str, title: &str, tags: &[&str]) {
         let sent = ntfy_request(cfg, title, message, tags).and_then(|(url, headers, body)| {
-            let mut req = ureq::post(&url).timeout(std::time::Duration::from_secs(10));
+            let mut req = crate::http::agent_builder().build().post(&url).timeout(std::time::Duration::from_secs(10));
             for (k, v) in &headers {
                 req = req.set(k, v);
             }
