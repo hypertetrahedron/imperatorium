@@ -287,6 +287,11 @@ point the tests at a release build).
   (crate::spawn::start_mode), and `<gone>`'s transcript names none, so no
   mode is passed. The new background session ("build the thing") still
   starts in `plan`.
+- `corpus.rs` stats (2026-12-03, no golden edited): the permission mode is
+  also read off each prompt (`user` entries carry `permissionMode`, written
+  before the `permission-mode` entry catches up). A session Python gave no
+  mode now has one; the comparison drops ours there. Where Python has one,
+  they must agree.
 - `settings_twin/steps.jsonl` (2026-12-03): `background.permission_mode`'s
   help, in every settings answer, says it is for new background sessions:
   a resumed, forked or switched session keeps the mode it ran in.

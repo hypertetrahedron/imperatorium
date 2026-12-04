@@ -278,7 +278,16 @@ fn compare(root: &Path, g: &Goldens, what: &str) {
             &merged,
         );
         for (k, now) in g.clocks.iter().enumerate() {
-            let got = without_additions(it.next().unwrap());
+            let mut got = without_additions(it.next().unwrap());
+            // The mode is also read off each prompt since 2026-12-03
+            // (sessionstat::entry_mode), so a session with no
+            // `permission-mode` entry, which Python gave none, has one now.
+            // Where Python has one, they must still agree.
+            if stats["stats"][k].get("permission_mode").is_none() {
+                if let Some(o) = got.as_object_mut() {
+                    o.shift_remove("permission_mode");
+                }
+            }
             check(
                 &mut f,
                 "stats",

@@ -196,10 +196,10 @@ impl Fold {
                 self.out.insert(name.into(), v.clone());
             }
         }
-        if kind == Some("permission-mode") && truthy(entry.get("permissionMode")) {
-            self.out
-                .insert("permission_mode".into(), entry["permissionMode"].clone());
-        } else if kind == Some("derived-from") {
+        if let Some(m) = entry_mode(entry) {
+            self.out.insert("permission_mode".into(), json!(m));
+        }
+        if kind == Some("derived-from") {
             // `claude --resume X --fork-session` writes
             // {"type":"derived-from","sessions":[{"id":X,"via":"fork"}, ...]}
             // ("compact" ones name the session itself): the newest fork is
@@ -776,16 +776,22 @@ pub fn parse(text: &str) -> Vec<Map<String, Value>> {
     crate::transcript::objects(text, crate::transcript::Split::Newline)
 }
 
-/// Pure: the permission mode the `permission-mode` entries end on, and the
-/// one before it (Claude Code writes one with each prompt and change).
+/// Pure: an entry's permission mode: a `permission-mode` entry's, or the one
+/// a prompt (`user`) was sent in. The prompt's is written at once; the
+/// `permission-mode` entry only later (seen 2026-12-03: after a restart into
+/// acceptEdits the last one still said bypassPermissions).
+fn entry_mode(e: &Map<String, Value>) -> Option<&str> {
+    match e.get("type").and_then(Value::as_str) {
+        Some("permission-mode" | "user") => e.get("permissionMode").and_then(Value::as_str).filter(|m| !m.is_empty()),
+        _ => None,
+    }
+}
+
+/// Pure: the permission mode a transcript ends on, and the one before it.
 pub fn modes_in(entries: &[Map<String, Value>]) -> crate::live::Seen {
     let mut seen = crate::live::Seen::default();
-    for e in entries {
-        if e.get("type").and_then(Value::as_str) == Some("permission-mode") {
-            if let Some(m) = e.get("permissionMode").and_then(Value::as_str).filter(|m| !m.is_empty()) {
-                seen.set_mode(m);
-            }
-        }
+    for m in entries.iter().filter_map(entry_mode) {
+        seen.set_mode(m);
     }
     seen
 }
@@ -1031,6 +1037,11 @@ mod py_ported {
                              pm("acceptEdits"), pm("acceptEdits")]);
         assert_eq!((got.mode.as_deref(), got.before.as_deref()), (Some("acceptEdits"), Some("bypassPermissions")));
         assert_eq!(modes_in(&[m(json!({"type": "user"}))]).mode, None);
+        // A prompt carries the mode it was sent in, written before the
+        // `permission-mode` entry catches up (live, 2026-12-03).
+        let lag = modes_in(&[pm("bypassPermissions"), m(json!({"type": "user", "permissionMode": "acceptEdits"})),
+                             m(json!({"type": "assistant", "permissionMode": "plan"}))]);
+        assert_eq!((lag.mode.as_deref(), lag.before.as_deref()), (Some("acceptEdits"), Some("bypassPermissions")));
     }
 
     // class Background

@@ -585,10 +585,24 @@ impl Shared {
         if !model.is_empty() && model != "default" {
             options.insert("resume_model".into(), json!(model));
         } else if model.is_empty() {
-            // A change of mode alone keeps the model it runs on now.
+            // A change of mode alone keeps the model it runs on now: its
+            // statusline's, else the one its transcript ends on - on a
+            // profile only one the profile serves (keep_model), on the login
+            // only a Claude model. Else a profile session came back on the
+            // profile's main model (live check, 2026-12-03: DeepSeek -> GLM).
             let now = self.usage.session(&key).and_then(|u| u.get("model_id").and_then(Value::as_str).map(str::to_string));
-            if let Some(m) = now.filter(|m| prov::valid_model(m)) {
-                options.insert("resume_model".into(), json!(m));
+            match now.filter(|m| prov::valid_model(m)) {
+                Some(m) => {
+                    options.insert("resume_model".into(), json!(m));
+                }
+                None if target.is_some() => self.keep_model(&mut options, &sid, target.as_deref()),
+                None => {
+                    let path = crate::sessionstat::transcript_path(&sid);
+                    let tail = path.map(|p| crate::taskout::tail(&p, 512 * 1024).0).unwrap_or_default();
+                    if let Some(m) = last_model(&tail).filter(|m| m.starts_with("claude-") && prov::valid_model(m)) {
+                        options.insert("resume_model".into(), json!(m));
+                    }
+                }
             }
         }
         let mode = options.get("permission_mode").and_then(Value::as_str).map(str::to_string);
