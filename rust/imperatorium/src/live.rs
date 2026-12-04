@@ -51,9 +51,65 @@ fn summarise_input(input: Option<&Value>) -> String {
 #[derive(Default)]
 pub struct Live {
     events: Mutex<HashMap<String, VecDeque<Map<String, Value>>>>,
+    /// Each session's permission mode and effort, as its hooks report them
+    /// (or as its transcript last said). Kept past SessionEnd: a session
+    /// restarted by id - a resume, a switch - is the same conversation.
+    modes: Mutex<HashMap<String, Seen>>,
+}
+
+/// What a session's hooks said of how it runs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    /// Its permission mode now.
+    pub mode: Option<String>,
+    /// The mode it was in before the last change.
+    pub before: Option<String>,
+    /// Its effort level, from the hooks that carry one.
+    pub effort: Option<String>,
+}
+
+impl Seen {
+    /// A mode change, `before` kept when the mode really changed.
+    pub fn set_mode(&mut self, mode: &str) {
+        if self.mode.as_deref() != Some(mode) {
+            self.before = self.mode.take();
+            self.mode = Some(mode.to_string());
+        }
+    }
 }
 
 impl Live {
+    /// The permission mode and effort a hook payload carries
+    /// (`permission_mode`, `effort.level`); a subagent's are its own.
+    pub fn note_mode(&self, key: &str, payload: &Map<String, Value>) {
+        if truthy(payload.get("agent_id")) {
+            return;
+        }
+        let mode = payload.get("permission_mode").and_then(Value::as_str).filter(|m| !m.is_empty());
+        let effort = payload.get("effort").and_then(|e| e.get("level")).and_then(Value::as_str).filter(|e| !e.is_empty());
+        if mode.is_none() && effort.is_none() {
+            return;
+        }
+        let mut all = self.modes.lk();
+        let seen = all.entry(key.to_string()).or_default();
+        if let Some(m) = mode {
+            seen.set_mode(m);
+        }
+        if let Some(e) = effort {
+            seen.effort = Some(e.to_string());
+        }
+    }
+
+    /// What is known of `key`'s mode; `read` (its transcript) fills it in
+    /// once when the hooks have said nothing yet.
+    pub fn seen_or(&self, key: &str, read: impl FnOnce() -> Seen) -> Seen {
+        if let Some(s) = self.modes.lk().get(key) {
+            return s.clone();
+        }
+        let got = read();
+        self.modes.lk().entry(key.to_string()).or_insert(got).clone()
+    }
+
     /// Live.ingest: True when the event was a tool event (taken or skipped).
     pub fn ingest(&self, key: &str, payload: &Map<String, Value>, now: f64) -> bool {
         let event = payload
@@ -203,6 +259,27 @@ mod features_tests {
         let e = &live.events("k")[0];
         assert_eq!(e["ok"], false);
         assert_eq!(e["error"], "boom");
+    }
+
+    #[test]
+    fn a_sessions_mode_and_effort_come_from_its_hooks_and_outlive_its_end() {
+        let live = Live::default();
+        live.note_mode("k", &obj(json!({"hook_event_name": "Stop", "permission_mode": "bypassPermissions",
+                                        "effort": {"level": "high"}})));
+        // A subagent's own mode is not the session's.
+        live.note_mode("k", &obj(json!({"permission_mode": "plan", "agent_id": "a1"})));
+        live.note_mode("k", &obj(json!({"hook_event_name": "PreToolUse", "permission_mode": "bypassPermissions"})));
+        let never = || panic!("the hooks have said");
+        assert_eq!(live.seen_or("k", never), Seen {mode: Some("bypassPermissions".into()), before: None,
+                                                   effort: Some("high".into())});
+        live.note_mode("k", &obj(json!({"permission_mode": "acceptEdits"})));
+        live.forget("k");
+        let s = live.seen_or("k", never);
+        assert_eq!((s.mode.as_deref(), s.before.as_deref()), (Some("acceptEdits"), Some("bypassPermissions")));
+        // Nothing from hooks: the transcript's, read once.
+        let t = Seen {mode: Some("plan".into()), ..Default::default()};
+        assert_eq!(live.seen_or("other", || t.clone()), t);
+        assert_eq!(live.seen_or("other", never), t);
     }
 
     #[test]

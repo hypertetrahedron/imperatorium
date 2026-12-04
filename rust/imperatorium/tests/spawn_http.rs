@@ -55,10 +55,13 @@ fn spawn_plans_and_starts_where_the_rules_say() {
     let token = d.window_token();
     let m = main.to_string_lossy().into_owned();
     // Its transcript, for the mid-turn cut further down: two turns, the
-    // second still running (written first: lookups cache a miss).
+    // second still running (written first: lookups cache a miss). It runs
+    // in bypass permissions, which every fork carries on in - not the
+    // background setting's acceptEdits (2026-12-03).
     let tdir = d.claude.join("projects").join("x");
     std::fs::create_dir_all(&tdir).unwrap();
     let lines = [
+        json!({"type": "permission-mode", "permissionMode": "bypassPermissions", "sessionId": A}),
         json!({"type": "user", "uuid": "u1", "sessionId": A}),
         json!({"type": "assistant", "uuid": "a1", "message": {"stop_reason": "end_turn"}}),
         json!({"type": "user", "uuid": "u2"}),
@@ -105,7 +108,8 @@ fn spawn_plans_and_starts_where_the_rules_say() {
     let fork = r["session_id"].as_str().unwrap().to_string();
     let tab = args(&calls(&d, "wt", 1)[0]);
     let at = tab.iter().position(|a| a == "claude").unwrap();
-    assert_eq!(tab[at..], ["claude", "--resume", A, "--fork-session", "--session-id", &fork]);
+    assert_eq!(tab[at..], ["claude", "--resume", A, "--fork-session", "--session-id", &fork,
+                           "--permission-mode", "bypassPermissions"]);
     assert_eq!(tab[tab.iter().position(|a| a == "-d").unwrap() + 1], wt);
     let first = queued(&d, &fork);
     assert_eq!(first.len(), 1, "{first:?}");
@@ -122,7 +126,7 @@ fn spawn_plans_and_starts_where_the_rules_say() {
     assert!(queued(&d, sid)[0].contains("Another session is working in this same folder"));
 
     // Mid-turn: the fork's first turn runs in print mode, cut at the end of
-    // the last finished turn, in the background setting's permission mode.
+    // the last finished turn, in its parent's permission mode.
     d.session_record(A, json!({"cwd": m, "name": "parent", "kind": "interactive", "status": "busy"}));
     let busy = wait_until(Duration::from_secs(10), || {
         let (_, p) = d.post_window("/api/spawn", &json!({"kind": "fork", "session_id": A, "plan": true}), &token);
@@ -141,7 +145,7 @@ fn spawn_plans_and_starts_where_the_rules_say() {
         .expect("a claude -p call");
     assert_eq!(print[..11], ["-p", "--resume", A, "--resume-session-at", "a1", "--fork-session", "--session-id",
                              &fork, "--output-format", "json", "--permission-mode"]);
-    assert_eq!(print[11], "acceptEdits");
+    assert_eq!(print[11], "bypassPermissions");
     assert!(print.last().unwrap().ends_with("\n\nWrite the changelog"));
     let done = wait_until(Duration::from_secs(10), || {
         d.state_json()["events"].as_array().cloned().unwrap_or_default().into_iter()

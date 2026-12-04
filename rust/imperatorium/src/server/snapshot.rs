@@ -107,6 +107,8 @@ impl Shared {
         }
         let mut spend = crate::matrix::spend(&tiles, &limits);
         spend.insert("plan".into(), account["plan"].clone());
+        // The usage tile's meters show each provider key beside Claude's.
+        spend.insert("providers".into(), self.provider_meters());
         spend.insert("global".into(), spent["global"].clone());
         spend.insert("models".into(), spent["current"]["models"].clone());
         spend.insert(
@@ -406,6 +408,14 @@ impl Shared {
         } else if !ended && !remote {
             let line = self.doing_line(&sid);
             row.insert("doing".into(), json!(line));
+        }
+        // How it runs: its permission mode (a badge for one that asks
+        // nobody) and effort, which a switch or restart carries over.
+        let seen = self.seen(&key);
+        for (k, v) in [("permission_mode", seen.mode), ("effort", seen.effort)] {
+            if let Some(v) = v {
+                row.insert(k.into(), json!(v));
+            }
         }
         let mut gateway_window: Option<u64> = None;
         if let Some(got) = self.usage.session(&key) {

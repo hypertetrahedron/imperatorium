@@ -56,6 +56,8 @@ pub fn build_command(prompt: &str, options: &Map<String, Value>) -> Vec<String> 
         ("model", "--model"),
         ("permission_mode", "--permission-mode"),
         ("agent", "--agent"),
+        // A resumed or switched session's own effort (server/spawn.rs).
+        ("effort", "--effort"),
     ] {
         if let Some(v) = opt(options, key) {
             cmd.extend([flag.to_string(), v]);

@@ -236,7 +236,11 @@ its bars until you click it; then it also shows both spend lines (the detail
 is in their tooltips) and a **model mix**: a stacked bar for each window and
 for the open sessions, splitting output tokens by model family (haiku,
 sonnet, opus, fable, other) in cost order, after claude-lens's model mix
-chart. Click again to fold it. The Chat Matrix's status tile starts with the
+chart. Click again to fold it. With a provider key in Settings > Providers,
+the meters show it beside Claude's windows: Claude's rows read "Claude 5h" and
+"Claude 7d", and an OpenRouter row shows the share of the key's limit used
+(its tooltip has the dollars left, and spent today, this month and in all),
+so you can pick the service with room left. The Chat Matrix's status tile starts with the
 same bars and model mix, then shows both spend parts in full. Usage from claude.ai or other machines isn't
 in these transcripts, so it shows only in the meters' percentages. The last
 rate-limit reading is kept in `limits.json` beside the state file, so the
@@ -349,8 +353,9 @@ Next to it, the grid icon opens the **Chat Matrix**, a window of
 its own (click again to close it) with a tile for every running session.
 The grid is whichever one makes 1-by-1.5 tiles biggest for the window's
 size; the tiles then stretch to fill the window. Each holds only Claude's
-replies, newest at the bottom with a dashed rule between turns (nothing
-scrolls; older replies run off the top), and under them the one step in
+replies, newest at the bottom with a dashed rule between turns (older
+replies run off the top; the mouse wheel scrolls back to them, with no scroll
+bar, and a tile left at its end keeps following), and under them the one step in
 flight: a tool call while it runs, or a thought while it lasts. A working
 session with neither says what it is waiting on instead, such as
 `waiting on 1 background shell · 1 process`.
@@ -406,8 +411,10 @@ if it is folded away) and scrolled into view, and pointing at the card
 points the tile out further. The window's title counts the sessions
 waiting for you, "(2) Imperatorium", and its tab icon takes the most urgent
 state's colour and shape. A tile also warns `cold 178k` when a context sits
-behind an expired prompt cache, and the chat says so in words, with what the
-next prompt costs (and when the context is nearly full). By default that is
+behind an expired prompt cache, and a bar at the chat's bottom edge (where a
+permission or question shows) says so in words, with what the next prompt
+costs; carry on, or send /clear to start afresh. When the context is nearly
+full, that is said above the prompt box. By default that is
 said for any size of context; Settings > Chat > *Cache-expired warning from
 (tokens)* sets a floor. The session list arrives over server-sent
 events (`/api/stream`), so a session asking for you shows at once; the page
@@ -569,13 +576,13 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 | GET | `/api/worktrees` | `?project=` - linked worktrees, ahead/behind/dirty |
 | GET | `/api/worktree_diff` | `?project=&path=` - what a worktree's branch would bring |
 | POST | `/api/worktree` | `{project, path, action: merge\|pr\|discard, force}` |
-| POST | `/api/spawn` | `{kind: new\|fork\|resume, where: window\|background, session_id, cwd, prompt, plan, worktree, copy, model, provider}` - only from the window: start another session where the worktree rules put it; with `plan`, only say where. A `model` only a provider profile serves (or `provider` by name) starts it on that profile; a resume or fork stays on its parent's |
+| POST | `/api/spawn` | `{kind: new\|fork\|resume, where: window\|background, session_id, cwd, prompt, plan, worktree, copy, model, provider}` - only from the window: start another session where the worktree rules put it; with `plan`, only say where. A `model` only a provider profile serves (or `provider` by name) starts it on that profile; a resume or fork stays on its parent's, in its parent's permission mode and effort (Settings > Background's mode and a provider's starting mode are for new sessions); the answer names the `permission_mode` it started in |
 | GET | `/api/providers` | each provider profile: on, key set (masked), its models with context and prices, the key's credit, what failed |
 | GET | `/api/providers/catalog` | `?name=&q=` - the provider's whole model list (those that take tools), searched |
 | POST | `/api/providers/key` | `{name, key}` (checked with OpenRouter first) or `{name, forget: true}` (Settings window only) |
 | POST | `/api/providers/save` | `{name, enabled, models, main, haiku, subagent, permission_mode}` into `config.json`'s `providers` (Settings window only) |
 | POST | `/api/providers/refresh` | the model lists and credit, now (Settings window only) |
-| POST | `/api/session/switch` | `{session_id, model, provider}` - an idle local session on a model another provider serves: closed and resumed by id there (window only) |
+| POST | `/api/session/switch` | `{session_id, model, provider, permission_mode}` - an idle local session on a model another provider serves, or in another permission mode: closed and resumed by id there, in its own mode and effort unless `permission_mode` names another; answers `permission_mode` and `was_mode` (window only) |
 | GET | `/api/history` | `?q=&folder=&sort=modified\|created\|oldest\|title\|size&days=` - search past sessions; also lists every folder with its count |
 | POST | `/api/resume` | `{session_id, where: window\|background, fork, prompt}` |
 | POST | `/api/new` | `{session_id, cwd, close}` - a fresh session in that project, in a new tab; answers its `session_id`. With `close`, the old session is then ended (typed `/exit`, killed if it stays) |
@@ -590,7 +597,7 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 | GET | `/api/quick` | the quick-phrase shortcut and phrases, for the prompt box |
 | GET/POST | `/api/settings` | the settings form; POST `{changes: {key: value}}` checks them all, writes `config.json` (old copy in `.bak`) and applies what it can at once |
 | GET | `/api/matrix` | every running session's replies and current step, plus total spend |
-| GET | `/api/usage` | rate-limit windows and their pace (needs the statusline; the last reading survives a restart), plus `spend`: global and current-session tokens and estimated cost |
+| GET | `/api/usage` | rate-limit windows and their pace (needs the statusline; the last reading survives a restart), plus `spend`: global and current-session tokens and estimated cost, and `providers`: each enabled provider key's last credit reading (dollars used, limit, left, share used) |
 | GET | `/api/errors` | `?days=` - tool failures by cause, tool and project |
 | GET | `/api/costs` | `?days=` - estimated cost by day, project and model, from transcripts |
 | GET/POST | `/api/prefs` | pinned, archived, grouping |
@@ -1197,7 +1204,7 @@ seconds.
 **Cache and cost** for a remote tile come over the same channel, read on the
 host: each poll asks it for the live sessions' numbers - when the prompt cache
 expires, the context size and the model - so a remote session gets the cache
-countdown, the `cold` badge and the cache-expired button with its cost, as a
+countdown, the `cold` badge and the cache-expired bar with its cost, as a
 local one does.
 
 A host entry with `"container": NAME` is a container, reached by `docker exec`

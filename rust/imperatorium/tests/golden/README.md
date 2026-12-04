@@ -281,3 +281,20 @@ point the tests at a release build).
   a menu by name" used `/help` and `/config`, which are now window views.
   They use `/plugin` (still a terminal menu), and record its new refusal.
   The dispatch reply also carries `how`, `what`, `name` and `show_window`.
+- `session_twin/steps.jsonl` (2026-12-03): the background fork and resume
+  of `<gone>` no longer pass Settings > Background's `--permission-mode
+  plan`. A resume or fork carries on in the mode the session ran in
+  (crate::spawn::start_mode), and `<gone>`'s transcript names none, so no
+  mode is passed. The new background session ("build the thing") still
+  starts in `plan`.
+- `twin/steps.jsonl` (2026-12-03): `GET /api/usage` ends with `providers`
+  and `GET /api/matrix`'s `spend` has `providers` after `plan`: each
+  provider key's credit reading, for the meters. The twin has none: `[]`.
+- `corpus.rs` stats (2026-12-03, no golden edited): the permission mode is
+  also read off each prompt (`user` entries carry `permissionMode`, written
+  before the `permission-mode` entry catches up). A session Python gave no
+  mode now has one; the comparison drops ours there. Where Python has one,
+  they must agree.
+- `settings_twin/steps.jsonl` (2026-12-03): `background.permission_mode`'s
+  help, in every settings answer, says it is for new background sessions:
+  a resumed, forked or switched session keeps the mode it ran in.

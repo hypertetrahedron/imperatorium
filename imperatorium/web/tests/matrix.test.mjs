@@ -154,9 +154,19 @@ describe("ChatMatrix", () => {
     assertIn("gridTemplateColumns: `repeat(${L.cols}, ${cw}px)`, gridAutoRows: `${rh}px`", script);
   });
 
-  it("nothing in the matrix scrolls", () => {
-    assert.deepEqual(MATRIX_CSS.match(/overflow(?:-[xy])?:\s*(?:auto|scroll)/g) || [], []);
-    assertNotIn("scrollTop", MATRIX_SCRIPT);
+  it("tiles and the usage tile scroll with the wheel, no scroll bar, a tile at its end following", () => {
+    // 2026-12-03: people wanted a little more than fits, by the wheel alone.
+    assertIn(".tb{flex:1;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;", MATRIX_CSS);
+    assertIn(".stat{padding:10px 12px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;", MATRIX_CSS);
+    assertIn(".tb::-webkit-scrollbar,.stat::-webkit-scrollbar{display:none}", MATRIX_CSS);
+    // flex-end put what overflows above the top, out of the wheel's reach.
+    assertNotIn("justify-content:flex-end", between(MATRIX_CSS, ".tb{", "}"));
+    assertIn(".tb > :first-child{margin-top:auto}", MATRIX_CSS);
+    assertIn("if (!tb.dataset.away) tb.scrollTop = tb.scrollHeight;", MATRIX_SCRIPT);
+    const end = between(MATRIX_SCRIPT, "function atEnd(", "\n\n");
+    assert.deepEqual(evalJson(cat(end,
+      "\nprocess.stdout.write(JSON.stringify([atEnd(500, 800, 300), atEnd(497, 800, 300), atEnd(100, 800, 300)]));")),
+      [true, true, false]);
   });
 
   it("the attention ring is outside the tile", () => {

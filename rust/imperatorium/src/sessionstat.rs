@@ -196,10 +196,10 @@ impl Fold {
                 self.out.insert(name.into(), v.clone());
             }
         }
-        if kind == Some("permission-mode") && truthy(entry.get("permissionMode")) {
-            self.out
-                .insert("permission_mode".into(), entry["permissionMode"].clone());
-        } else if kind == Some("derived-from") {
+        if let Some(m) = entry_mode(entry) {
+            self.out.insert("permission_mode".into(), json!(m));
+        }
+        if kind == Some("derived-from") {
             // `claude --resume X --fork-session` writes
             // {"type":"derived-from","sessions":[{"id":X,"via":"fork"}, ...]}
             // ("compact" ones name the session itself): the newest fork is
@@ -776,6 +776,34 @@ pub fn parse(text: &str) -> Vec<Map<String, Value>> {
     crate::transcript::objects(text, crate::transcript::Split::Newline)
 }
 
+/// Pure: an entry's permission mode: a `permission-mode` entry's, or the one
+/// a prompt (`user`) was sent in. The prompt's is written at once; the
+/// `permission-mode` entry only later (seen 2026-12-03: after a restart into
+/// acceptEdits the last one still said bypassPermissions).
+fn entry_mode(e: &Map<String, Value>) -> Option<&str> {
+    match e.get("type").and_then(Value::as_str) {
+        Some("permission-mode" | "user") => e.get("permissionMode").and_then(Value::as_str).filter(|m| !m.is_empty()),
+        _ => None,
+    }
+}
+
+/// Pure: the permission mode a transcript ends on, and the one before it.
+pub fn modes_in(entries: &[Map<String, Value>]) -> crate::live::Seen {
+    let mut seen = crate::live::Seen::default();
+    for m in entries.iter().filter_map(entry_mode) {
+        seen.set_mode(m);
+    }
+    seen
+}
+
+/// The mode `sid`'s transcript ends on (its last 2 MB), for a session whose
+/// hooks have not reported since the dispatcher started.
+pub fn transcript_modes(sid: &str) -> crate::live::Seen {
+    let Some(path) = transcript_path(sid) else { return Default::default() };
+    let (tail, _, _) = crate::taskout::tail(&path, 2 * 1024 * 1024);
+    modes_in(&parse(&tail))
+}
+
 /// How long a found transcript path is trusted (while it still exists)
 /// before the folders are looked through again, and how long a miss is.
 const PATH_TRUSTED: Duration = Duration::from_secs(30);
@@ -1000,6 +1028,20 @@ mod py_ported {
     }
     fn f(v: &Value) -> f64 {
         v.as_f64().unwrap()
+    }
+
+    #[test]
+    fn the_mode_a_transcript_ends_on_and_the_one_before() {
+        let pm = |mode: &str| m(json!({"type": "permission-mode", "permissionMode": mode}));
+        let got = modes_in(&[pm("bypassPermissions"), m(json!({"type": "user"})), pm("bypassPermissions"),
+                             pm("acceptEdits"), pm("acceptEdits")]);
+        assert_eq!((got.mode.as_deref(), got.before.as_deref()), (Some("acceptEdits"), Some("bypassPermissions")));
+        assert_eq!(modes_in(&[m(json!({"type": "user"}))]).mode, None);
+        // A prompt carries the mode it was sent in, written before the
+        // `permission-mode` entry catches up (live, 2026-12-03).
+        let lag = modes_in(&[pm("bypassPermissions"), m(json!({"type": "user", "permissionMode": "acceptEdits"})),
+                             m(json!({"type": "assistant", "permissionMode": "plan"}))]);
+        assert_eq!((lag.mode.as_deref(), lag.before.as_deref()), (Some("acceptEdits"), Some("bypassPermissions")));
     }
 
     // class Background

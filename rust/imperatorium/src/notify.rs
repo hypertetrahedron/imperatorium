@@ -126,7 +126,9 @@ impl Notifier {
     }
 
     /// Notifier.attention: a session just started waiting; schedule each
-    /// enabled channel, once per (channel, session, raise).
+    /// enabled channel, once per (channel, session, raise). `urgent` sends it
+    /// at once, past the channel's delay: a session that ran without asking
+    /// anyone, now waiting, may have been left alone for hours.
     pub fn attention(
         self: &Arc<Self>,
         owner: Arc<dyn Waiting>,
@@ -134,6 +136,7 @@ impl Notifier {
         name: Option<String>,
         reason: Option<String>,
         since: Value,
+        urgent: bool,
     ) {
         let channels = owner.channels();
         for ch in ["ntfy", "speak"] {
@@ -146,7 +149,7 @@ impl Notifier {
             }
             let delay = cfg
                 .get("delay")
-                .filter(|v| truthy(Some(v)))
+                .filter(|v| truthy(Some(v)) && !urgent)
                 .and_then(py_float)
                 .unwrap_or(0.0);
             let (me, owner, key) = (Arc::clone(self), Arc::clone(&owner), key.to_string());
@@ -391,14 +394,25 @@ mod features_tests {
         let (url, seen) = counting_server();
         let n = Arc::new(Notifier::default());
         let o = owner(&url, true);
-        n.attention(Arc::clone(&o), "k1", Some("proj".into()), Some("needs input".into()), json!(100.0));
+        n.attention(Arc::clone(&o), "k1", Some("proj".into()), Some("needs input".into()), json!(100.0), false);
         // The same (key, since) while the first is still waiting out its delay.
-        n.attention(Arc::clone(&o), "k1", Some("proj".into()), Some("needs input".into()), json!(100.0));
+        n.attention(Arc::clone(&o), "k1", Some("proj".into()), Some("needs input".into()), json!(100.0), false);
         assert!(until(Duration::from_secs(15), || n.sent() >= 1), "not sent: {:?}", n.last_error());
         std::thread::sleep(Duration::from_millis(500));
         assert_eq!(seen.load(Ordering::SeqCst), 1);
         assert_eq!(n.sent(), 1);
         assert!(n.last_error().is_none());
+    }
+
+    #[test]
+    fn an_urgent_one_goes_at_once_past_the_delay() {
+        let (url, seen) = counting_server();
+        let n = Arc::new(Notifier::default());
+        let cfg = json!({"enabled": true, "topic": "t", "server": url, "delay": 3600});
+        let o: Arc<dyn Waiting> = Arc::new(Owner { cfg: cfg.as_object().unwrap().clone(), waiting: true });
+        n.attention(o, "k1", Some("proj".into()), Some("needs permission".into()), json!(5.0), true);
+        assert!(until(Duration::from_secs(15), || n.sent() >= 1), "not sent: {:?}", n.last_error());
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -409,7 +423,7 @@ mod features_tests {
             format!("http://{}/", l.local_addr().unwrap())
         };
         let n = Arc::new(Notifier::default());
-        n.attention(owner(&dead, true), "k1", Some("proj".into()), Some("reason".into()), json!(1.0));
+        n.attention(owner(&dead, true), "k1", Some("proj".into()), Some("reason".into()), json!(1.0), false);
         assert!(until(Duration::from_secs(15), || n.last_error().is_some()));
         assert!(n.last_error().unwrap().starts_with("ntfy:"));
         assert_eq!(n.sent(), 0);

@@ -842,6 +842,17 @@ pub fn credit_percent(credit: &Value) -> Option<f64> {
     Some(((limit - left) / limit * 100.0).clamp(0.0, 100.0))
 }
 
+/// Pure: a usage meter's row for profile `p` from its key's credit reading
+/// (`at` when read): dollars used today, this month and in all, the limit
+/// and what is left, and the share used (None with no limit).
+pub fn meter_row(p: &Profile, at: f64, credit: &Value) -> Value {
+    let field = |k: &str| credit.get(k).filter(|v| v.is_number()).cloned().unwrap_or(Value::Null);
+    json!({"name": p.name, "label": p.label, "at": at,
+           "usage": field("usage"), "usage_daily": field("usage_daily"), "usage_monthly": field("usage_monthly"),
+           "limit": field("limit"), "limit_remaining": field("limit_remaining"),
+           "percent": credit_percent(credit)})
+}
+
 // -- `imperatorium provider` ----------------------------------------------------
 
 const USAGE: &str = "usage: imperatorium provider list | key NAME [--remote --port N] | set-key NAME [--from FILE] \
@@ -1324,6 +1335,13 @@ mod tests {
         assert_eq!(c["usage_daily"], 0.5);
         assert_eq!(credit_percent(&c), Some(1.5));
         assert_eq!(credit_percent(&json!({"limit": null, "limit_remaining": null})), None);
+        // The meter's row: dollars and the share used, nothing else.
+        let p = &profiles(&json!({"providers": {"openrouter": {}}}))[0];
+        let row = meter_row(p, 7.0, &c);
+        assert_eq!(row, json!({"name": "openrouter", "label": "OpenRouter", "at": 7.0, "usage": 1.5,
+                               "usage_daily": 0.5, "usage_monthly": null, "limit": 100.0, "limit_remaining": 98.5,
+                               "percent": 1.5}));
+        assert_eq!(meter_row(p, 7.0, &json!({"usage": 3.0, "limit": null}))["percent"], Value::Null);
     }
 
     #[test]

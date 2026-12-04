@@ -343,6 +343,21 @@ impl Shared {
         Value::Array(out)
     }
 
+    /// The usage meters' provider rows (GET /api/usage `providers`): each
+    /// enabled profile with a key and a credit reading - what its key has
+    /// used and its limit, in dollars, and when it was read.
+    pub(super) fn provider_meters(&self) -> Value {
+        let home = self.key_home();
+        let live = self.providers_live.lk();
+        let rows: Vec<Value> = self
+            .profiles()
+            .into_iter()
+            .filter(|p| p.enabled && prov::has_key(&home, &p.name))
+            .filter_map(|p| live.credit.get(&p.name).map(|(at, c)| prov::meter_row(&p, *at, c)))
+            .collect();
+        Value::Array(rows)
+    }
+
     /// GET /api/providers: each profile for Settings > Providers. The key
     /// is shown masked, never whole.
     pub(super) fn api_providers(&self) -> Value {
@@ -527,17 +542,23 @@ impl Shared {
         self.api_providers()
     }
 
-    /// POST /api/session/switch {session_id, model, provider?}: move an idle
-    /// local session to a model another provider serves. It is closed and
+    /// POST /api/session/switch {session_id, model, provider?,
+    /// permission_mode?}: move an idle local session to a model another
+    /// provider serves, or into another permission mode. It is closed and
     /// resumed by id with that provider's settings, where it ran (a tab or
     /// the background); the conversation carries over
-    /// (docs/openrouter-spike.md). Within one provider the window sends
-    /// `/model` instead.
+    /// (docs/openrouter-spike.md). It keeps its mode and effort unless
+    /// `permission_mode` names another. Within one provider and one mode the
+    /// window sends `/model` instead.
     pub(super) fn switch_session(&self, store: &crate::store::Store, p: &Map<String, Value>) -> Value {
         let sid = p.get("session_id").and_then(Value::as_str).unwrap_or("").to_string();
         let model = p.get("model").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !model.is_empty() && model != "default" && !prov::valid_model(&model) {
             return json!({"ok": false, "error": format!("not a model name: {model}")});
+        }
+        let asked = p.get("permission_mode").and_then(Value::as_str).filter(|m| !m.is_empty());
+        if let Some(m) = asked.filter(|m| !crate::launch::PERMISSION_MODES.contains(m)) {
+            return json!({"ok": false, "error": format!("unknown permission mode: {m}")});
         }
         let Some(row) = self.row(&sid) else {
             return json!({"ok": false, "error": "no such session"});
@@ -552,9 +573,17 @@ impl Shared {
             return json!({"ok": false, "error": "it is working - stop its turn or wait for it to finish, then switch"});
         }
         let sid = row.get("sessionId").and_then(Value::as_str).unwrap_or(&sid).to_string();
-        let target = self.choose_profile(p.get("provider"), Some(&model), None);
+        let key = row.get("key").and_then(Value::as_str).unwrap_or(&sid).to_string();
         let current = self.session_profile(&sid);
-        if target == current {
+        // No provider and no model: a change of mode, where it runs now.
+        let target = if p.get("provider").is_none() && model.is_empty() {
+            current.clone()
+        } else {
+            self.choose_profile(p.get("provider"), Some(&model), None)
+        };
+        let was = self.seen(&key).mode;
+        let new_mode = asked.is_some_and(|m| was.as_deref() != Some(m));
+        if target == current && !new_mode {
             return json!({"ok": false, "same_provider": true,
                           "error": "that model is on the same provider - use /model"});
         }
@@ -562,9 +591,36 @@ impl Shared {
         if let Err(e) = self.with_profile(&mut options, target.as_deref()) {
             return json!({"ok": false, "error": e});
         }
+        // It carries on in its own mode and effort, or the one picked.
+        let background = dispatch::bg_id(&row).is_some();
+        if let Err(e) = self.choose_mode(&mut options, crate::spawn::Kind::Resume, background, asked, Some(&key),
+                                         target.as_deref()) {
+            return json!({"ok": false, "error": e});
+        }
         if !model.is_empty() && model != "default" {
             options.insert("resume_model".into(), json!(model));
+        } else if model.is_empty() {
+            // A change of mode alone keeps the model it runs on now: its
+            // statusline's, else the one its transcript ends on - on a
+            // profile only one the profile serves (keep_model), on the login
+            // only a Claude model. Else a profile session came back on the
+            // profile's main model (live check, 2026-12-03: DeepSeek -> GLM).
+            let now = self.usage.session(&key).and_then(|u| u.get("model_id").and_then(Value::as_str).map(str::to_string));
+            match now.filter(|m| prov::valid_model(m)) {
+                Some(m) => {
+                    options.insert("resume_model".into(), json!(m));
+                }
+                None if target.is_some() => self.keep_model(&mut options, &sid, target.as_deref()),
+                None => {
+                    let path = crate::sessionstat::transcript_path(&sid);
+                    let tail = path.map(|p| crate::taskout::tail(&p, 512 * 1024).0).unwrap_or_default();
+                    if let Some(m) = last_model(&tail).filter(|m| m.starts_with("claude-") && prov::valid_model(m)) {
+                        options.insert("resume_model".into(), json!(m));
+                    }
+                }
+            }
         }
+        let mode = options.get("permission_mode").and_then(Value::as_str).map(str::to_string);
         // Resumed in the background it waits for the next prompt.
         options.insert("idle".into(), json!(true));
         let cwd = row.get("cwd").and_then(Value::as_str).unwrap_or("").to_string();
@@ -606,8 +662,14 @@ impl Shared {
             }
         }
         let label = target.as_deref().map(|t| self.profile_label(t)).unwrap_or_else(|| "Claude".into());
+        let in_mode = mode.as_deref().map(|m| format!(" in {}", crate::launch::mode_word(m))).unwrap_or_default();
+        let to = match (model.as_str(), options.get("resume_model").and_then(Value::as_str)) {
+            ("", Some(m)) => m.to_string(),
+            ("", None) | ("default", _) => "its default".to_string(),
+            (m, _) => m.to_string(),
+        };
         store.add_event_json(json!({"kind": "switch", "session_id": sid, "cwd": cwd, "renamed_tool_ids": renamed,
-                                    "summary": format!("to {} on {label}", if model.is_empty() { "its default" } else { &model })}));
+                                    "summary": format!("to {to} on {label}{in_mode}")}));
         self.invalidate();
         // A background session keeps the options it started with, so with
         // another provider's settings `claude --bg --resume` starts a copy
@@ -627,7 +689,8 @@ impl Shared {
             }
         }
         json!({"ok": true, "session_id": sid, "where": where_, "provider": target, "provider_label": label,
-               "model": model, "command": got.get("command").cloned().unwrap_or(Value::Null),
+               "model": model, "permission_mode": mode, "was_mode": was,
+               "command": got.get("command").cloned().unwrap_or(Value::Null),
                "bg_id": got.get("id").cloned().unwrap_or(Value::Null), "copy": copy, "renamed_tool_ids": renamed})
     }
 
@@ -679,7 +742,7 @@ impl Shared {
     }
 
     /// The profile for a start the window asked for (`provider`, `model`),
-    /// put into `options`; recorded for `sid` when it is known.
+    /// put into `options`. Its starting mode is `choose_mode`'s to apply.
     pub(super) fn start_profile(
         &self,
         options: &mut Map<String, Value>,
@@ -689,21 +752,7 @@ impl Shared {
         let model = p.get("model").and_then(Value::as_str);
         let chosen = self.choose_profile(p.get("provider"), model, parent);
         self.with_profile(options, chosen.as_deref())?;
-        if !truthy(p.get("permission_mode")) {
-            self.profile_mode(options, chosen.as_deref());
-        }
         Ok(chosen)
-    }
-
-    /// A provider's own starting mode (Settings > Providers > Starts in) over
-    /// `background.permission_mode`, for a start that named none: a flag on
-    /// the command line beats the settings' defaultMode, so the provider's
-    /// went unused (2026-12-02).
-    pub(super) fn profile_mode(&self, options: &mut Map<String, Value>, profile: Option<&str>) {
-        let Some(name) = profile else { return };
-        if let Some(mode) = self.profiles().into_iter().find(|p| p.name == name).and_then(|p| p.permission_mode) {
-            options.insert("permission_mode".into(), json!(mode));
-        }
     }
 }
 

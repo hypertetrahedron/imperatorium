@@ -530,7 +530,10 @@ describe("StatusPanel", () => {
   it("the folded line names the model and the permission mode", () => {
     const row = { ...ROW, usage: { ...ROW.usage, model: "claude-opus-5-5" } };
     const st = { ...STATUS, stat: { ...STATUS.stat, permission_mode: "bypassPermissions" } };
-    assertIn("opus-5-5 · bypass permissions</span>", head(runJs(row, st, true)));
+    // Bypass permissions is the chip, in place of its words (2026-12-03).
+    assertIn('opus-5-5 · <span class="mchip" title="permission mode: bypass permissions - it never stops to ask you">bypass</span></span>',
+             head(runJs(row, st, true)));
+    assertNotIn("bypass permissions</span>", head(runJs(row, st, true)));
     const bare = head(runJs({ label: "idle" }, { ok: true }, true));
     assertNotIn("mode", bare);
     // statusHtml runs at the top level, so shortModel must live there too,

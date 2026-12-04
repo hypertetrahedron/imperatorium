@@ -14,6 +14,19 @@ are optional.
 
 ### Added
 
+- A running session's permission mode can be changed from the window: click
+  the mode on the status line, or Change mode in `/permissions`. No command
+  changes a running session's mode, so the session is restarted in the new
+  mode, on the same model and provider, with the same conversation. In the
+  status bar, bypass permissions shows as a chip in place of its words.
+- The usage meters show each provider key beside Claude's windows: Claude's
+  rows read "Claude 5h", "Claude 7d", and an OpenRouter row shows the share
+  of the key's limit used. Its tooltip gives the dollars left and spent today,
+  this month and in all. The sidebar and the Chat Matrix's usage tile both
+  show them, so you can pick the service with room left.
+- Chat Matrix tiles, and its usage tile, scroll with the mouse wheel to show
+  what runs off the top, with no scroll bars. A tile left at its end keeps
+  following new replies; one scrolled back stays where you put it.
 - OpenRouter models, picked the way Claude's are. Settings > Providers takes
   an OpenRouter key, kept encrypted beside config.json (DPAPI on Windows) and
   only ever shown masked. Its models (GLM, Kimi, DeepSeek, GPT, Gemini, Qwen
@@ -126,6 +139,11 @@ are optional.
 
 ### Changed
 
+- The expired-prompt-cache warning is now a bar at the bottom edge of the
+  chat, where a permission or a question appears, rather than a box over the
+  chat. It no longer has a New session button: carry on as usual, or send
+  /clear to start afresh. Dismiss hides it until the cache next expires.
+
 - The Background button and the session header's New / Fork menu are gone:
   their actions are in the Send button's menu. New+close and "Close this &
   start new" are gone too (`/new` does the same).
@@ -155,6 +173,20 @@ are optional.
 
 ### Fixed
 
+- A session restarted by Imperatorium could come back in a mode that asks
+  for permission, and then sit waiting while nobody watched it. This
+  affected a /model switch to another provider (OpenRouter or back), a
+  resume, and a fork, whether in a tab or in the background. Every restart
+  now passes the mode the session was running in, and its effort level.
+  Settings > Background's mode and a provider's Starts in now apply only to
+  new sessions. The /model switch confirmation shows the mode the session
+  will resume in (its current mode, which you can change). When the mode
+  does change, the chat says so. A session that had been running without
+  asking and then starts waiting for a permission sends its push
+  notification at once, without the usual delay, and says which mode it had
+  been in. Quick new sessions from the Send menu start in the mode New
+  session last used. When picking a provider's model changes New session's
+  mode, the dialog says so.
 - A repository git would not work in (one it takes to be another account's:
   network shares, OneDrive, a folder IT made) read as "not a git repository"
   in New session and the Worktrees tab, while the session's header showed its

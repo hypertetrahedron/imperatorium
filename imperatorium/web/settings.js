@@ -774,7 +774,7 @@ function providerHtml(p, modes){
     `<div class="provrow"><label>Default model <select data-pf="main">${opts(p.main, "the first above")}</select></label> ` +
     `<label>Background calls <select data-pf="haiku">${opts(p.haiku, "the default model")}</select></label> ` +
     `<label>Subagents <select data-pf="subagent">${opts(p.subagent, "the session's model")}</select></label></div>` +
-    `<div class="provrow"><label>Starts in <select data-pf="permission_mode"><option value="">your own default mode</option>${
+    `<div class="provrow"><label title="the mode a new session on it starts in; a session switched to it keeps its own mode">Starts in <select data-pf="permission_mode"><option value="">your own default mode</option>${
       (modes || []).map(m => `<option${m === p.permission_mode ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label>` +
     `<span class="help">unless New session picks a mode</span></div>` +
     (p.catalog_at ? `<div class="help">model list from ${esc(new Date(p.catalog_at * 1000).toLocaleString())}</div>` : "") +

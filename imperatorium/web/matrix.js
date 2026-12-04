@@ -101,7 +101,7 @@ function statusTile(sp){
   sp = sp || {tokens: {}, each: [], limits: {}};
   const tk = sp.tokens || {};
   // The sidebar's meters and model mix, open, at the top.
-  const meters = meterHtml({limits: sp.limits, plan: sp.plan,
+  const meters = meterHtml({limits: sp.limits, plan: sp.plan, providers: sp.providers,
                             spend: sp.global ? {global: sp.global, current: {models: sp.models}} : null},
                            {lines: false});
   const rows = (sp.each || []).map(e => `<tr><td>${esc(e.name || "")}</td>` +
@@ -167,8 +167,11 @@ function draw(){
     const why = el.querySelector(".why");
     why.hidden = !t.attention;
     why.textContent = t.attention ? label : "";
-    const body = tileBody(t);
-    if (el.dataset.body !== body){ el.querySelector(".tb").innerHTML = body; el.dataset.body = body; }
+    const body = tileBody(t), tb = el.querySelector(".tb");
+    if (el.dataset.body !== body){ tb.innerHTML = body; el.dataset.body = body; }
+    // At its end (as it starts), a tile follows new replies; scrolled back
+    // with the wheel, it stays where it was put.
+    if (!tb.dataset.away) tb.scrollTop = tb.scrollHeight;
     order.push(el);
   }
   keep.forEach(el => el.remove());
@@ -186,7 +189,21 @@ function draw(){
     order.push(st);
   } else if (st) st.remove();
   order.forEach((el, i) => { if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] || null); });
+  // Laid out now: a tile that follows goes to its (new) end.
+  grid.querySelectorAll(".tb:not([data-away])").forEach(tb => tb.scrollTop = tb.scrollHeight);
 }
+
+// Pure: whether a scroller is at its end (within a few pixels).
+function atEnd(top, height, view){ return height - top - view < 6; }
+
+// The wheel scrolls a tile; one scrolled back from its end is marked, so a
+// redraw leaves it there, and is followed again once scrolled to the end.
+$("#grid").addEventListener("scroll", e => {
+  const tb = e.target;
+  if (!tb.classList || !tb.classList.contains("tb")) return;
+  if (atEnd(tb.scrollTop, tb.scrollHeight, tb.clientHeight)) delete tb.dataset.away;
+  else tb.dataset.away = "1";
+}, true);
 
 // The main window's button lights while this window is up, and closes it
 // through here - which still works after the main window has reloaded and

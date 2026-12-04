@@ -54,6 +54,40 @@ impl Kind {
     }
 }
 
+/// What a start's permission mode is chosen from (`start_mode`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Modes<'a> {
+    /// The mode the person picked for this start: New session, the switch
+    /// sheet, the mode picker.
+    pub asked: Option<&'a str>,
+    /// The mode the conversation runs in now (its hooks, else its transcript).
+    pub own: Option<&'a str>,
+    /// The provider's own starting mode (Settings > Providers > Starts in).
+    pub provider: Option<&'a str>,
+    /// Settings > Background's mode.
+    pub background: Option<&'a str>,
+}
+
+/// Pure: the permission mode a start passes as `--permission-mode`; None
+/// passes none (Claude Code's own: the person's defaultMode, or for a resume
+/// what it restores).
+///
+/// What the person picked wins. A new session takes the provider's starting
+/// mode, then - in the background - Settings > Background's. A resume, fork
+/// or switch carries on in the mode the conversation runs in: neither
+/// default applies to it, so a session left in bypass permissions does not
+/// come back asking (2026-12-03).
+pub fn start_mode(kind: Kind, background: bool, m: Modes) -> Option<String> {
+    let set = |v: Option<&str>| v.filter(|v| !v.is_empty()).map(str::to_string);
+    if let Some(a) = set(m.asked) {
+        return Some(a);
+    }
+    match kind {
+        Kind::New => set(m.provider).or_else(|| if background { set(m.background) } else { None }),
+        Kind::Fork | Kind::Resume => set(m.own),
+    }
+}
+
 /// What the rules need to know about the folder, gathered by `facts`.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
@@ -313,6 +347,41 @@ mod tests {
             occupied,
             parent_live,
             dirty: dirty.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn the_mode_each_start_runs_in() {
+        // The session runs in bypass; the provider starts in acceptEdits,
+        // background sessions in plan.
+        let all = |asked| Modes {asked, own: Some("bypassPermissions"), provider: Some("acceptEdits"),
+                                 background: Some("plan")};
+        let login = |asked| Modes {provider: None, ..all(asked)};
+        let unknown = Modes {own: None, ..all(None)};
+        let cases: &[(&str, Kind, bool, Modes, Option<&str>)] = &[
+            // New session: the picked mode, else the provider's, else (in the
+            // background) Settings > Background's, else the person's own.
+            ("new, picked", Kind::New, false, all(Some("dontAsk")), Some("dontAsk")),
+            ("new tab on a provider", Kind::New, false, all(None), Some("acceptEdits")),
+            ("new tab on the login", Kind::New, false, login(None), None),
+            ("new background on the login", Kind::New, true, login(None), Some("plan")),
+            ("new background on a provider", Kind::New, true, all(None), Some("acceptEdits")),
+            // Resume, fork and switch, tab or background: the session's own.
+            ("resume in a tab", Kind::Resume, false, all(None), Some("bypassPermissions")),
+            ("resume in the background", Kind::Resume, true, all(None), Some("bypassPermissions")),
+            ("fork in a tab", Kind::Fork, false, all(None), Some("bypassPermissions")),
+            ("fork in the background / mid-turn", Kind::Fork, true, all(None), Some("bypassPermissions")),
+            ("switch to a provider", Kind::Resume, false, all(None), Some("bypassPermissions")),
+            ("switch back to the login", Kind::Resume, true, login(None), Some("bypassPermissions")),
+            // The switch sheet or the mode picker chose another.
+            ("switch, picked", Kind::Resume, false, all(Some("acceptEdits")), Some("acceptEdits")),
+            // Its mode not known: none passed, never a default's.
+            ("resume, mode unknown", Kind::Resume, true, unknown, None),
+            ("empty strings are none", Kind::New, true, Modes {asked: Some(""), provider: Some(""), ..login(None)},
+             Some("plan")),
+        ];
+        for (name, kind, bg, m, want) in cases {
+            assert_eq!(start_mode(*kind, *bg, *m).as_deref(), *want, "{name}");
         }
     }
 
