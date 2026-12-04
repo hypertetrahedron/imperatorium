@@ -184,8 +184,6 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 .s .n .hb.adm{color:var(--warn);border-color:var(--warn)}
 /* A session on a provider profile (OpenRouter), not the Claude login. */
 .s .n .hb.prov{color:var(--comp);border-color:var(--comp)}
-/* A mode that asks nobody (2026-12-03): left alone, it does not stop to ask. */
-.s .n .hb.mode{color:var(--warn);border-color:var(--warn)}
 .s .why{flex:0 100 auto;min-width:0;color:var(--muted);font-size:12px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .s.attn .why{color:var(--warn)}
@@ -324,7 +322,6 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 #sub .hwt{color:var(--ok);font-weight:600}
 #sub .hadm{color:var(--warn);font:600 12px var(--mono);border:1px solid var(--warn);border-radius:4px;padding:0 5px}
 #sub .hprov{color:var(--comp);font:600 12px var(--mono);border:1px solid var(--comp);border-radius:4px;padding:0 5px}
-#sub .hmode{color:var(--warn);font:600 12px var(--mono);border:1px solid var(--warn);border-radius:4px;padding:0 5px}
 #sub .hwt.main{color:var(--muted);font-weight:400}
 #sub .hwt svg{width:10px;height:12px;vertical-align:-1px}
 #sessionpane{flex:1;display:flex;flex-direction:column;min-height:0;position:relative}
@@ -341,24 +338,9 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 #log .newest{position:sticky;bottom:0;height:0;pointer-events:none;z-index:2}
 #log .newest .float{position:absolute;left:0;right:0;bottom:14px;display:flex;flex-direction:column;
   align-items:center;gap:8px}
-#log .newest [data-newest],#log .newest .coldbtn{pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.25)}
-#log .newest .cold:not([hidden]){align-self:stretch;display:flex;justify-content:center}
+#log .newest [data-newest]{pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.25)}
 #log .newest [data-newest]{display:none}
 #log.away .newest [data-newest]{display:block}
-#log.cold{padding-bottom:150px}
-.coldbtn{max-width:min(520px,calc(100% - 16px));background:var(--warnbg);border:1px solid var(--warn);
-  border-radius:6px;overflow:hidden;font-size:12px}
-.coldbtn{position:relative}
-.coldbtn .ct{padding:7px 28px 7px 12px;color:var(--ink)}
-.coldbtn .coldx{position:absolute;top:3px;right:3px;width:22px;height:22px;padding:0;border-radius:4px;
-  background:transparent;color:var(--warn);font-size:16px;line-height:20px}
-.coldbtn .coldx:hover{background:var(--warn);color:var(--onaccent)}
-.coldbtn .ct b{color:var(--warn)}
-.coldbtn .ct .cn{color:var(--muted);margin-top:3px}
-.coldbtn .segs{display:flex;border-top:1px solid var(--warn)}
-.coldbtn .segs button{flex:1;border-radius:0;background:transparent;color:var(--warn);font-weight:600;padding:7px 10px}
-.coldbtn .segs button + button{border-left:1px solid var(--warn)}
-.coldbtn .segs button:hover{background:var(--warn);color:var(--onaccent)}
 #shape{display:flex;flex-direction:column;gap:4px;padding:2px 9px 4px;font-size:12px;color:var(--muted)}
 #shape label{display:flex;align-items:center;justify-content:space-between;gap:14px;white-space:nowrap}
 #shape select.full{color:var(--muted)}
@@ -569,6 +551,10 @@ button:disabled{opacity:.45;cursor:default}
 #status .c span.hot{color:var(--busy)}#status .c span.ok{color:var(--ok)}
 #status .c span.warn{color:var(--warn)}
 /* A cell that does something: the mode opens its picker. */
+/* Bypass permissions, as a chip in the status bar in place of its words:
+   it never stops to ask, the mode most worth seeing (2026-12-03). */
+#status .mchip{display:inline-block;color:var(--onaccent);background:var(--warn);font:600 11px var(--mono);
+  border-radius:4px;padding:0 6px;line-height:16px;vertical-align:1px}
 #status .c.act{cursor:pointer;border-radius:4px}
 #status .c.act:hover,#status .c.act:focus-visible{background:var(--sel)}
 #status .c.act:focus-visible{outline:2px solid var(--busy);outline-offset:1px}
@@ -866,6 +852,12 @@ table.t td.n{text-align:right;font-variant-numeric:tabular-nums}
 #queued .qi span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #queued .qi.err span{color:var(--fail)}
 label.sw{display:flex;gap:7px;align-items:center;font-size:13px;margin:4px 0}
+/* The expired-cache bar sits where a permission or a question does, at the
+   chat's bottom edge (2026-12-03), and looks like it. */
+#coldbar{background:var(--warnbg);border-top:1px solid var(--warn);padding:6px 16px;font-size:13px;flex:none}
+#coldbar .cb{display:flex;gap:8px;align-items:center}
+#coldbar .cb span{flex:1;min-width:0}
+#coldbar .cb b{color:var(--warn)}
 #decide{background:var(--warnbg);border-top:1px solid var(--warn);padding:8px 16px;
   font-size:13px;flex:none;max-height:45vh;overflow:auto}
 #decide .dq{display:flex;gap:8px;align-items:center;margin:3px 0}

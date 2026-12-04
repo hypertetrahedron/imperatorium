@@ -107,6 +107,8 @@ impl Shared {
         }
         let mut spend = crate::matrix::spend(&tiles, &limits);
         spend.insert("plan".into(), account["plan"].clone());
+        // The usage tile's meters show each provider key beside Claude's.
+        spend.insert("providers".into(), self.provider_meters());
         spend.insert("global".into(), spent["global"].clone());
         spend.insert("models".into(), spent["current"]["models"].clone());
         spend.insert(

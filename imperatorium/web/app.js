@@ -225,7 +225,6 @@ function tile(s, short, depth){
       s.host && prefs.group !== "host" ? `<span class="hb" title="on ${esc(s.host)}">${esc(s.host)}</span>` : ""}${
       s.elevated ? `<span class="hb adm" title="${esc(ADMIN_TIP)}">admin</span>` : ""}${
       s.provider ? `<span class="hb prov" title="${esc(providerTip(s))}">${esc(s.provider_label || s.provider)}</span>` : ""}${
-      s.permission_mode ? modeBadge(s.permission_mode, "hb mode") : ""}${
       pinned ? `<span class="pin">★</span>` : ""}</span>${
       plain ? "" : `<span class="why" title="${esc(label)}">${esc(label)}</span>`}<span class="sig">${
       tileSignals(s, now, open)}</span>${
@@ -475,8 +474,6 @@ function headSub(s, branch){
   const parts = [];
   if (s.elevated) parts.push(`<span class="hadm" title="${esc(ADMIN_TIP)}">admin</span>`);
   if (s.provider) parts.push(`<span class="hprov" title="${esc(providerTip(s))}">${esc(s.provider_label || s.provider)}</span>`);
-  const mb = s.permission_mode ? modeBadge(s.permission_mode, "hmode") : "";
-  if (mb) parts.push(mb);
   if (branch) parts.push(`<span class="hbr" title="git branch">&#9095; ${esc(branch)}</span>`);
   if (s.worktree) parts.push(`<span class="hwt" title="a worktree, not the main checkout">${WT_ICON} worktree ${esc(s.worktree)}</span>`);
   else if (branch) parts.push(`<span class="hwt main" title="the project's main checkout">main checkout</span>`);
@@ -797,7 +794,7 @@ function logDiff(have, want){
 // What #log holds, as drawLog left it: the "show earlier" bar, one element
 // per turn and the end marker. Anything else that writes into the log (a
 // note, another session) makes it stale, and the next draw starts over.
-const NEWEST = `<div class="newest"><div class="float"><div class="cold" hidden></div>` +
+const NEWEST = `<div class="newest"><div class="float">` +
   `<button data-newest="1" title="go to the end and follow it again">Show Most Recent</button></div></div>`;
 let logDom = null;   // {for, earlier: {html, el}|null, nodes: [{i, sig, el}], newest}
 const htmlEl = html => { const t = document.createElement("template"); t.innerHTML = html; return t.content.firstElementChild; };
@@ -1159,18 +1156,19 @@ const MODE_LIST = [["default", "ask before edits and commands"], ["acceptEdits",
   ["plan", "read and plan, change nothing"], ["auto", "safe actions run, risky ones are checked first"],
   ["dontAsk", "only what your allow rules permit"], ["bypassPermissions", "never ask"]];
 // The modes in which a session goes on without asking anyone
-// (launch::UNATTENDED_MODES): a tile and the header say so.
+// (launch::UNATTENDED_MODES).
 const UNATTENDED = {bypassPermissions: "bypass", dontAsk: "don't ask", auto: "auto"};
 const modeWord = m => MODE_WORD[m] || m;
 // Pure: the mode session `s` runs in: its row's (its hooks), else the
 // status panel's `st` (its transcript); "" not known.
 function modeOf(s, st){ return (s && s.permission_mode) || (st && st.permission_mode) || ""; }
-// Pure: the badge for a mode that asks nobody, with class `cls`; "" for
-// one that asks.
-function modeBadge(mode, cls){
-  if (!UNATTENDED[mode]) return "";
-  return `<span class="${cls}" title="permission mode: ${esc(modeWord(mode))} - it goes on without asking you">${
-    esc(UNATTENDED[mode])}</span>`;
+// Pure: the status bar's chip for bypass permissions, which it shows in
+// place of the mode's words; "" for any other mode (2026-12-03: only in the
+// status bar, by the prompt box, where people look - a chip on the tile
+// could be squeezed out, and the header's repeated the status bar).
+function bypassChip(mode){
+  return mode === "bypassPermissions"
+    ? `<span class="mchip" title="permission mode: bypass permissions - it never stops to ask you">bypass</span>` : "";
 }
 // Pure: what the chat says when a restart left the session in another
 // mode than it ran in; "" when it is the same or either is not known.
@@ -1182,12 +1180,13 @@ function statusHtml(s, d, now, folded){
   const st = d.stat || {}, u = s.usage || {}, have = !!d.stat;
   const [dot, label] = stateOf(s);
   const cells = [], sum = [`<span class="dot ${dot}"></span>${esc(label)}`];
-  // `act`: a cell that does something when clicked (data-stact).
+  // `act`: a cell that does something when clicked (data-stact). `v` is
+  // text, or {html} already made safe.
   const cell = (k, v, title, cls, act) => {
     if (v === "" || v == null) return;
     cells.push(`<div class="c${act ? " act" : ""}" title="${esc(title || "")}"${
       act ? ` data-stact="${esc(act)}" role=button tabindex=0` : ""}><b>${esc(k)}</b><span class="${
-      cls || ""}">${esc(v)}</span></div>`);
+      cls || ""}">${typeof v === "object" ? v.html : esc(v)}</span></div>`);
   };
   const since = s.attention_since || s.status_changed_at;
   cell("state", label + (since ? " · " + age(since) : ""), s.attention_reason || s.doing || "");
@@ -1252,10 +1251,11 @@ function statusHtml(s, d, now, folded){
   if (s.provider) cell("provider", s.provider_label || s.provider, providerTip(s));
   // The mode: its hooks' word first (the transcript's lags a change), and
   // a click away from the picker that changes it (2026-12-03).
-  const mode = modeOf(s, st);
-  cell("mode", mode, "permission mode - click to change it", UNATTENDED[mode] ? "warn" : "", "mode");
+  // Bypass permissions is the chip, in place of its words.
+  const mode = modeOf(s, st), chip = bypassChip(mode);
+  cell("mode", chip ? {html: chip} : mode, "permission mode - click to change it", UNATTENDED[mode] ? "warn" : "", "mode");
   if (model) sum.push(esc(model));
-  if (mode) sum.push(esc(modeWord(mode)));
+  if (mode) sum.push(chip || esc(modeWord(mode)));
   if (st.prompts != null) cell("prompts", st.prompts + (st.turns ? ` · ${st.turns} turns` : ""));
   if (st.last_turn_ms) cell("last turn", span(st.last_turn_ms / 1000));
   if (st.started) cell("age", span(now - st.started));
@@ -3369,7 +3369,7 @@ function openJump(show){
 // -- heavy sessions ------------------------------------------------------------
 // A full context, or one behind an expired prompt cache, makes the next
 // prompt expensive: a full context is said above the prompt box, a cold
-// cache in the chat (coldHtml), neither on the tile. How large a
+// cache in a bar at the chat's bottom edge (coldHtml), neither on the tile. How large a
 // context the cold cache is said for is a setting (chat.cold_cache_tokens),
 // carried on the row as work.cold_tokens; 0 says it for any.
 // The cache clock runs from the last main-chain reply, so a working turn
@@ -3389,9 +3389,9 @@ function heavyWarnings(s, now){
       text: `prompt cache expired: the next prompt re-sends ${kfmt(tok)} tokens of context at the full cache-write price`});
   return out;
 }
-// A cold cache is not said above the prompt box but in the chat, as a button
-// over its end that offers the way out: a fresh session, or one with this
-// session closed.
+// A cold cache is not said above the prompt box but in its own bar at the
+// chat's bottom edge, where a permission or a question shows (2026-12-03:
+// it was a box in the chat with a New session button; people use /clear).
 function drawHeavy(s){
   const html = (s ? heavyWarnings(s, Date.now() / 1000) : []).filter(h => h.kind !== "cold")
     .map(h => `<div>${esc(h.text)}</div>`).join("");
@@ -3399,37 +3399,29 @@ function drawHeavy(s){
   drawCold(s);
 }
 
-// Closed with its X, the button stays away for that expiry: it is back only
-// once the cache has been warmed and has gone cold again.
+// Dismissed, the bar stays away for that expiry: it is back only once the
+// cache has been warmed and has gone cold again.
 let coldGone = {};
 const coldKey = s => key(s) + "@" + (s.work || {}).cache_expires_at;
 
-// Pure: the cold-cache button for row `s`, or "" while its cache is warm, it
-// is small, it is not on this machine, or it was closed (in `gone`).
+// Pure: the cold-cache bar for row `s`, or "" while its cache is warm, it
+// is small, it is not on this machine, or it was dismissed (in `gone`).
 function coldHtml(s, now, gone){
   if (!s || s.remote || !heavyWarnings(s, now).some(h => h.kind === "cold")) return "";
   if ((gone || coldGone)[coldKey(s)]) return "";
   const w = s.work, cost = w.resume_cost_usd;
-  return `<div class="coldbtn" role="group" aria-label="prompt cache expired">` +
-    `<button class="coldx" data-coldact="dismiss" aria-label="close" title="close - it comes back only when the cache next expires">&times;</button>` +
-    `<div class="ct"><b>Prompt cache expired.</b> ` +
-    `Continuing this session re-sends ${esc(kfmt(w.context_tokens))} tokens of context` +
+  return `<div class="cb" role="group" aria-label="prompt cache expired"><span><b>Prompt cache expired.</b> ` +
+    `The next prompt re-sends ${esc(kfmt(w.context_tokens))} tokens of context` +
     (cost != null ? ` - about ${esc(usd(cost))} at the cache-write price` : " at the full cache-write price") +
-    `. Click to start a new session instead (/new does the same in this one).` +
-    `<div class="cn">Or just carry on: a prompt entered as usual continues this session.</div></div><div class="segs">` +
-    `<button data-coldact="new" title="a fresh session in this project, selected here; this one stays open">New session</button>` +
-    `</div></div>`;
+    `. Carry on as usual, or send /clear to start afresh.</span>` +
+    `<button class="sm ghost" data-coldact="dismiss" title="it comes back only when the cache next expires">Dismiss</button></div>`;
 }
 function drawCold(s){
-  const box = $("#log .newest .cold");
-  if (!box) return;
+  const bar = $("#coldbar");
+  if (!bar) return;
   const html = coldHtml(s, Date.now() / 1000);
-  if (box.dataset.sig !== html){ box.innerHTML = html; box.dataset.sig = html; box.hidden = !html; }
-  const log = $("#log"), was = log.classList.contains("cold");
-  log.classList.toggle("cold", !!html);
-  if (!!html !== was && logFollow) log.scrollTop = log.scrollHeight;
+  if (bar.dataset.sig !== html){ bar.innerHTML = html; bar.dataset.sig = html; bar.hidden = !html; }
 }
-
 // -- find in the conversation ----------------------------------------------------
 let finds = {q: "", filter: "", hits: [], at: -1};
 const blockText = b => b.kind === "tool" ? (b.name || "") + " " + (b.summary || "") : String(b.text || "");
@@ -6519,12 +6511,14 @@ $("#log").addEventListener("click", e => {
   const b = e.target.closest && e.target.closest("[data-earlier]");
   if (b) showEarlier(b.dataset.earlier === "all");
   if (e.target.closest && e.target.closest("[data-newest]")) showNewest();
-  const c = e.target.closest && e.target.closest("[data-coldact]");
-  if (c && c.dataset.coldact === "dismiss"){
-    const s = current();
-    if (s){ coldGone[coldKey(s)] = true; drawCold(s); }
-  } else if (c) act(c.dataset.coldact);
 });
+// The expired-cache bar's Dismiss: away until the cache next expires.
+$("#coldbar").addEventListener("click", e => {
+  if (!e.target.closest("[data-coldact=dismiss]")) return;
+  const s = current();
+  if (s){ coldGone[coldKey(s)] = true; drawCold(s); }
+});
+
 // A scroll is the reader's, or ours to the end (which lands at the end, so
 // it keeps following). Content growing does not fire one.
 $("#log").addEventListener("scroll", () => {

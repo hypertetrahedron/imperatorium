@@ -31,7 +31,9 @@ the Chat Matrix; everything else is filled in by the script).
     - Project Changes Item `[data-view=project]` (opens the Project Changes
       Pop-up; the View Menu has one too)
 - **Usage Meter** `#meter.meters`: Limit Bars (`.row`, in one grid `.rows` so
-  every bar is the same length), Reset Tick, Percentage (`.pct`), Meter Tip
+  every bar is the same length; "Claude 5h" etc. when a provider row is
+  there), Provider Rows (`.row.prov`: a provider key's share of its limit
+  used, its tip the dollars left and spent), Reset Tick, Percentage (`.pct`), Meter Tip
   (`.tip`, on hover: the window's name, use, reset time, time elapsed),
   Waiting Row (`.row.waiting`: the window has reset and no session has
   reported the new one yet; 0%, no tick),
@@ -69,8 +71,7 @@ the Chat Matrix; everything else is filled in by the script).
       session only), Pin, Close, Unarchive, Dismiss (archived, nothing running);
       in the open tile's top right corner (end of its Name Line), on no closed tile
     - Name Line `.n`: App Icon (or VS Code Icon), Worktree Icon, Host Badge
-      (`.hb`, a remote session's machine), Mode Badge (`.hb.mode`, a mode
-      that asks nobody: bypass, don't ask, auto), Pin Star, New Badge
+      (`.hb`, a remote session's machine), Pin Star, New Badge
     - Unreachable Line `.w.unr`: in place of the Window Title Line while the
       session's machine is not answering, with Retry Now
     - Window Title Line `.w`
@@ -84,6 +85,9 @@ the Chat Matrix; everything else is filled in by the script).
       `.k`, plain text; Fresh-Output Dot `.live`, pulses)
 
 **2. Main Area** `#main`
+- **Cache Bar** `#coldbar`: above the Decision Bar, at the chat's bottom
+  edge: the prompt cache expired, what the next prompt re-sends, and Dismiss
+  (`[data-coldact=dismiss]`, until the cache next expires)
 - **Decision Bar** `#decide`: Decision Rows (`.dq`) with Allow / Deny;
   a parked AskUserQuestion is a Question Card (`.dqq`) instead - one
   Question (`.qq`) per question with Option buttons (`.qo`, numbered
@@ -95,8 +99,7 @@ the Chat Matrix; everything else is filled in by the script).
 - **Session Header** `#head`: one row, the title on the left and the
   Header Controls on the right
   - Session Title `#title`
-  - Session Subtitle `#sub`: Mode Badge (`.hmode`, as on the tile), Branch
-    Badge (`.hbr`), Worktree Tag (`.hwt`,
+  - Session Subtitle `#sub`: Branch Badge (`.hbr`), Worktree Tag (`.hwt`,
     or "main checkout"), then the folder (not the window title, which the
     tile shows)
   - **Header Controls** `#headctl`, left to right:
@@ -200,7 +203,9 @@ the Chat Matrix; everything else is filled in by the script).
     - Status Line `.hd`: the line that stays when the panel is folded
     - Status Grid `.grid` of Status Cells (`.c`); the Mode Cell
       (`.c.act[data-stact=mode]`) opens the Mode Picker (the Slash Sheet's
-      `permission mode` picker, also Change mode in `/permissions`)
+      `permission mode` picker, also Change mode in `/permissions`); in
+      bypass permissions it and the Status Line show the Bypass Chip
+      (`.mchip`) in place of the mode's words
     - Run List `.run`
   - **Queue List** `#queued`: Queued Items (`.qi`), numbered in the order
     they are sent, each with Earlier / Later (`[data-qmv]`) and Cancel
@@ -242,11 +247,12 @@ context, Cancel), Check Footer `#sbfoot`
   - Tile Header `.th`: State Dot (pulses while working), Tile Name
     (`.nm`), Tile Meta (`.meta`)
   - Attention Line `.why`
-  - Tile Body `.tb`
+  - Tile Body `.tb`: scrolls with the mouse wheel, no scroll bar; one left
+    at its end follows new replies, one scrolled back (`data-away`) stays
     - Reply `.rp`
     - Step Chip `.cur`, in three variants: tool, thought (`.thought`) and
       wait (`.wait`: "waiting on …" or "Agent working")
-- **Stats Tile** `.tile.stat`
+- **Stats Tile** `.tile.stat`: scrolls with the mouse wheel, no scroll bar
   - Tile Meters `.meters.top`: the Usage Meter's bars, pace and plan lines
     and Model Mix, always open (the spend lines are left out; the tile spells
     the spend out below)

@@ -287,6 +287,9 @@ point the tests at a release build).
   (crate::spawn::start_mode), and `<gone>`'s transcript names none, so no
   mode is passed. The new background session ("build the thing") still
   starts in `plan`.
+- `twin/steps.jsonl` (2026-12-03): `GET /api/usage` ends with `providers`
+  and `GET /api/matrix`'s `spend` has `providers` after `plan`: each
+  provider key's credit reading, for the meters. The twin has none: `[]`.
 - `corpus.rs` stats (2026-12-03, no golden edited): the permission mode is
   also read off each prompt (`user` entries carry `permissionMode`, written
   before the `permission-mode` entry catches up). A session Python gave no

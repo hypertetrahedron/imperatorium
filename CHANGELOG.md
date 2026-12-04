@@ -17,9 +17,16 @@ are optional.
 - A running session's permission mode can be changed from the window: click
   the mode on the status line, or Change mode in `/permissions`. No command
   changes a running session's mode, so the session is restarted in the new
-  mode, on the same model and provider, with the same conversation. Tiles and
-  the header badge a session that does not stop to ask (bypass permissions,
-  don't ask, auto).
+  mode, on the same model and provider, with the same conversation. In the
+  status bar, bypass permissions shows as a chip in place of its words.
+- The usage meters show each provider key beside Claude's windows: Claude's
+  rows read "Claude 5h", "Claude 7d", and an OpenRouter row shows the share
+  of the key's limit used. Its tooltip gives the dollars left and spent today,
+  this month and in all. The sidebar and the Chat Matrix's usage tile both
+  show them, so you can pick the service with room left.
+- Chat Matrix tiles, and its usage tile, scroll with the mouse wheel to show
+  what runs off the top, with no scroll bars. A tile left at its end keeps
+  following new replies; one scrolled back stays where you put it.
 - OpenRouter models, picked the way Claude's are. Settings > Providers takes
   an OpenRouter key, kept encrypted beside config.json (DPAPI on Windows) and
   only ever shown masked. Its models (GLM, Kimi, DeepSeek, GPT, Gemini, Qwen
@@ -131,6 +138,11 @@ are optional.
   cannot be taken back.
 
 ### Changed
+
+- The expired-prompt-cache warning is now a bar at the bottom edge of the
+  chat, where a permission or a question appears, rather than a box over the
+  chat. It no longer has a New session button: carry on as usual, or send
+  /clear to start afresh. Dismiss hides it until the cache next expires.
 
 - The Background button and the session header's New / Fork menu are gone:
   their actions are in the Send button's menu. New+close and "Close this &

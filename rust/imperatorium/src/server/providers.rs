@@ -343,6 +343,21 @@ impl Shared {
         Value::Array(out)
     }
 
+    /// The usage meters' provider rows (GET /api/usage `providers`): each
+    /// enabled profile with a key and a credit reading - what its key has
+    /// used and its limit, in dollars, and when it was read.
+    pub(super) fn provider_meters(&self) -> Value {
+        let home = self.key_home();
+        let live = self.providers_live.lk();
+        let rows: Vec<Value> = self
+            .profiles()
+            .into_iter()
+            .filter(|p| p.enabled && prov::has_key(&home, &p.name))
+            .filter_map(|p| live.credit.get(&p.name).map(|(at, c)| prov::meter_row(&p, *at, c)))
+            .collect();
+        Value::Array(rows)
+    }
+
     /// GET /api/providers: each profile for Settings > Providers. The key
     /// is shown masked, never whole.
     pub(super) fn api_providers(&self) -> Value {

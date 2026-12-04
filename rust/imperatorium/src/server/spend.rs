@@ -195,6 +195,9 @@ impl Shared {
         let mut out = self.usage.summary(now);
         let limits = out["limits"].clone();
         out["spend"] = self.spend(now, 1.0, &limits);
+        // Each provider key's usage beside Claude's windows, so the meters
+        // show where there is room left (2026-12-03).
+        out["providers"] = self.provider_meters();
         out
     }
 

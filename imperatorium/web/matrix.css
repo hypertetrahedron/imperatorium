@@ -23,13 +23,19 @@ body{overflow:hidden}
 .th .meta{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap;flex:none}
 .tile .why{padding:3px 9px;font-size:12px;color:var(--warn);background:var(--warnbg);flex:none;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* No scrolling: the newest reply sits at the bottom and older ones run off
-   the top, faded. The main window is where a conversation gets read. */
-.tb{flex:1;overflow:hidden;padding:4px 9px 8px;font-size:13px;line-height:1.45;min-height:0;
-  display:flex;flex-direction:column;justify-content:flex-end;
+/* The newest reply sits at the bottom and older ones run off the top,
+   faded. The mouse wheel scrolls back through them, with no scroll bar
+   (2026-12-03: people wanted a little more than fits); matrix.js keeps a
+   tile at its end following new replies. The first child's auto margin
+   holds short content at the bottom: flex-end would put what overflows out
+   of the wheel's reach, above the top. */
+.tb{flex:1;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding:4px 9px 8px;font-size:13px;
+  line-height:1.45;min-height:0;display:flex;flex-direction:column;
   -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 28px);
   mask-image:linear-gradient(to bottom,transparent 0,#000 28px)}
+.tb::-webkit-scrollbar,.stat::-webkit-scrollbar{display:none}
 .tb > *{flex:none;zoom:var(--matrixz,1)}
+.tb > :first-child{margin-top:auto}
 .tb .rp{padding:5px 0;overflow-wrap:anywhere}
 .tb .rp.newturn{border-top:1px dashed var(--line);margin-top:4px;padding-top:8px}
 .tb .rp .txt{white-space:pre-wrap}
@@ -55,7 +61,7 @@ body{overflow:hidden}
 /* The state dot in a tile's header pulses with the main window's (CSS),
    so work shows at a glance even with the step line run off. */
 @media (prefers-reduced-motion: reduce){.spin{animation:none}}
-.stat{padding:10px 12px;overflow:hidden;font-size:13px}
+.stat{padding:10px 12px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;font-size:13px}
 .stat h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 6px}
 .stat .big{font-size:26px;font-weight:700;line-height:1.1}
 .stat .big.tok{font-size:20px}

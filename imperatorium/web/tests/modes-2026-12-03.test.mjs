@@ -6,7 +6,7 @@
 // one, and starts quick new sessions in the mode New session last used.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SCRIPT, CSS, ESC, between, evalJson, cat, assertIn, renderShell } from "./load.mjs";
+import { SCRIPT, CSS, ESC, between, evalJson, cat, assertIn, assertNotIn, renderShell } from "./load.mjs";
 
 const MODES = between(SCRIPT, "const MODE_WORD =", "\n// Pure: the panel's HTML");
 const SWITCH = between(SCRIPT, "// Pure: the mode list for a switch", "\n// A model another provider serves");
@@ -21,13 +21,11 @@ describe("Modes", () => {
                            modeOf({}, null), modeOf(null, null)]`), ["plan", "auto", "", ""]);
   });
 
-  it("badges only the modes that ask nobody", () => {
-    const b = run(`[modeBadge("bypassPermissions", "hb mode"), modeBadge("dontAsk", "x"), modeBadge("auto", "x"),
-                    modeBadge("acceptEdits", "x"), modeBadge("default", "x"), modeBadge("", "x")]`);
-    assertIn('<span class="hb mode" title="permission mode: bypass permissions - it goes on without asking you">bypass</span>', b[0]);
-    assertIn(">don't ask<", b[1].replaceAll("&#39;", "'"));
-    assertIn(">auto<", b[2]);
-    assert.deepEqual(b.slice(3), ["", "", ""]);
+  it("has a chip for bypass permissions only", () => {
+    const b = run(`[bypassChip("bypassPermissions"), bypassChip("dontAsk"), bypassChip("auto"), bypassChip("acceptEdits"),
+                    bypassChip("")]`);
+    assert.equal(b[0], '<span class="mchip" title="permission mode: bypass permissions - it never stops to ask you">bypass</span>');
+    assert.deepEqual(b.slice(1), ["", "", "", ""]);
   });
 
   it("notes a restart that changed the mode, and only then", () => {
@@ -78,18 +76,21 @@ describe("ModePicker", () => {
   it("is a picker of its own, reached from the status line and /permissions, that restarts in the mode", () => {
     assertIn('} else if (what === "mode"){', SCRIPT);
     assertIn('if (what === "mode") return confirmMode(s, b.dataset.slval);', SCRIPT);
-    assertIn('cell("mode", mode, "permission mode - click to change it", UNATTENDED[mode] ? "warn" : "", "mode");', SCRIPT);
+    assertIn('cell("mode", chip ? {html: chip} : mode, "permission mode - click to change it", UNATTENDED[mode] ? "warn" : "", "mode");', SCRIPT);
     assertIn('if (a && a.dataset.stact === "mode" && current()) return openPicker(current(), "mode");', SCRIPT);
     assertIn('if (b) b.onclick = () => openPicker(s, "mode");', SCRIPT);
     assertIn('post("/api/session/switch", {session_id: key(s), permission_mode: mode}', SCRIPT);
     assertIn("#status .c.act{cursor:pointer", CSS);
   });
 
-  it("badges the tile and the header, and starts quick new sessions in New session's last mode", () => {
-    assertIn('s.permission_mode ? modeBadge(s.permission_mode, "hb mode") : ""', SCRIPT);
-    assertIn('const mb = s.permission_mode ? modeBadge(s.permission_mode, "hmode") : "";', SCRIPT);
-    assertIn(".s .n .hb.mode{", CSS);
-    assertIn("#sub .hmode{", CSS);
+  it("shows bypass in the status bar only, as a chip, and starts quick new sessions in New session's last mode", () => {
+    // 2026-12-03: a tile's chip could be squeezed out, and the header's
+    // repeated the status bar, where people look.
+    assertNotIn("modeBadge", SCRIPT);
+    assertNotIn(".hb.mode", CSS);
+    assertNotIn(".hmode", CSS);
+    assertIn("if (mode) sum.push(chip || esc(modeWord(mode)));", SCRIPT);
+    assertIn("#status .mchip{", CSS);
     assertIn('const mode = o.permission_mode !== undefined ? o.permission_mode : kind === "new" ? rememberedMode() : undefined;', SCRIPT);
     assertIn("say(spawnOutcome(r) + (changed ? \" - \" + changed : \"\"), k);", SCRIPT);
   });

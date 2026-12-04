@@ -4,7 +4,7 @@
 // DiffComments, CostChart.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SHARED, SCRIPT, between, evalJson, j, cat, renderShell, assertIn, assertNotIn, assertLess } from "./load.mjs";
+import { SHARED, SCRIPT, CSS, between, evalJson, j, cat, renderShell, assertIn, assertNotIn, assertLess } from "./load.mjs";
 
 /** The helpers after "what changed since you last looked", with `expr` JSON-written. */
 const glanceJs = (expr) => {
@@ -141,7 +141,7 @@ describe("HeavyWarnings", () => {
     assert.deepEqual(got, [0, 0, 0, ["context"], ["cold"], ""]);
   });
 
-  it("cold cache is a button in the chat", () => {
+  it("cold cache is a bar at the chat's bottom edge, with no New session button", () => {
     const got = glanceJs(cat(
       "[coldHtml({pid: 7, work: {context_tokens: 230000, cache_expires_at: 50, resume_cost_usd: 1.15}}, 100),",
       " coldHtml({work: {context_tokens: 230000, cache_expires_at: 50}}, 100),",
@@ -149,10 +149,10 @@ describe("HeavyWarnings", () => {
       " coldHtml({remote: true, work: {context_tokens: 230000, cache_expires_at: 50}}, 100)]"));
     assertIn("230k tokens", got[0]);
     assertIn("$1.15", got[0]);
-    assertIn('data-coldact="new"', got[0]);
-    // Close this & start new went with New+close (2026-11-22): /new does it.
-    assertNotIn("new-close", got[0]);
-    assertIn("a prompt entered as usual continues this session", got[0]);
+    // 2026-12-03: people start afresh with /clear, not a button.
+    assertNotIn('data-coldact="new"', got[0]);
+    assertIn("Carry on as usual, or send /clear to start afresh.", got[0]);
+    assertIn('<button class="sm ghost" data-coldact="dismiss"', got[0]);
     assertIn("cache-write price", got[1]);
     assert.deepEqual(got.slice(2), ["", ""]);
   });
@@ -167,9 +167,11 @@ describe("HeavyWarnings", () => {
     assert.deepEqual(got, [true, "", true]);
   });
 
-  it("the cold button sits above show most recent", () => {
-    assertLess(SCRIPT.indexOf('<div class="cold" hidden>'), SCRIPT.indexOf('data-newest="1"'));
-    assert.ok(SCRIPT.includes('<div class="cold" hidden>'));
+  it("the cold bar sits where a permission or question shows, not in the chat", () => {
+    assertNotIn('<div class="cold" hidden>', SCRIPT);
+    assertIn("<div id=coldbar hidden></div><div id=decide hidden></div>", renderShell());
+    assertIn("#coldbar{background:var(--warnbg);border-top:1px solid var(--warn);", CSS);
+    assertNotIn(".coldbtn", CSS);
   });
 });
 

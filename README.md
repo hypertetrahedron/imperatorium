@@ -236,7 +236,11 @@ its bars until you click it; then it also shows both spend lines (the detail
 is in their tooltips) and a **model mix**: a stacked bar for each window and
 for the open sessions, splitting output tokens by model family (haiku,
 sonnet, opus, fable, other) in cost order, after claude-lens's model mix
-chart. Click again to fold it. The Chat Matrix's status tile starts with the
+chart. Click again to fold it. With a provider key in Settings > Providers,
+the meters show it beside Claude's windows: Claude's rows read "Claude 5h" and
+"Claude 7d", and an OpenRouter row shows the share of the key's limit used
+(its tooltip has the dollars left, and spent today, this month and in all),
+so you can pick the service with room left. The Chat Matrix's status tile starts with the
 same bars and model mix, then shows both spend parts in full. Usage from claude.ai or other machines isn't
 in these transcripts, so it shows only in the meters' percentages. The last
 rate-limit reading is kept in `limits.json` beside the state file, so the
@@ -349,8 +353,9 @@ Next to it, the grid icon opens the **Chat Matrix**, a window of
 its own (click again to close it) with a tile for every running session.
 The grid is whichever one makes 1-by-1.5 tiles biggest for the window's
 size; the tiles then stretch to fill the window. Each holds only Claude's
-replies, newest at the bottom with a dashed rule between turns (nothing
-scrolls; older replies run off the top), and under them the one step in
+replies, newest at the bottom with a dashed rule between turns (older
+replies run off the top; the mouse wheel scrolls back to them, with no scroll
+bar, and a tile left at its end keeps following), and under them the one step in
 flight: a tool call while it runs, or a thought while it lasts. A working
 session with neither says what it is waiting on instead, such as
 `waiting on 1 background shell · 1 process`.
@@ -406,8 +411,10 @@ if it is folded away) and scrolled into view, and pointing at the card
 points the tile out further. The window's title counts the sessions
 waiting for you, "(2) Imperatorium", and its tab icon takes the most urgent
 state's colour and shape. A tile also warns `cold 178k` when a context sits
-behind an expired prompt cache, and the chat says so in words, with what the
-next prompt costs (and when the context is nearly full). By default that is
+behind an expired prompt cache, and a bar at the chat's bottom edge (where a
+permission or question shows) says so in words, with what the next prompt
+costs; carry on, or send /clear to start afresh. When the context is nearly
+full, that is said above the prompt box. By default that is
 said for any size of context; Settings > Chat > *Cache-expired warning from
 (tokens)* sets a floor. The session list arrives over server-sent
 events (`/api/stream`), so a session asking for you shows at once; the page
@@ -590,7 +597,7 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 | GET | `/api/quick` | the quick-phrase shortcut and phrases, for the prompt box |
 | GET/POST | `/api/settings` | the settings form; POST `{changes: {key: value}}` checks them all, writes `config.json` (old copy in `.bak`) and applies what it can at once |
 | GET | `/api/matrix` | every running session's replies and current step, plus total spend |
-| GET | `/api/usage` | rate-limit windows and their pace (needs the statusline; the last reading survives a restart), plus `spend`: global and current-session tokens and estimated cost |
+| GET | `/api/usage` | rate-limit windows and their pace (needs the statusline; the last reading survives a restart), plus `spend`: global and current-session tokens and estimated cost, and `providers`: each enabled provider key's last credit reading (dollars used, limit, left, share used) |
 | GET | `/api/errors` | `?days=` - tool failures by cause, tool and project |
 | GET | `/api/costs` | `?days=` - estimated cost by day, project and model, from transcripts |
 | GET/POST | `/api/prefs` | pinned, archived, grouping |
@@ -1197,7 +1204,7 @@ seconds.
 **Cache and cost** for a remote tile come over the same channel, read on the
 host: each poll asks it for the live sessions' numbers - when the prompt cache
 expires, the context size and the model - so a remote session gets the cache
-countdown, the `cold` badge and the cache-expired button with its cost, as a
+countdown, the `cold` badge and the cache-expired bar with its cost, as a
 local one does.
 
 A host entry with `"container": NAME` is a container, reached by `docker exec`

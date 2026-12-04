@@ -343,6 +343,27 @@ function planHtml(plan){
     : `<div class="plan" title="no rate-limit windows on this plan">${esc(plan.label)}</div>`;
 }
 
+// A provider key's meter row (GET /api/usage `providers`): the share of its
+// limit used, as Claude's rows give theirs; a key with no limit shows what it
+// has spent and an empty bar. The Meter Tip says what is left in dollars.
+function providerMeterRow(p){
+  const pct = typeof p.percent === "number" ? Math.max(0, Math.min(100, p.percent)) : null;
+  const cls = pct >= 95 ? "over" : pct >= 80 ? "hi" : "";
+  const money = v => typeof v === "number" ? usd(v) : null;
+  const lines = [esc(p.label) + " key", typeof p.limit === "number" && p.limit > 0
+    ? `${money(p.limit_remaining) || "?"} of ${money(p.limit)} left (${Math.round(pct || 0)}% used)`
+    : "no limit on this key"];
+  const spentOn = [["today", p.usage_daily], ["this month", p.usage_monthly], ["in all", p.usage]]
+    .filter(([, v]) => typeof v === "number").map(([k, v]) => `${usd(v)} ${k}`);
+  if (spentOn.length) lines.push(spentOn.join(" · "));
+  // Read from the provider every few minutes.
+  if (p.at && Date.now() / 1000 - p.at > 600) lines.push(`reading from ${esc(resetLabel(p.at))}`);
+  return `<div class="row prov"><span>${esc(p.label)}</span><span class="bar">${
+    pct != null ? `<i class="${cls}" style="width:${pct}%"></i>` : ""}</span><span class="pct">${
+    pct != null ? Math.round(pct) + "%" : esc(usd(p.usage || 0))}</span>` +
+    `<div class="tip">${lines.map(l => `<div>${l}</div>`).join("")}</div></div>`;
+}
+
 // The meters: a row per window the account reports - a verified Ultra
 // account has no 5h one, an API key or Bedrock none, a gateway's spend limit
 // only "spend", whose tip says what is left - then (marked extra, so the sidebar shows
@@ -355,6 +376,10 @@ function meterHtml(u, opts){
   const spent = {};
   const wins = ((u.spend || {}).global || {}).windows || [];
   for (const w of wins) spent[w.name] = w;
+  // With a provider's key beside it, each row says whose it is: "Claude
+  // 7d", "OpenRouter" (2026-12-03: pick the service with room left).
+  const provs = u.providers || [];
+  const whose = provs.length ? "Claude " : "";
   const bars = rows.map(([name, w]) => {
     const pct = Math.max(0, Math.min(100, w.used));
     const cls = w.used >= 95 ? "over" : w.used >= 80 ? "hi" : "";
@@ -364,10 +389,10 @@ function meterHtml(u, opts){
       pace = `<div class="pace bad extra">at this pace: full by ${clock(p.full_at)} (${Math.round(p.per_hour)}%/h)</div>`;
     else if (p && p.per_hour > 0)
       pace = `<div class="pace extra">${Math.round(p.per_hour)}%/h - lasts until reset</div>`;
-    return `<div class="row${w.waiting ? " waiting" : ""}"><span>${esc(LIMIT_NAMES[name] || name)}</span>
+    return `<div class="row${w.waiting ? " waiting" : ""}"><span>${esc(whose + (LIMIT_NAMES[name] || name))}</span>
       <span class="bar"><i class="${cls}" style="width:${pct}%"></i>${timeTick(name, w.resets_at)}</span>
       <span class="pct">${Math.round(w.used)}%</span>${meterTip(name, w, name === "spend_limit" ? wins[wins.length - 1] : spent[name])}</div>${pace}`;
-  }).join("");
+  }).join("") + provs.map(providerMeterRow).join("");
   const rest = (lines ? spendHtml(u.spend) : "") + mixHtml(u.spend);
   if (!bars && !rest) return planHtml(u.plan);
   return `<div class="rows">` + bars + planHtml(u.plan) + rest + `</div>`;
