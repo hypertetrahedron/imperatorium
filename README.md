@@ -362,7 +362,7 @@ session with neither says what it is waiting on instead, such as
 Double-click a tile to show that session in the main window. Prompts, tool results and finished
 steps are left out. Each tile is outlined in its state's colour: blue while
 working, green while waiting on tasks, and a doubled outline for the states
-that want you - violet when complete, amber when it needs you, red when it
+that want you - white when complete, amber when it needs you, red when it
 failed - which also say why. When the grid has spare cells, they always come at the end and become
 one status tile: the usage meters and model mix, what the open sessions
 have cost and how many tokens they have used over their whole lives, this
@@ -380,15 +380,15 @@ colour too:
 |---|---|---|
 | blue dot | working | in a turn |
 | green ring | waiting on tasks | idle, but a background shell, monitor, subagent or scheduled wakeup it started is still pending; it comes back by itself |
-| violet check | complete | its turn ended and nothing is pending: your turn |
+| grey double circle | complete | its turn ended and nothing is pending: your turn |
 | amber diamond | needs you | blocked on you: a permission prompt, a question |
 | red cross | failed | the turn failed |
-| grey outline of the diamond or check | reviewed | it wanted you and you have read it (see below) |
+| grey check | reviewed | it wanted you and you have read it (see below) |
 | grey ring | ready | opened, never given work |
 | grey dash | finished | a background job that ran to completion |
 
 Complete, needs you and failed count as wanting you: the title's count,
-notifications, n for the next one and the Stream Deck (violet, amber) all
+notifications, n for the next one and the Stream Deck (white, amber) all
 follow them. Complete is decided by the dispatcher
 the moment the turn ends, rather than when Claude Code's minute-later
 `idle_prompt` arrives, which it may never do.

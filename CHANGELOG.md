@@ -190,6 +190,11 @@ are optional.
 
 ### Changed
 
+- Complete is white, not violet, which read too much like working's blue
+  (dark in the light theme), and its mark is a grey double circle, a state
+  machine's accepting state. Reviewed, for a session that needed you or
+  completed, is a grey check. The Stream Deck's complete key is white.
+
 - The expired-prompt-cache warning is now a bar at the bottom edge of the
   chat, where a permission or a question appears, rather than a box over the
   chat. It no longer has a New session button: carry on as usual, or send

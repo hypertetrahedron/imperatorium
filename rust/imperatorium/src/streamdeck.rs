@@ -36,7 +36,8 @@ fn colours(state: &str) -> (Rgb, Rgb) {
     match state {
         "blocked" | "ask" => ([176, 84, 30], INK),
         "working" => ([45, 92, 138], INK),
-        "complete" => ([112, 62, 160], INK),
+        // White, not violet: violet read as working's blue (2026-12-05).
+        "complete" => ([235, 235, 228], [30, 30, 26]),
         "tasks" | "idle" => ([47, 107, 79], INK),
         "ready" => ([52, 52, 46], [190, 190, 182]),
         "offline" => ([60, 24, 24], [200, 170, 170]),

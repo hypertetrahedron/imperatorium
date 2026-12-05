@@ -816,7 +816,7 @@ const indentOf = s => s.replace(/\t/g, "    ").length;
 const MATE_RE = /<teammate-message\s+([^>]*)>([\s\S]*?)<\/teammate-message>/g;
 const MATE_INTRO = /^\s*Another Claude session sent a message:\s*/;
 const MATE_TAIL = /(?:^|\n)\s*This came from another Claude session[\s\S]*$/;
-const MATE_COLORS = {blue: "--busy", green: "--ok", yellow: "--hl-ref", red: "--fail", purple: "--comp",
+const MATE_COLORS = {blue: "--busy", green: "--ok", yellow: "--hl-ref", red: "--fail", purple: "--prov",
                      orange: "--warn", pink: "--hl-variable", cyan: "--hl-string"};
 function mateAttr(attrs, name){
   const m = new RegExp("(?:^|\\s)" + name + '="([^"]*)"').exec(attrs);
