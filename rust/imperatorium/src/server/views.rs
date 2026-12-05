@@ -202,6 +202,26 @@ impl Shared {
             return json!({"ok": false, "error": "no such session"});
         };
         let now = Self::now();
+        // Its Helpers, wherever the session runs (helpers.rs).
+        let helpers = self.helper_tasks(
+            row.get("key").and_then(Value::as_str).unwrap_or(session),
+            row.get("sessionId").and_then(Value::as_str).unwrap_or(session),
+            now,
+        );
+        // What Stop all stopped is shown as stopped: the transcript does not
+        // record a stop the mod made (stopall.rs).
+        let stopped = self.stopped_tasks_of(row.get("key").and_then(Value::as_str).unwrap_or(session));
+        let with_helpers = |mut tasks: Vec<Value>| {
+            for t in tasks.iter_mut() {
+                if t["id"].as_str().is_some_and(|i| stopped.iter().any(|s| s == i)) && !truthy(t.get("done")) {
+                    t["done"] = json!(true);
+                    t["status"] = json!("stopped");
+                    t["ended"] = json!(now);
+                }
+            }
+            tasks.extend(helpers.iter().cloned());
+            tasks
+        };
         let alive =
             row.get("pid").is_some_and(|p| p.is_u64() || p.is_i64()) && truthy(row.get("status"));
         if truthy(row.get("remote")) && alive {
@@ -209,13 +229,13 @@ impl Shared {
             let host = row.get("host").map(crate::pyish::py_str).unwrap_or_default();
             let sid = row.get("sessionId").map(crate::pyish::py_str).unwrap_or_default();
             return match self.fleet.as_ref().map(|f| f.awaited(&host, &sid)) {
-                Some(Ok(tasks)) => json!({"ok": true, "now": now, "tasks": tasks}),
+                Some(Ok(tasks)) => json!({"ok": true, "now": now, "tasks": with_helpers(tasks)}),
                 Some(Err(e)) => json!({"ok": false, "error": format!("reading on {host}: {e}")}),
                 None => json!({"ok": true, "now": now, "tasks": []}),
             };
         }
         if truthy(row.get("remote")) || !alive {
-            return json!({"ok": true, "now": now, "tasks": []});
+            return json!({"ok": true, "now": now, "tasks": with_helpers(vec![])});
         }
         let sid = row
             .get("sessionId")
@@ -234,7 +254,7 @@ impl Shared {
             None
         };
         let tasks = crate::taskout::awaited(&stat, folder.as_deref(), agents.as_deref());
-        json!({"ok": true, "now": now, "tasks": tasks})
+        json!({"ok": true, "now": now, "tasks": with_helpers(tasks)})
     }
 
     /// The processes beneath a local session's own, with their CPU and memory.

@@ -265,7 +265,7 @@ function unreachableHtml(s, now){
 // parent's forks keep the order they had. A loop cannot nest anything.
 function forkOrder(list){
   const here = new Set(list.map(key)), kids = new Map();
-  const parentOf = s => { const p = (s.work || {}).forked_from; return p && p !== key(s) && here.has(p) ? p : null; };
+  const parentOf = s => { const p = parentKey(s); return p && p !== key(s) && here.has(p) ? p : null; };
   for (const s of list){
     const p = parentOf(s);
     if (p){ if (!kids.has(p)) kids.set(p, []); kids.get(p).push(s); }
@@ -280,16 +280,57 @@ function forkOrder(list){
   for (const s of list) walk(s, 0);  // only a loop is left
   return out;
 }
+// -- a Helper's answer in the chat -------------------------------------------
+// A Helper's answer is delivered into the session that asked as a prompt
+// whose first line is "[Imperatorium Helper ID · MODEL · STATE · $COST ·
+// TITLE]" (helpers.rs answer_note). It is drawn as a Helper Block: that line
+// as its header, the answer folded beneath it (2026-12-04).
+// Pure: the header's parts, or null for any other turn.
+function helperHead(it){
+  if (!it || it.speaker !== "you") return null;
+  const b = (it.blocks || []).find(x => x.kind === "text");
+  // A prompt the mod delivered may still lead with the dispatcher's
+  // "[Delivered by Imperatorium ...]" note (conversation.rs ORIGIN_NOTE).
+  const m = b && /^\s*(?:\[Delivered by Imperatorium[^\]]*\]\s*)?\[Imperatorium (Helper|Relay) ([hr]-[0-9a-f]{6}) \u00b7 ([^\]\n]*)\]/.exec(b.text || "");
+  if (!m) return null;
+  const parts = m[3].split(" \u00b7 ");
+  // A Relay's outcome (relay.rs outcome_note): "STATE · N rounds · $COST".
+  if (m[1] === "Relay"){
+    const head = {kind: "Relay", id: m[2], label: "", state: parts[0] || "", title: parts[1] || ""};
+    if (parts[2] && /^\$[\d.]+$/.test(parts[2])) head.cost = parts[2];
+    return head;
+  }
+  const head = {id: m[2], label: parts[0] || "", state: parts[1] || ""};
+  const rest = parts.slice(2);
+  if (rest.length && /^\$[\d.]+$/.test(rest[0])) head.cost = rest.shift();
+  head.title = rest.join(" \u00b7 ");
+  return head;
+}
+// Pure: the Helper Block for turn `it` with header `h` and its drawn `body`.
+function helperTurnHtml(it, h, body, i, found){
+  const bad = h.state && !["done", "approved"].includes(h.state);
+  return `<div class="turn helper-turn${found ? " found" : ""}" data-i="${i}"><details class=hlp><summary><span class="who helper">${esc(h.kind || "Helper")}</span> ` +
+    `<b>${esc(h.label)}</b>${h.title ? ` <span class=ht>${esc(h.title)}</span>` : ""}` +
+    `<span class="hs${bad ? " bad" : ""}">${esc(h.state)}</span>${h.cost ? `<span class=hc>${esc(h.cost)}</span>` : ""}` +
+    `<span class=hid>${esc(h.id)}</span></summary>${body}</details></div>`;
+}
+
 // Pure: the "forked from" marker for a tile - the parent's name when it is
 // on the list, else its id's head.
 function forkMark(s, all){
-  const p = (s.work || {}).forked_from;
+  const p = parentKey(s);
   if (!p) return "";
   const parent = (all || []).find(x => key(x) === p);
   const name = parent ? nameOf(parent) : p.slice(0, 8);
+  if (s.helper)
+    return `<span class="fork helper" title="${esc("a Helper " + name + " started: " + (s.helper.label || "another model") +
+      (s.helper.title ? " - " + s.helper.title : ""))}">&#8627; helper</span>`;
   return `<span class="fork" title="forked from ${esc(name)}">&#8627;</span>`;
 }
 
+// A Helper's own session (2026-12-04) sits under the session that started
+// it, as a fork does under the one it came from.
+const parentKey = s => (s.helper && s.helper.parent) || (s.work || {}).forked_from;
 function tree(list){
   const fams = new Map();
   for (const s of list){
@@ -490,6 +531,34 @@ function providerTip(s){
 // imperatorium-c9): Windows keeps the window from typing into it.
 const ADMIN_TIP = "runs as administrator: Imperatorium cannot type into its terminal, " +
   "so Stop and Close may not reach it - use its own window";
+// Stop All (2026-12-05, docs/research-stop-all.md): the turn, the session's
+// Helpers and Relays, and every background task, each with Claude Code's own
+// TaskStop through the session's mod. Asked once.
+// Pure: what the result says, in a line.
+function stopAllSaid(r){
+  if (!r || !r.ok) return (r && r.error) || "Stop All did not run";
+  const tasks = r.tasks || [], ok = tasks.filter(t => t.ok).length, bad = tasks.filter(t => !t.ok);
+  const parts = [r.turn === "stopped" ? "stopped the turn" : "no turn running"];
+  if ((r.helpers || []).length) parts.push(r.helpers.length + " Helper" + (r.helpers.length === 1 ? "" : "s"));
+  if ((r.relays || []).length) parts.push(r.relays.length + " Relay" + (r.relays.length === 1 ? "" : "s"));
+  parts.push(tasks.length ? ok + " of " + tasks.length + " background task" + (tasks.length === 1 ? "" : "s") : "no background tasks");
+  return parts.join(", ") + (bad.length ? " - not stopped: " + bad.map(t => (t.label || t.id) + " (" + t.error + ")").join("; ") : "");
+}
+async function stopAll(){
+  const s = current();
+  if (!s || s.remote) return;
+  const pick = await spawnDialog("Stop All", {body: `<p>Stop everything <b>${esc(nameOf(s))}</b> has going: its turn, the ` +
+    `Helpers and Relays it started, and every background shell, subagent, monitor and teammate.</p>` +
+    `<p class=sbmute>The session itself stays open. Background tasks are stopped with Claude Code's own TaskStop, through the session's mod.</p>`,
+    buttons: [["go", "Stop All", ""], ["cancel", "Cancel", "ghost"]], foot: ""});
+  if (pick !== "go") return;
+  const k = key(s);
+  say("stopping everything…", k);
+  let r;
+  try { r = await post("/api/stop_all", {session_id: k}); } catch (e) { r = {ok: false, error: "the dispatcher did not answer"}; }
+  say(stopAllSaid(r), k);
+  loadProcs();
+}
 // Pure: whether the window's Stop applies to row `s`: a session on this
 // machine in the middle of a turn.
 const canStop = s => !!s && !s.remote && (!!RUNNING[s.status] || s.state === "working");
@@ -870,6 +939,8 @@ function drawLog(force){
     if (it.note === SUMMARY_NOTE)
       html = modeOf("system") === "hidden" ? "" : `<details class="compact"><summary>compacted here - show the summary it kept</summary>${
         renderBlocks(it.blocks)}</details>`;
+    else if (helperHead(it))
+      html = helperTurnHtml(it, helperHead(it), shapeBlocks(it, i, opened), i, findSet.has(i));
     else {
       const body = shapeBlocks(it, i, opened);
       const mate = mateTurn(it);
@@ -2588,10 +2659,10 @@ try {
   watchesOpen = localStorage.getItem("imperatorium.watchesOpen") === "1";
 } catch (e) {}
 const TASK_MARK = {tool: "tool", shell: "$", monitor: "mon", agent: "agent", wakeup: "wake",
-                   process: "proc", mcp: "mcp", hooks: "hook", watch: "watch", other: "task"};
+                   process: "proc", mcp: "mcp", hooks: "hook", watch: "watch", other: "task", helper: "help"};
 const TASK_KINDS_SAID = [["tool", "tool call"], ["shell", "shell"], ["monitor", "monitor"],
-                         ["agent", "subagent"], ["wakeup", "wakeup"], ["process", "process"]];
-const LIVE_KINDS = new Set(["shell", "monitor", "agent", "wakeup"]);
+                         ["agent", "subagent"], ["helper", "Helper"], ["wakeup", "wakeup"], ["process", "process"]];
+const LIVE_KINDS = new Set(["shell", "monitor", "agent", "wakeup", "helper"]);
 
 // Pure: {running, idle, done, extra, watches, mcp} for row `s`, given what
 // /api/awaited said. `idle` is teammates waiting for a message; `extra` is
@@ -2681,6 +2752,7 @@ function taskRow(t, now, sub, running){
   const live = !t.done && t.mtime && now - t.mtime < 5;
   const why = t.kind === "tool" ? "show it in the chat: " : "show it: ";
   const status = t.idle ? `<span class=st title="waiting for a message">idle</span>`
+    : t.waiting_for_person ? `<span class="st bad" title="${esc("waiting for you: " + t.waiting_for_person.join("; "))}">asks you</span>`
     : t.done && t.status && t.status !== "completed"
     ? `<span class="st ${t.status === "failed" ? "bad" : ""}">${esc(STATUS_WORD[t.status] || t.status)}</span>` : "";
   // A subagent's own calls are not listed beneath it: opening it shows them.
@@ -2926,10 +2998,15 @@ function taskActions(t){
   if (!t) return "";
   if (t.text && (t.kind === "shell" || t.kind === "monitor")) out.push(`<button class="ghost sm" data-tvact="copy">Copy output</button>`);
   if (t.path) out.push(`<button class="ghost sm" data-tvact="path" title="${esc(t.path)}">Copy path</button>`);
+  // A Helper (2026-12-04) is the dispatcher's own child: stopped directly.
+  if (t.kind === "helper" && !t.done)
+    out.push(`<button class="ghost sm${tvArm === "hstop" ? " danger" : ""}" data-tvact="hstop" title="stop this Helper; nothing is sent to the session">${
+      tvArm === "hstop" ? "Click again to stop" : "Stop"}</button>`);
+  if (t.kind === "helper" && t.text) out.push(`<button class="ghost sm" data-tvact="copy">Copy</button>`);
   const s = current();
   if (!t.done && (t.kind === "shell" || t.kind === "monitor" || t.kind === "agent") && s && s.dispatchable)
-    out.push(`<button class="ghost sm${tvArm === "stop" ? " danger" : ""}" data-tvact="stop" title="sends the session a prompt asking it to stop this task">${
-      tvArm === "stop" ? "Click again to ask" : "Ask Claude to stop it"}</button>`);
+    out.push(`<button class="ghost sm${tvArm === "stop" ? " danger" : ""}" data-tvact="stop" title="stops this task through the session's mod, as TaskStop would; a session without it is asked to stop it instead">${
+      tvArm === "stop" ? "Click again to stop" : "Stop"}</button>`);
   return out.join("");
 }
 function drawTaskView(){
@@ -3024,9 +3101,26 @@ $("#taskview").addEventListener("click", async e => {
       catch (x) { act.textContent = "copy failed"; }
       return;
     }
+    if (what === "hstop"){
+      if (tvArm !== "hstop"){ tvArm = "hstop"; $("#tvhead").dataset.sig = ""; return drawTaskView(); }
+      tvArm = "";
+      const r = await post("/api/helper/stop", {id: t.helper, why: "stopped from the Imperatorium window"});
+      $("#say").textContent = r.ok ? "stopping the Helper" : (r.error || "not stopped");
+      $("#tvhead").dataset.sig = "";
+      return drawTaskView();
+    }
     if (what === "stop"){
       if (tvArm !== "stop"){ tvArm = "stop"; $("#tvhead").dataset.sig = ""; return drawTaskView(); }
       tvArm = "";
+      // Straight through the session's mod (TaskStop, no turn) when it can;
+      // else the session is asked (2026-12-05).
+      let direct;
+      try { direct = await post("/api/task_stop", {session_id: taskView.k, task_id: t.id}); } catch (e) { direct = {ok: false}; }
+      if (direct.ok){
+        $("#say").textContent = "stopped it";
+        $("#tvhead").dataset.sig = ""; loadProcs();
+        return drawTaskView();
+      }
       const r = await post("/api/dispatch", {session_id: taskView.k, prompt:
         `Please stop the background task ${t.id} (${t.label || t.kind}) now, with TaskStop. ` +
         `I asked for this from the Imperatorium window.`});
@@ -5589,11 +5683,72 @@ function slashKey(open, typed, names, key){
   return false;
 }
 
+// -- Relay: the Plan Card ---------------------------------------------------
+// A message that asks for one model to build and another to review ("add X
+// using opus and then review with gpt-6.2 sol") is offered as a Relay
+// (2026-12-04): the card says what would run, and nothing runs until Start.
+// Pure: worth asking the dispatcher about (it reads the sentence itself).
+const mayBeRelay = t => !/^\//.test(t) && /\bthen\b[\s\S]*\b(review|reviewed|check|checked)\b[\s\S]*\b(with|using|by|on|via)\b/i.test(t);
+// Pure: free wording worth a model's reading (the planner): a review word and
+// at least two model families named. One family ("have this reviewed by
+// gpt") is a Helper request, sent at once.
+const MODEL_FAMILIES = /\b(opus|sonnet|haiku|fable|claude|gpt|o\d|gemini|kimi|glm|deepseek|qwen|grok|minimax|mistral|llama|codestral)\b/gi;
+const needsPlanner = t => !/^\//.test(t) && /\b(review\w*|look\w* (it )?over|check\w*)\b/i.test(t) &&
+  new Set((t.match(MODEL_FAMILIES) || []).map(m => m.toLowerCase())).size >= 2;
+// Pure: the card for /api/relay/plan's answer `d`, for session `s`.
+function relayCard(d, s){
+  const r = d.relay || {};
+  const who = (x, fallback) => (x && x.label ? `<b>${esc(x.label)}</b>` : x && x.asked ? `<b>${esc(x.asked)}</b>` : fallback) +
+    (x && x.note ? ` <span class=sbmute>(${esc(x.note)})</span>` : "");
+  const body = [
+    `<p><b>Task:</b> ${esc(r.task || "")}</p>`,
+    r.planner ? `<p class=sbmute>Read by a model from your wording: check the task and the models before you start.</p>` : "",
+    r.plan ? `<p><b>Plans first:</b> ${typeof r.plan === "string" ? `<b>${esc(r.plan)}</b>` : who(r.plan, "")} - reads the code and writes the plan the builder follows</p>` : "",
+    `<p><b>Builds:</b> ${who(r.implement, `<b>${esc((s && s.model) || "this session's model")}</b>`)}` +
+      ` - in a new worktree from ${esc((s && nameOf(s)) || "this session")}'s branch, committing there</p>`,
+    `<p><b>Reviews:</b> ${(Array.isArray(r.reviewers) ? r.reviewers : []).map(x => typeof x === "string" ? `<b>${esc(x)}</b>` : who(x, "")).join(" and ")}` +
+      `${(r.reviewers || []).length > 1 ? " - in parallel; approved only when every one approves" : ""} - reads the diff, can change nothing</p>`,
+    r.recipe ? `<p><b>Recipe:</b> ${esc(r.recipe)}</p>` : "",
+    r.check ? `<p><b>Check:</b> <code>${esc(r.check)}</code> before each review</p>` : "",
+    `<p><b>Rounds:</b> up to ${esc(String(r.rounds || 2))}: review, fix, review again, until the reviewer approves</p>`,
+    `<p class=sbmute>The outcome comes back into this session and starts a turn there. The branch is in the Worktrees tab to merge, open a PR or discard.</p>`,
+  ];
+  if (d.error) body.push(`<p class=sbwarn>${esc(d.error)}</p>`);
+  const buttons = d.ok ? [["relay", "Start Relay", ""], ["send", "Send as a message instead", "ghost"], ["cancel", "Cancel", "ghost"]]
+    : [["send", "Send as a message instead", ""], ["cancel", "Cancel", "ghost"]];
+  return {body: body.join(""), buttons, foot: ""};
+}
+// Asks, and starts it if wanted: true when the message was dealt with.
+async function maybeRelay(s, text){
+  const phrased = mayBeRelay(text), free = !phrased && needsPlanner(text);
+  if (!phrased && !free) return false;
+  if (free) say("reading it as a possible Relay…", key(s));
+  let d;
+  try { d = await post("/api/relay/plan", {text, llm: free}); } catch (e) { return false; }
+  if (!d || !d.relay) return false;
+  const pick = await spawnDialog("Relay", relayCard(d, s));
+  if (pick === "cancel") return true;
+  if (pick === "send") return false;
+  const r = d.relay;
+  const body = {task: r.task, reviewers: (r.reviewers || []).map(x => ({model: x.model, provider: x.provider})),
+                rounds: r.rounds, parent: key(s), cwd: s.cwd};
+  if (r.recipe) body.recipe = r.recipe;
+  if (r.plan && r.plan.model){ body.plan = r.plan.model; body.plan_provider = r.plan.provider; }
+  if (r.check) body.check = r.check;
+  if (r.implement && r.implement.model){ body.implement = r.implement.model; body.implement_provider = r.implement.provider; }
+  let out;
+  try { out = await post("/api/relay", body); } catch (e) { out = {ok: false, error: "the dispatcher did not answer"}; }
+  if (out.ok){ clearPrompt(key(s), text); say(`Relay ${out.id} started: ${out.implement} builds, ${out.review} reviews`, key(s)); }
+  else say(out.error || "the Relay did not start", key(s));
+  return true;
+}
+
 async function send(mode){
   if (view === "fleet"){ if (mode !== "background") askFleet(); return; }
   const s = sessions.find(x => key(x) === selected);
   const text = $("#prompt").value.trim();
   if (!s || !text || busy) return;
+  if (mode !== "background" && !s.remote && await maybeRelay(s, text)) return;
   busy = true; say("sending…", key(s));
   // A background send starts another session; only this one's goes in its chat.
   const p = mode === "background" ? null : addPending(key(s), text);
@@ -6294,7 +6449,8 @@ $("#ncancel").onclick = () => openNew(false);
 $("#newbox").addEventListener("click", e => { if (e.target.id === "newbox") openNew(false); });
 
 $("#mic").onclick = dictate;
-$("#stop").onclick = () => { stopTurn(); };
+$("#stop").onclick = e => { if (e.shiftKey) stopAll(); else stopTurn(); };
+$("#stopallbtn").onclick = () => { $("#viewmenu").open = false; stopAll(); };
 let f9Held = false;
 document.addEventListener("keydown", e => {
   if (e.key !== "F9") return;

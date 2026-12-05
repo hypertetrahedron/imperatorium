@@ -37,7 +37,17 @@ const MOD_FILES: &[(&str, &str)] = &[
     ("hooks/hooks.json", include_str!("../../../mod/imperatorium/hooks/hooks.json")),
     ("hooks/register.ts", include_str!("../../../mod/imperatorium/hooks/register.ts")),
     ("tsconfig.json", include_str!("../../../mod/imperatorium/tsconfig.json")),
+    // Helpers (2026-12-04): the skill that teaches a session to use them.
+    ("skills/helpers/SKILL.md", include_str!("../../../mod/imperatorium/skills/helpers/SKILL.md")),
 ];
+
+/// The mod's `.mcp.json`: `imperatorium mcp` in every session that loads the
+/// mod, so the fleet tools and Helpers are there without `claude mcp add`.
+/// Written at install time, since it names the installed binary.
+pub fn mod_mcp_json(native: &str) -> String {
+    let v = json!({"mcpServers": {"imperatorium": {"command": native, "args": ["mcp"]}}});
+    serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
+}
 
 /// The reporting hooks and the permission hook: (event, matcher, subcommand, async).
 const EVENTS: &[(&str, Option<&str>, &str, bool)] = &[
@@ -780,7 +790,8 @@ fn install_claude_hooks(o: &Opts, c: &Choices, native: &str, say: Say) -> Result
     if c.use_mod {
         say(format!("   the mod: {}", mod_dir.display()));
         if !o.dry {
-            for (rel, body) in MOD_FILES {
+            let mcp = mod_mcp_json(native);
+            for (rel, body) in MOD_FILES.iter().copied().chain(std::iter::once((".mcp.json", mcp.as_str()))) {
                 let p = mod_dir.join(rel);
                 let _ = std::fs::create_dir_all(p.parent().unwrap());
                 if let Err(e) = std::fs::write(&p, body) {
@@ -1420,6 +1431,14 @@ mod tests {
         let mut s = Map::new();
         apply_statusline(&mut s, false, "C:/b/imperatorium.exe");
         assert!(is_our_statusline(s.get("statusLine")));
+    }
+
+    #[test]
+    fn the_mod_runs_the_mcp_server_from_the_installed_binary() {
+        let v: Value = serde_json::from_str(&mod_mcp_json(r"C:\Users\x\imperatorium.exe")).unwrap();
+        assert_eq!(v["mcpServers"]["imperatorium"]["command"], r"C:\Users\x\imperatorium.exe");
+        assert_eq!(v["mcpServers"]["imperatorium"]["args"], json!(["mcp"]));
+        assert!(MOD_FILES.iter().any(|(rel, body)| *rel == "skills/helpers/SKILL.md" && body.contains("name: helpers")));
     }
 
     #[test]

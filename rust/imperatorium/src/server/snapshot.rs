@@ -382,6 +382,13 @@ impl Shared {
             sid.clone()
         };
         row.insert("key".into(), json!(key));
+        // A running Helper's own session: the window nests it under the
+        // session that started it.
+        if !remote {
+            if let Some(h) = self.helper_of_session(&sid) {
+                row.insert("helper".into(), h);
+            }
+        }
         // The provider profile it runs on (providers.rs), for its badge and
         // the model picker; none on the login.
         if let Some(name) = self.store.as_ref().and_then(|s| s.profile(&key)).filter(|n| !n.is_empty()) {

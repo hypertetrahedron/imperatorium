@@ -69,6 +69,37 @@ fn main() {
         console(args.iter().any(|a| a == "--stubborn"));
         return;
     }
+    // `claude -p` with its prompt on stdin (a Helper, helpers.rs): the
+    // prompt is logged, and the run answers as print mode does - after
+    // FAKE_PRINT_SECONDS, if set.
+    if prog == "claude" && args.iter().any(|a| a == "-p") && args.iter().any(|a| a == "--session-id" || a == "--resume") {
+        let mut stdin = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut stdin);
+        log(serde_json::json!({"prog": prog, "args": args, "cwd": cwd, "session_env": present, "stdin": stdin,
+                               "helper": std::env::var("IMPERATORIUM_HELPER").ok()}));
+        if let Some(s) = std::env::var("FAKE_PRINT_SECONDS").ok().and_then(|s| s.parse::<f64>().ok()) {
+            std::thread::sleep(std::time::Duration::from_secs_f64(s));
+        }
+        let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+        let sid = after("--session-id").or_else(|| after("--resume")).unwrap_or_default();
+        let first = stdin.lines().next().unwrap_or("").to_string();
+        let mut answer = format!("fake answer to: {first}");
+        // A Relay's review brief: the next verdict of FAKE_VERDICTS
+        // ("CHANGES,APPROVE"; APPROVE when unset), counted in a file
+        // beside FAKE_LOG.
+        if stdin.contains("Your last line must be exactly `VERDICT:") {
+            let seq = std::env::var("FAKE_VERDICTS").unwrap_or_else(|_| "APPROVE".into());
+            let seq: Vec<&str> = seq.split(',').collect();
+            let counter = std::env::var("FAKE_LOG").map(|l| format!("{l}.verdicts")).unwrap_or_default();
+            let n = std::fs::read_to_string(&counter).ok().and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(0);
+            let _ = std::fs::write(&counter, (n + 1).to_string());
+            answer.push_str(&format!("\n1. a finding at lib.rs:1\nVERDICT: {}", seq.get(n).or(seq.last()).unwrap_or(&"APPROVE")));
+        }
+        println!("{}", serde_json::json!({"type": "result", "subtype": "success", "is_error": false,
+            "result": answer, "session_id": sid, "num_turns": 1,
+            "total_cost_usd": 0.0, "permission_denials": []}));
+        return;
+    }
     log(serde_json::json!({"prog": prog, "args": args, "cwd": cwd, "session_env": present}));
     if prog == "claude" && args.iter().any(|a| a == "--bg") {
         println!("Background session started: 1f2e3d4c");

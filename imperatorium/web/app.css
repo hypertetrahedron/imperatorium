@@ -741,6 +741,7 @@ select.tiny{background:var(--panel);color:var(--muted);border:1px solid var(--li
    in per generation, with a guide line, the tile's own padding untouched. */
 .s.fk{margin-left:calc(var(--fd,1) * 14px);box-shadow:inset 2px 0 0 var(--line)}
 .s .fork{color:var(--muted);margin-right:3px}
+.s .fork.helper{font-size:.82em;letter-spacing:.02em}
 .s .d{color:var(--ink);font-size:12px;margin-top:2px;opacity:.8;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   font-family:var(--mono)}
@@ -1049,3 +1050,13 @@ label.sw{display:flex;gap:7px;align-items:center;font-size:13px;margin:4px 0}
 #newbox .nbopts small{color:var(--muted);font-size:12px}
 #newbox #ntask{display:block;width:calc(100% - 24px);margin:8px 12px 0;box-sizing:border-box;font-family:inherit;font-size:13px;padding:6px 8px;resize:vertical;min-height:44px}
 #newbox #ntask[hidden]{display:none}
+
+/* A Helper's answer delivered into the chat (helperTurnHtml, 2026-12-04):
+   its header line, the answer folded beneath it. */
+.turn.helper-turn details.hlp>summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.turn.helper-turn details.hlp>summary::-webkit-details-marker{display:none}
+.turn.helper-turn details.hlp>summary::before{content:"\25B8";color:var(--muted)}
+.turn.helper-turn details.hlp[open]>summary::before{content:"\25BE"}
+.turn.helper-turn .who.helper{font-weight:600}
+.turn.helper-turn .ht,.turn.helper-turn .hc,.turn.helper-turn .hid{color:var(--muted)}
+.turn.helper-turn .hs.bad{color:var(--danger)}

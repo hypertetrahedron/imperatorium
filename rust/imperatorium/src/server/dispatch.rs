@@ -1136,7 +1136,7 @@ impl Shared {
     }
 
     /// The live mod of a local session, when it runs ops.
-    fn ops_mod(&self, row: &Row) -> Option<&crate::modlink::ModLink> {
+    pub(super) fn ops_mod(&self, row: &Row) -> Option<&crate::modlink::ModLink> {
         if truthy(row.get("remote")) {
             return None;
         }
@@ -1469,7 +1469,7 @@ impl Shared {
     /// status, usage, settings or /config rows through its mod, or change
     /// one /config row; waits a few seconds for the answer.
     pub(super) fn session_op(&self, p: &Map<String, Value>) -> Value {
-        const OPS: &[&str] = &["context", "status", "usage", "config", "config_set", "settings"];
+        const OPS: &[&str] = &["context", "status", "usage", "config", "config_set", "settings", "task_stop"];
         let op = p.get("op").and_then(Value::as_str).unwrap_or("");
         if !OPS.contains(&op) {
             return json!({"ok": false, "error": format!("unknown op: {op}")});

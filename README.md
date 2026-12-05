@@ -776,7 +776,9 @@ stdio MCP server over the same API, with `fleet_status`, `session_detail`,
 `conversation_tail`, `recent_events`, `spend`, `project_changes`,
 `list_watches`, and `propose_watch` / `propose_action`, which only propose.
 Text that comes from a session's transcript is handed back marked as data,
-not instructions. Register it once, for every project:
+not instructions. The Imperatorium mod brings it to every session (as
+`plugin:imperatorium:imperatorium`, with the Helper tools below). Without
+the mod, register it once, for every project:
 
 ```
 claude mcp add --scope user imperatorium -- "%LOCALAPPDATA%\Programs\imperatorium\imperatorium.exe" mcp
@@ -841,6 +843,16 @@ Code: `docs/openrouter-spike.md`.)
   repositories, headless and without your settings, hooks or mod. It spends
   the key's credit (about $0.05-0.30 a model) and runs only when asked; the
   pickers then say "tested 3/3" or what failed.
+- **Which models review well:** `imperatorium provider qualify openrouter
+  --review [MODEL...]` has each model review four small changes with the
+  Relay's own review brief:
+  - three changes plant a bug (an off-by-one, an SQL injection, a wrong
+    boundary), and one is correct;
+  - a bug counts as found when the verdict is CHANGES and the review names
+    the bug;
+  - asking for changes to the correct change is a false alarm.
+
+  The pickers and the Relay Plan Card then say "found 3/3 planted bugs".
 
 How it works: a profile is one settings file
 (`<state>/profiles/openrouter.settings.json`) that every launch path passes
@@ -867,6 +879,211 @@ hook-only listener there answers `/provider/key` for that host's token and
 nothing else, and a wrong token is logged as an event. A host without a
 tunnel cannot take a profile. Only the window starts a host's session on a
 provider: a send from anywhere else stays on the host's own login.
+
+## Helpers: another model on part of the work
+
+A session can hand part of its work to another model and get the answer
+back in its own conversation: "have this plan reviewed by gpt-6.2 sol",
+"ask gemini why this test is flaky", "get a second opinion from opus". The
+other model is a **Helper**, its own Claude Code session on its own
+provider: Claude on your login, or any model a provider profile serves.
+(Why it is built this way: `docs/research-multi-model.md`.)
+
+**Using it.** You just ask. The session uses the `helper_*` tools of
+`imperatorium mcp` and the `/helpers` skill. Both come with the
+Imperatorium mod, so `install` sets them up with nothing to register.
+
+**What the Helper gets.** The brief the session writes. Helpers see none of
+the conversation unless it is attached, so exact material can be attached
+instead of paraphrased:
+
+| Attachment | What it adds |
+|---|---|
+| `last_plan` | The plan from plan mode. |
+| `last_reply` | The previous reply. |
+| `turns:N` | The last N turns. |
+| `files:a|b` | Those files. |
+| `diff:BASE` | `git diff BASE`, uncommitted changes included. |
+| `fork` | The whole conversation: the Helper starts on a copy of it, cut at the last finished turn. For "carry this on with another model", not for an independent review. |
+
+**What it may do.** Every Helper names its permission mode, so your own
+default (bypass, say) never reaches one.
+
+| Access | What the Helper may do |
+|---|---|
+| `read` (default) | Read the repository and run read-only git. Anything else it tries is refused, not asked. |
+| `none` | Answer from the brief alone. |
+| `write` | Do work: edit files and run commands, in `acceptEdits` mode, so its permission prompts park in the window like any session's. By default it works in a new git worktree made from the asking session's branch, and commits there. Its answer names the branch, and the work shows in the Worktrees tab to merge, open a PR or discard. `where: here` puts it in the session's own folder instead, only when asked. |
+
+**Naming the model.** Models are named as people say them. "gpt-6.2 sol",
+"opus 5.5", "kimi" and `openai/gpt-6.2-sol` all work. The name is matched
+against Claude Code's own list and each provider's whole catalog. A Claude
+model runs on your login, not a provider's copy, unless asked. A name that
+fits several models is refused with the candidates. Nothing is guessed.
+
+**The answer.**
+- A session waits up to 25 minutes for it; Claude Code moves a long wait to
+  the background after two minutes.
+- If the Helper takes longer, its answer is queued into the session that
+  asked and starts a turn there by itself, framed as a Helper's answer,
+  never as you.
+- A follow-up (`helper_send`) continues the Helper's own conversation.
+- **Several Helpers can be waited on together**: `helper_wait` with `ids`
+  returns when the first finishes, or with `all` when every one has. This is
+  for asking several models the same thing and comparing, or for letting
+  two attempt a task. `GET /api/helper/wait?ids=a,b&wait=S&all=1` is the
+  same over HTTP.
+- While a writing Helper waits for you on a permission prompt, the session
+  waiting for it is told so, and can tell you.
+
+**Stopping**, as Claude Code stops subagents:
+- **Esc on the turn that waits for a Helper stops it**, as Esc stops a
+  foreground subagent. Nothing is queued afterwards.
+- **A Helper in the background keeps running and reports back**, as
+  background subagents do. That is one the session started without waiting,
+  or one whose wait Claude Code moved to the background after two minutes.
+  Stop it from its row in the tile (Stop) or with `helper_stop`.
+- **A Helper stops when the session that started it ends**, unless it was
+  started with `outlive`. `/clear` does not count as ending.
+
+**Stop All.** The View menu's Stop All… (or shift+click on Stop) stops
+everything a session has going:
+- its turn;
+- the Helpers and Relays it started;
+- every background shell, subagent, monitor and teammate, each with Claude
+  Code's own TaskStop through the session's mod, with no model turn.
+
+It asks once. It says what it stopped and what it could not, and the task
+list marks each stopped task. The tile's per-task Stop uses the same path.
+A session whose mod predates this is asked to stop the task instead. See
+`docs/research-stop-all.md`.
+
+**In the window:**
+- A session's Helpers are rows of its tile's task list (mark "help"),
+  running and recently ended. Each opens to its model, brief and answer,
+  with Stop while it runs, and "asks you" when one of its permission prompts
+  waits.
+- A Helper's own session is nested under the session that started it,
+  marked "↳ helper".
+- An answer delivered into the session after the wait shows in its chat as a
+  folded Helper Block: the model, the outcome, the cost and the title, with
+  the answer beneath.
+- Settings > Helpers turns them off and sets the limits below.
+
+**Limits** are all in Settings > Helpers (`config.json` under `helpers`). None is set by default: a
+Helper spends what the work takes, as the session that asked does.
+
+| Setting | Default | What it limits, when set |
+|---|---|---|
+| `budget_usd` | none | One Helper. It is priced from its transcript at the provider's host price and stopped past the budget. Checked every 5 seconds, so one large request can go over. A session may also give a Helper a budget when you ask it to. |
+| `max_budget_usd` | none | The most any one Helper may spend, whatever was asked. |
+| `daily_usd` | none | One session's Helpers, per day. |
+| `max_running` | none | Helpers running at once. |
+| `nesting` | false | A Helper cannot start Helpers. |
+| `enabled` | true | All Helpers. `false` turns them off. |
+
+Each Helper is kept in `helpers/<id>/` beside the state: `helper.json`, the
+briefs, the answer and the run's output. Starts and ends are events.
+
+**From the command line:**
+
+```
+imperatorium helper start --model "gpt-6.2 sol" --attach diff:main --wait 600 "Review these changes for bugs"
+imperatorium helper list
+imperatorium helper show h-1a2b3c
+imperatorium helper send h-1a2b3c "What about the migration?"
+imperatorium helper stop h-1a2b3c
+```
+
+The HTTP API:
+- `POST /api/helper`, `/api/helper/send` and `/api/helper/stop`.
+- `GET /api/helper?id=&wait=S` waits up to S seconds for the answer.
+- `GET /api/helpers?parent=` lists a session's Helpers.
+
+## Relay: build with one model, review with another
+
+A Relay runs one task through two models in a fixed loop, so nothing depends
+on a model remembering the next step:
+
+1. **Implement.** One model builds it, in a new git worktree made from the
+   session's branch, and commits there.
+2. **Check** (if given). The project's own command runs in the worktree,
+   such as `npm test`. A failure goes back to the implementer first.
+3. **Review.** Another model reads the diff since the work started, with
+   the task and the implementer's account as a claim to check. It can
+   change nothing. It ends with `VERDICT: APPROVE` or `VERDICT: CHANGES`.
+4. **Fix.** The implementer gets the findings as claims to verify, fixes the
+   real ones and says why it rejects the rest. Then the review repeats.
+
+**When it ends:**
+- It ends when the reviewer approves, or after the last round (2 by default,
+  at most 5).
+- The outcome (`approved`, `unresolved` with the last review, `failed` or
+  `stopped`) is queued into the session that started it and starts a turn
+  there, shown as a folded block.
+- The branch is in the Worktrees tab to merge, open a PR or discard.
+
+**Starting one:**
+- **From the prompt box**, in plain words: "implement the new feature as
+  described using claude opus 5.5 and then review with gpt-6.2 sol", with
+  "up to N rounds" if wanted. Instead of sending it, the window shows a Plan
+  Card: the task, which model builds and which reviews (found by name, as
+  for Helpers), the rounds, and where the work goes. It has Start Relay,
+  Send as a message instead, and Cancel. With no "using …", the session's
+  own model builds.
+- **From a session**, with the `relay_start` tool of `imperatorium mcp`.
+  The session gets the outcome in its chat when the Relay ends.
+- **From the command line:**
+
+  ```
+  imperatorium relay start --implement opus --review "gpt-6.2 sol" --rounds 2 --check "npm test" "Add CSV export to the report page"
+  imperatorium relay start --review "gpt-6.2 sol,gemini 4 neon" --recipe gpt-review "Add CSV export"
+  imperatorium relay plan "add export using opus and then review with gpt-6.2 sol"
+  imperatorium relay list | show r-1a2b3c | stop r-1a2b3c
+  ```
+
+**A plan first.** "plan it with gpt-6.2 sol, then add CSV export using opus
+and then review with gemini" adds a planning step. A read-only Helper on the
+planning model reads the code and writes the plan, and the implementer gets
+the plan attached to its brief. `--plan`, `plan` in `relay_start` and a
+recipe's `plan` do the same.
+
+**Several reviewers.** "then review with gpt-6.2 sol and gemini 4 neon" (at
+most three) reviews in parallel. It is approved only when every reviewer
+approves, and the fixer gets every review, each labelled with its reviewer.
+
+**A project's own check.** A start that names no check takes the project's
+from `config.json`: `"relay": {"checks": {"gem-trip": "npm test",
+"C:\src\api": "cargo test"}}`. The key is a project folder's name or its
+path, and a worktree takes its project's check.
+
+**Recipes.** A recipe is a named Relay in `config.json`:
+
+```json
+"relay": {"recipes": {"gpt-review": {"implement": "opus", "review": ["gpt-6.2 sol"], "rounds": 2, "check": "npm test"}}}
+```
+
+"add CSV export with recipe gpt-review" uses one, as do `--recipe gpt-review`
+and `recipe` in `relay_start`.
+
+**Free wording.** A message the fixed phrases miss but that names a review
+and two model families ("get kimi to build the export and have gpt look it
+over") is read by Haiku. It runs as Fleet's Ask does: no tools, no hooks,
+under a tenth of a cent. The Plan Card says the plan was read by a model.
+A message naming one model ("have this reviewed by gpt") is sent at once
+with no model call. `relay.planner: false` turns the planner off, and
+`relay.planner_model` picks another model.
+
+**How it runs.** The steps are Helpers, so each one is a row in the
+session's task list, with Stop. The implementer's permission prompts park
+in the window like any session's. The reviewer reads only. The same model
+cannot review its own work. The Helper limits in Settings apply to each
+step.
+
+Each Relay is kept in `relays/<id>/` beside the state: `relay.json`, each
+review and each check's output. The HTTP API is `POST /api/relay`,
+`/api/relay/plan` and `/api/relay/stop`, and `GET /api/relay?id=` and
+`/api/relays`.
 
 ## How dispatch actually works
 

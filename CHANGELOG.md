@@ -14,6 +14,57 @@ are optional.
 
 ### Added
 
+- Relay: one model builds and another reviews, in a fixed loop, until the
+  reviewer approves or the rounds run out. "implement the new feature using
+  claude opus 5.5 and then review with gpt-6.2 sol" in the prompt box
+  brings up a Plan Card with the models it found, and nothing runs until
+  Start.
+  - The implementer works in a worktree of its own and commits.
+  - An optional check (the project's tests) runs before each review.
+  - The reviewer reads the diff and gives a verdict.
+  - The implementer verifies the findings and fixes the real ones.
+  - The outcome comes back into the session that started it.
+  - Also `relay_start` in `imperatorium mcp` and `imperatorium relay`.
+  - Up to three reviewers in parallel ("review with gpt-6.2 sol and
+    gemini"). It is approved only when all of them approve.
+  - An optional planning step ("plan it with gpt, then implement X using
+    opus and then review with gemini"): its plan goes to the implementer.
+  - A project's own check command (`relay.checks`) and named recipes
+    (`relay.recipes`).
+  - Free wording ("get kimi to build it and have gpt look it over") is read
+    by Haiku, and confirmed on the card.
+- Stop All (View menu, or shift+click Stop) stops a session's turn, its
+  Helpers and Relays, and every background task with Claude Code's own
+  TaskStop through the mod, with no model turn. A task's own Stop in the
+  tile goes the same way.
+- Several Helpers can be waited on together (`helper_wait` with `ids`).
+- `imperatorium provider qualify NAME --review` scores each model as a reviewer
+  on planted bugs. The pickers and the Relay's Plan Card show "found 3/3
+  planted bugs".
+- Helpers: a session can hand part of its work to another model and get the
+  answer back. Ask for it in your own words: "have this plan reviewed by
+  gpt-6.2 sol", "ask gemini why this fails". The other model is its own
+  Claude Code session, on your login or on a provider such as OpenRouter.
+  - It gets a brief, plus exact attachments when asked: the last plan, the
+    last reply, recent turns, files, or a git diff.
+  - It reads the repository, answers from the brief alone, or does work. A
+    Helper that writes gets a git worktree of its own and commits there; its
+    permission prompts park in the window, and its branch is in the
+    Worktrees tab. `fork` starts it on a copy of the whole conversation.
+  - Esc on the turn that waits for a Helper stops it. One in the background
+    keeps going and reports back. Helpers stop when their session ends.
+  - In the window, a session's Helpers are rows of its tile's task list, and
+    a Helper's own session sits under the one that started it. Settings has
+    a Helpers section.
+  - Its answer comes back to the session that asked. If it finishes later,
+    the answer is queued into that session and starts a turn there.
+  - Optional limits, none set by default: a budget per Helper (stopped when
+    it goes over), a ceiling on any Helper's budget, a daily total per
+    session, and how many run at once.
+  - The `helper_*` tools in `imperatorium mcp`, the `/helpers` skill, and the
+    `imperatorium helper` command. The mod now brings `imperatorium mcp` to
+    every session.
+  - On by default; `helpers.enabled: false` turns it off.
 - A running session's permission mode can be changed from the window: click
   the mode on the status line, or Change mode in `/permissions`. No command
   changes a running session's mode, so the session is restarted in the new

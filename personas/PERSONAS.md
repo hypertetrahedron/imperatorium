@@ -74,6 +74,12 @@ reviews, refactors and pipelines. Sources:
 | `vera` | Vera, voice and Stream Deck | Hotkey, dictation (F9), Stream Deck keys turning orange on attention | Deferred: needs a microphone, a real hotkey and the HID device |
 | `remy` | Remy, many hosts | Five remote hosts, one flapping, sessions on each, a background start on a host | Scales `rhea` up; poll and backoff behaviour across hosts |
 
+## Set 4 (hana scripted and run 2026-12-05)
+
+| Id | Persona | Actions | Note |
+|---|---|---|---|
+| `hana` | Hana, works with other models | A Relay sentence in the prompt box (the Plan Card, Cancel), a plain message, View > Stop All… (asked, cancelled), a Helper her session starts (its row in the tile) | The stub has no print mode, so the Helper fails at once; its row and the folded Helper Block still show. All five steps passed on 2026-12-05 |
+
 ## How a persona is measured
 
 See `README.md`. In short: each step records clicks, keys, menus and

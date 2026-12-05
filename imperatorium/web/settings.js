@@ -30,6 +30,8 @@ function control(f){
       `<span class="ex" data-ex="${esc(f.name)}">Sample</span></span>`;
   if (f.type === "int" || f.type === "optint")
     return `<input type=number id="${id}" min="${f.min}" max="${f.max}" step=1 value="${esc(v)}">`;
+  if (f.type === "optnum")
+    return `<input type=number id="${id}" min="${f.min}" max="${f.max}" step=any value="${esc(v)}" placeholder="none">`;
   return `<input type=text id="${id}" value="${esc(v)}" spellcheck=false>`;
 }
 // The theme's own colour for a highlight (the CSS --hl-* custom property).
@@ -62,7 +64,7 @@ function read(f){
 function wire(f, v){
   if (LIST[f.type]) return v.split("\n").map(x => x.trim()).filter(Boolean);
   if (f.type === "int") return v === "" ? null : Number(v);
-  if (f.type === "optint") return v === "" ? null : Number(v);
+  if (f.type === "optint" || f.type === "optnum") return v === "" ? null : Number(v);
   return v;
 }
 

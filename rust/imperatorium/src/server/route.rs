@@ -188,6 +188,8 @@ impl Shared {
             "/api/remote/key",
             "/api/open_path",
             "/api/stop",
+            "/api/stop_all",
+            "/api/task_stop",
             "/api/fleet/watch",
             "/api/fleet/action",
             "/api/ask",
@@ -195,6 +197,13 @@ impl Shared {
             "/api/providers/save",
             "/api/providers/refresh",
             "/api/session/switch",
+            "/api/helper",
+            "/api/helper/stop",
+            "/api/helper/send",
+            "/api/helper/release",
+            "/api/relay",
+            "/api/relay/stop",
+            "/api/relay/plan",
         ];
         if API.contains(&path) && object.is_none() {
             return (400, Body::Json(json!({"error": "expected an object"})));
@@ -347,6 +356,36 @@ impl Shared {
                     Err(e) => json!({"ok": false, "error": e}),
                 }))
             }
+            "/api/task_stop" => {
+                // One background task, through the session's mod (stopall.rs).
+                if !from_window {
+                    return (403, Body::Json(json!({"ok": false, "error": "only the Imperatorium window"})));
+                }
+                let sid = p.get("session_id").and_then(Value::as_str).unwrap_or("");
+                let tid = p.get("task_id").and_then(Value::as_str).unwrap_or("");
+                let Some(row) = self.row(sid) else {
+                    return (200, Body::Json(json!({"ok": false, "error": "no such session"})));
+                };
+                if tid.is_empty() {
+                    return (200, Body::Json(json!({"ok": false, "error": "which task? (task_id)"})));
+                }
+                let got = self.stop_task(&row, tid);
+                self.invalidate();
+                (200, Body::Json(match got {
+                    Ok(()) => json!({"ok": true, "stopped": tid}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                }))
+            }
+            "/api/stop_all" => {
+                // Stop all (stopall.rs): only from the window, as Stop.
+                if !from_window {
+                    return (403, Body::Json(json!({"ok": false, "error": "only the Imperatorium window"})));
+                }
+                let Some(store) = &self.store else {
+                    return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
+                };
+                (200, Body::Json(self.stop_all(store, p)))
+            }
             "/api/stop" => {
                 // Esc for the session: only from the window, which a page
                 // elsewhere cannot pretend to be.
@@ -359,6 +398,30 @@ impl Shared {
                 (200, Body::Json(self.stop_turn(store, p.get("session_id"))))
             }
             "/api/fleet/watch" => (200, Body::Json(self.post_watch(p, from_window))),
+            // Helpers: any session may start one (through `imperatorium mcp`);
+            // each is capped, and none can approve anything.
+            // Relays: a fixed run of Helpers (relay.rs), started like one.
+            "/api/relay" | "/api/relay/stop" | "/api/relay/plan" => {
+                let Some(store) = &self.store else {
+                    return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
+                };
+                (200, Body::Json(match path {
+                    "/api/relay" => self.relay_start(store, p),
+                    "/api/relay/stop" => self.relay_stop(p),
+                    _ => self.relay_plan(p),
+                }))
+            }
+            "/api/helper" | "/api/helper/stop" | "/api/helper/send" | "/api/helper/release" => {
+                let Some(store) = &self.store else {
+                    return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
+                };
+                (200, Body::Json(match path {
+                    "/api/helper" => self.helper_start(store, p),
+                    "/api/helper/stop" => self.helper_stop(p),
+                    "/api/helper/release" => self.helper_release(p),
+                    _ => self.helper_send(store, p),
+                }))
+            }
             "/api/fleet/action" => {
                 let Some(store) = &self.store else {
                     return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
@@ -706,6 +769,18 @@ impl Shared {
             ("GET", "/api/matrix") => (200, Body::Json(self.api_matrix())),
             ("GET", "/api/fleet") => (200, Body::Json(self.api_fleet())),
             ("GET", "/api/fleet/book") => (200, Body::Json(self.api_book())),
+            ("GET", "/api/helper") => {
+                let wait = arg("wait").parse::<f64>().ok().filter(|w| w.is_finite()).unwrap_or(0.0);
+                (200, Body::Json(self.helper_get(&arg("id"), wait)))
+            }
+            ("GET", "/api/helpers") => (200, Body::Json(self.helper_list(&arg("parent")))),
+            ("GET", "/api/helper/wait") => {
+                let ids: Vec<String> = arg("ids").split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                let wait = arg("wait").parse::<f64>().ok().filter(|w| w.is_finite()).unwrap_or(0.0);
+                (200, Body::Json(self.helper_wait_many(&ids, wait, arg("all") == "1")))
+            }
+            ("GET", "/api/relay") => (200, Body::Json(self.relay_get(&arg("id")))),
+            ("GET", "/api/relays") => (200, Body::Json(self.relay_list())),
             ("GET", "/api/decisions") => (
                 200,
                 Body::Json(json!({"decisions": decisions(&self.state_dir(), 60)})),

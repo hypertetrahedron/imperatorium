@@ -34,14 +34,17 @@ mod alerts;
 mod conv;
 mod dispatch;
 mod fleet;
+mod helpers;
 mod hook;
 mod prefs;
 mod providers;
+mod relay;
 mod remote_setup;
 mod route;
 mod snapshot;
 mod spawn;
 mod spend;
+mod stopall;
 mod views;
 
 pub use self::conv::signature;
@@ -171,6 +174,9 @@ pub struct Shared {
     watch_mem: Mutex<crate::fleet::Memory>,
     /// Provider profiles (providers.rs): each key's credit, and what failed.
     providers_live: Mutex<providers::ProviderLive>,
+    /// Helpers: child sessions a session starts on another model
+    /// (helpers.rs), and who waits for each.
+    helpers: helpers::Helpers,
 }
 
 impl Shared {
@@ -299,6 +305,7 @@ impl Shared {
             book: Mutex::new(crate::fleet::Book::open(book_path)),
             watch_mem: Mutex::new(crate::fleet::Memory::default()),
             providers_live: Mutex::new(providers::ProviderLive::default()),
+            helpers: Default::default(),
         }
     }
 
@@ -606,12 +613,16 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
             .expect("cannot start an HTTP worker");
     }
     let (streams, parked) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let helper_waits = Arc::new(AtomicUsize::new(0));
     for request in server.incoming_requests() {
         let (method, path) = route_of(&request);
         let long = if method == "GET" && path == "/api/stream" {
             Some((&streams, MAX_STREAMS))
         } else if method == "POST" && path == "/permission/park" {
             Some((&parked, MAX_PARKED))
+        } else if method == "GET" && (path == "/api/helper" || path == "/api/helper/wait") && request.url().contains("wait=") {
+            // A caller waiting for a Helper's answer, for up to 25 minutes.
+            Some((&helper_waits, MAX_HELPER_WAITS))
         } else {
             None
         };
@@ -646,6 +657,7 @@ const QUEUED: usize = 256;
 /// permission requests (one per session asking) allowed at once.
 const MAX_STREAMS: usize = 32;
 const MAX_PARKED: usize = 64;
+const MAX_HELPER_WAITS: usize = 32;
 /// In-flight `/hook` requests on one host's tunnel listener.
 const MAX_TUNNEL_HOOKS: usize = 16;
 /// Permission requests one host may have waiting in the window at once.
