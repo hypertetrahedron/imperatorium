@@ -27,6 +27,8 @@ are optional.
   - Also `relay_start` in `imperatorium mcp` and `imperatorium relay`.
   - Up to three reviewers in parallel ("review with gpt-6.2 sol and
     gemini"). It is approved only when all of them approve.
+  - An optional planning step ("plan it with gpt, then implement X using
+    opus and then review with gemini"): its plan goes to the implementer.
   - A project's own check command (`relay.checks`) and named recipes
     (`relay.recipes`).
   - Free wording ("get kimi to build it and have gpt look it over") is read

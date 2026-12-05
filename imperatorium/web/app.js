@@ -5703,6 +5703,7 @@ function relayCard(d, s){
   const body = [
     `<p><b>Task:</b> ${esc(r.task || "")}</p>`,
     r.planner ? `<p class=sbmute>Read by a model from your wording: check the task and the models before you start.</p>` : "",
+    r.plan ? `<p><b>Plans first:</b> ${typeof r.plan === "string" ? `<b>${esc(r.plan)}</b>` : who(r.plan, "")} - reads the code and writes the plan the builder follows</p>` : "",
     `<p><b>Builds:</b> ${who(r.implement, `<b>${esc((s && s.model) || "this session's model")}</b>`)}` +
       ` - in a new worktree from ${esc((s && nameOf(s)) || "this session")}'s branch, committing there</p>`,
     `<p><b>Reviews:</b> ${(Array.isArray(r.reviewers) ? r.reviewers : []).map(x => typeof x === "string" ? `<b>${esc(x)}</b>` : who(x, "")).join(" and ")}` +
@@ -5732,6 +5733,7 @@ async function maybeRelay(s, text){
   const body = {task: r.task, reviewers: (r.reviewers || []).map(x => ({model: x.model, provider: x.provider})),
                 rounds: r.rounds, parent: key(s), cwd: s.cwd};
   if (r.recipe) body.recipe = r.recipe;
+  if (r.plan && r.plan.model){ body.plan = r.plan.model; body.plan_provider = r.plan.provider; }
   if (r.check) body.check = r.check;
   if (r.implement && r.implement.model){ body.implement = r.implement.model; body.implement_provider = r.implement.provider; }
   let out;

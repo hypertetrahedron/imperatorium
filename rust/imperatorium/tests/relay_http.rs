@@ -144,3 +144,26 @@ fn a_recipe_runs_two_reviewers_and_the_projects_own_check() {
     let text = fix["stdin"].as_str().unwrap();
     assert!(text.contains("<review from=\"Haiku (Claude)\">") && text.contains("<review from=\"Opus (Claude)\">"), "{text}");
 }
+
+/// A planner first: its plan is attached to the implementer's brief.
+#[test]
+fn a_planner_writes_the_plan_the_implementer_gets() {
+    let tmp = TempDir::new("relay-plan");
+    let p = repo(&tmp);
+    let d = rig(&tmp, "APPROVE");
+    let (_, plan) = d.post("/api/relay/plan", &json!({"text": "plan it with opus, then add a parse test using sonnet and then review with haiku"}));
+    assert_eq!((plan["ok"].as_bool(), plan["relay"]["plan"]["model"].as_str(), plan["relay"]["task"].as_str()),
+               (Some(true), Some("opus"), Some("add a parse test")), "{plan}");
+    let (_, r) = d.post("/api/relay", &json!({"task": "Add a parse test", "plan": "opus", "implement": "sonnet", "review": "haiku", "cwd": p}));
+    assert_eq!(r["ok"], true, "{r}");
+    let done = finished(&d, r["id"].as_str().unwrap());
+    assert_eq!(done["state"], "approved", "{done}");
+    let kinds: Vec<&str> = done["steps"].as_array().unwrap().iter().map(|s| s["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["plan", "implement", "review"], "{done}");
+    let runs = print_runs(&d);
+    assert_eq!(arg_after(&runs[0], "--model").as_deref(), Some("opus"));
+    assert_eq!(arg_after(&runs[0], "--permission-mode").as_deref(), Some("dontAsk"), "the planner reads only");
+    assert!(runs[0]["stdin"].as_str().unwrap().starts_with("Plan how to do this task"));
+    let brief = runs[1]["stdin"].as_str().unwrap();
+    assert!(brief.contains("<attachment name=\"the plan (Opus (Claude))\">\nfake answer to: Plan how to do this task"), "{brief}");
+}

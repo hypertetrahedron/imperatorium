@@ -1042,6 +1042,12 @@ on a model remembering the next step:
   imperatorium relay list | show r-1a2b3c | stop r-1a2b3c
   ```
 
+**A plan first.** "plan it with gpt-6.2 sol, then add CSV export using opus
+and then review with gemini" adds a planning step. A read-only Helper on the
+planning model reads the code and writes the plan, and the implementer gets
+the plan attached to its brief. `--plan`, `plan` in `relay_start` and a
+recipe's `plan` do the same.
+
 **Several reviewers.** "then review with gpt-6.2 sol and gemini 4 neon" (at
 most three) reviews in parallel. It is approved only when every reviewer
 approves, and the fixer gets every review, each labelled with its reviewer.

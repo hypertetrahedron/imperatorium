@@ -38,6 +38,8 @@ pub struct Asked {
     pub rounds: Option<u64>,
     /// A named recipe from config.json `relay.recipes` ("with recipe gpt-review").
     pub recipe: Option<String>,
+    /// A model that plans first ("plan it with gpt-6.2 sol, implement ...").
+    pub plan: Option<String>,
 }
 
 /// Reviewers at once.
@@ -69,7 +71,7 @@ pub fn parse(text: &str) -> Option<Asked> {
     let recipe_re = re(r"(?i)^(.*\S)\s+(?:with|using|via)\s+(?:the\s+)?(?:recipe\s+([A-Za-z0-9][\w-]{0,40})|([A-Za-z0-9][\w-]{0,40})\s+recipe)\s*[.!]?$");
     if let Some(c) = recipe_re.captures(text.trim()) {
         let name = c.get(2).or(c.get(3)).map(|m| m.as_str().to_string());
-        return Some(Asked { task: c[1].trim().to_string(), implement: None, review: vec![], rounds, recipe: name });
+        return Some(Asked { task: c[1].trim().to_string(), implement: None, review: vec![], rounds, recipe: name, plan: None });
     }
     // "... [and] then [have it] review [it|the changes] with/using/by MODEL" at the end.
     let review_re = re(
@@ -80,13 +82,19 @@ pub fn parse(text: &str) -> Option<Asked> {
     if review.is_empty() || head.is_empty() {
         return None;
     }
+    // A planner first: "plan it with MODEL, then implement X ...".
+    let plan_re = re(r"(?is)^(?:first\s+)?(?:plan|design)(?:\s+(?:it|this|that|the\s+work))?\s+(?:with|using|on|via|by)\s+([^,;]+?)\s*[,;]\s*(?:then\s+|and\s+)?(\S.*)$");
+    let (plan, head) = match plan_re.captures(&head) {
+        Some(m) if looks_like_model(&m[1]) => (Some(m[1].trim().to_string()), m[2].trim().to_string()),
+        _ => (None, head),
+    };
     // The implementer: "... using/with/on MODEL" closing what is left.
     let impl_re = re(r"(?is)^(.*\S)\s+(?:using|with|on|via)\s+([A-Za-z][\w.\-/: ]{1,60})$");
     let (task, implement) = match impl_re.captures(&head) {
         Some(m) if looks_like_model(&m[2]) => (m[1].trim().to_string(), Some(m[2].trim().to_string())),
         _ => (head.clone(), None),
     };
-    Some(Asked { task, implement, review, rounds, recipe: None })
+    Some(Asked { task, implement, review, rounds, recipe: None, plan })
 }
 
 /// "claude opus 5.5", "gpt-6.2 sol", "kimi" - not "the existing parser".
@@ -104,6 +112,16 @@ pub fn rounds_of(asked: Option<u64>) -> u64 {
 }
 
 // -- the briefs ---------------------------------------------------------------------
+
+/// The planner's brief: a plan, no code.
+pub fn plan_brief(task: &str) -> String {
+    format!(
+        "Plan how to do this task in this repository:\n\n<task>\n{task}\n</task>\n\n\
+         Read the code you need. Answer with a numbered implementation plan: the files to change and what changes \
+         in each, the order, the tests to add or run, and the risks. Do not write the code. Another model will \
+         implement your plan, so make it specific to this repository."
+    )
+}
 
 pub fn implement_brief(task: &str) -> String {
     format!(
@@ -223,7 +241,8 @@ pub fn is_final(state: &str) -> bool {
 
 /// The plan as the window's Plan Card shows it.
 pub fn plan_json(a: &Asked) -> Value {
-    json!({"task": a.task, "implement": a.implement, "reviewers": a.review, "rounds": rounds_of(a.rounds), "recipe": a.recipe})
+    json!({"task": a.task, "implement": a.implement, "reviewers": a.review, "rounds": rounds_of(a.rounds), "recipe": a.recipe,
+           "plan": a.plan})
 }
 
 // -- the planner: free wording the phrases above miss --------------------------------
@@ -270,6 +289,7 @@ pub fn from_planner(result: &Value) -> Option<Asked> {
         review: reviewers,
         rounds: v["rounds"].as_u64(),
         recipe: None,
+        plan: None,
     })
 }
 
@@ -311,7 +331,12 @@ mod tests {
             review: vec!["gpt-6.2 sol".into()],
             rounds: None,
             recipe: None,
+            plan: None,
         });
+        let p = parse("plan it with gpt-6.2 sol, then implement the CSV export using opus and then review with gemini").unwrap();
+        assert_eq!((p.plan.as_deref(), p.task.as_str(), p.implement.as_deref(), p.review.clone()),
+                   (Some("gpt-6.2 sol"), "implement the CSV export", Some("opus"), vec!["gemini".to_string()]));
+        assert_eq!(parse("plan the migration carefully, then review with kimi").unwrap().plan, None, "plan the migration is the task");
         let b = parse("Add CSV export with opus, then have it reviewed by gemini 4 neon, up to 3 rounds.").unwrap();
         assert_eq!((b.task.as_str(), b.implement.as_deref(), b.review.clone(), b.rounds), ("Add CSV export", Some("opus"), vec!["gemini 4 neon".to_string()], Some(3)));
         let c = parse("fix the flaky test then review the changes using kimi").unwrap();
@@ -355,7 +380,7 @@ mod tests {
         let r = json!({"structured_output": {"is_relay": true, "task": "build the export", "implement": "kimi",
                                              "reviewers": ["gpt", " "], "rounds": null}});
         assert_eq!(from_planner(&r), Some(Asked { task: "build the export".into(), implement: Some("kimi".into()),
-                                                  review: vec!["gpt".into()], rounds: None, recipe: None }));
+                                                  review: vec!["gpt".into()], rounds: None, recipe: None, plan: None }));
         let text = json!({"result": "Here: {\"is_relay\": true, \"task\": \"t\", \"implement\": null, \"reviewers\": [\"glm\"], \"rounds\": 2}"});
         assert_eq!(from_planner(&text).unwrap().rounds, Some(2));
         assert_eq!(from_planner(&json!({"structured_output": {"is_relay": false, "task": "x", "reviewers": ["a"]}})), None);

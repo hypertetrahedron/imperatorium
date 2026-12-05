@@ -116,6 +116,7 @@ fn tools() -> Value {
              "review": {"type": "string", "description": "The reviewing model as the person named it - or up to three, reviewing in parallel: 'gpt-6.2 sol and gemini 4 neon' (approved only when every one approves)"},
              "recipe": {"type": "string", "description": "A named recipe from the person's config (relay.recipes) that supplies the models, rounds and check"},
              "implement": {"type": "string", "description": "The implementing model (default: this session's own)"},
+             "plan": {"type": "string", "description": "A model that plans first: it reads the code and writes the plan the implementer follows (optional)"},
              "rounds": {"type": "integer", "description": "Review rounds at most, 1-5 (default 2)"},
              "check": {"type": "string", "description": "A command that checks the work, e.g. `cargo test` or `npm test` (run in the worktree). Leave out to use the project's own (config relay.checks), if it has one"}},
            "required": ["task"]}},

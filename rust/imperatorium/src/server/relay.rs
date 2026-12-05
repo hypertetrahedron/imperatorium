@@ -146,6 +146,7 @@ impl Shared {
             match self.relay_recipe(&name) {
                 Ok(r) => {
                     a.implement = a.implement.or(r.get("implement").and_then(Value::as_str).map(str::to_string));
+                    a.plan = a.plan.or(r.get("plan").and_then(Value::as_str).map(str::to_string));
                     a.review = match r.get("review") {
                         Some(Value::String(one)) => rl::split_reviewers(one),
                         Some(Value::Array(many)) => many.iter().filter_map(Value::as_str).map(str::to_string).take(rl::MAX_REVIEWERS).collect(),
@@ -177,6 +178,12 @@ impl Shared {
             match found(self, &m) {
                 Ok(v) => plan["implement"] = v,
                 Err(e) => errors.push(e),
+            }
+        }
+        if let Some(m) = a.plan.clone() {
+            match found(self, &m) {
+                Ok(v) => plan["plan"] = v,
+                Err(e) => errors.push(format!("plan: {e}")),
             }
         }
         let mut reviewers = Vec::new();
@@ -256,6 +263,14 @@ impl Shared {
             }
         }
         let review_label = reviewers.iter().map(|c| c.label.clone()).collect::<Vec<_>>().join(" + ");
+        // A planner first, if asked (or the recipe's).
+        let planner = match text("plan").or(from_recipe("plan")) {
+            Some(m) => match self.relay_model(&m, text("plan_provider").as_deref()) {
+                Ok(c) => Some(c),
+                Err(e) => return fail(format!("plan: {e}")),
+            },
+            None => None,
+        };
         let rounds = rl::rounds_of(p.get("rounds").or(recipe.get("rounds"))
             .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))));
         let check = text("check").or(from_recipe("check"));
@@ -269,6 +284,9 @@ impl Shared {
             ("review_provider", json!(review.provider)), ("review_label", json!(review_label)),
             ("reviewers", json!(reviewers.iter().map(|c| json!({"model": c.model, "provider": c.provider, "label": c.label})).collect::<Vec<_>>())),
             ("check", json!(check)), ("recipe", json!(text("recipe"))), ("started_at", json!(Self::now())), ("steps", json!([])),
+            ("plan_model", json!(planner.as_ref().map(|c| c.model.clone()))),
+            ("plan_provider", json!(planner.as_ref().and_then(|c| c.provider.clone()))),
+            ("plan_label", json!(planner.as_ref().map(|c| c.label.clone()))),
         ] {
             rec.insert(k.into(), v);
         }
@@ -392,10 +410,41 @@ impl Shared {
                 other => Some(("failed".into(), Some(format!("its {what} {}: {}", other.unwrap_or("ended"), s(h, "error").unwrap_or("no answer"))))),
             }
         };
+        // 0. A plan first, if asked: a read-only Helper on its own model.
+        let mut plan_text: Option<String> = None;
+        if let Some(pm) = s(&rec, "plan_model") {
+            let mut body = Map::new();
+            for (k, v) in [("model", json!(pm)), ("provider", rec.get("plan_provider").cloned().unwrap_or(Value::Null)),
+                           ("brief", json!(rl::plan_brief(&task))), ("access", json!("read")),
+                           ("title", json!(format!("Relay {id}: plan")))] {
+                body.insert(k.into(), v);
+            }
+            if body["provider"].is_null() {
+                body.insert("provider".into(), json!("claude"));
+            }
+            let planner = match self.relay_helper(store, id, body) {
+                Ok(h) => h,
+                Err(e) => return ("failed".into(), Some(format!("the planner did not start: {e}"))),
+            };
+            let p = self.relay_wait(id, &planner);
+            self.relay_step(id, json!({"kind": "plan", "helper": planner, "state": p.get("state"), "at": Self::now()}));
+            if let Some(e) = stopped(self).or_else(|| ended(&p, "planner")) {
+                return e;
+            }
+            plan_text = s(&p, "answer").map(str::to_string);
+            if let Some(t) = &plan_text {
+                let _ = std::fs::write(self.relays_dir().join(id).join("plan.md"), t);
+            }
+        }
         // 1. Implement, in a worktree of its own.
+        let implement_text = match &plan_text {
+            Some(pt) => crate::helpers::compose_brief(&rl::implement_brief(&task),
+                &[(format!("the plan ({})", s(&rec, "plan_label").unwrap_or("another model")), pt.clone())]),
+            None => rl::implement_brief(&task),
+        };
         let mut body = Map::new();
         for (k, v) in [("model", json!(rec["implement_model"])), ("provider", rec["implement_provider"].clone()),
-                       ("brief", json!(rl::implement_brief(&task))), ("access", json!("write")), ("where", json!("worktree")),
+                       ("brief", json!(implement_text)), ("access", json!("write")), ("where", json!("worktree")),
                        ("title", json!(format!("Relay {id}: implement")))] {
             body.insert(k.into(), v);
         }

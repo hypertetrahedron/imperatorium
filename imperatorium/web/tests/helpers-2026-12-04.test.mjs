@@ -108,6 +108,8 @@ describe("The Relay Plan Card", () => {
     const two = runCard(`relayCard(${j({...ok, relay: {...ok.relay, check: "npm test", reviewers: [...ok.relay.reviewers, {model: "g", label: "Gemini 4 Neon (OpenRouter)"}]}})}, {name: "x"})`);
     assert.match(two.body, /GPT-6.2 Sol \(OpenRouter\)<\/b> and <b>Gemini 4 Neon \(OpenRouter\)<\/b> - in parallel; approved only when every one approves/);
     assert.match(two.body, /<b>Check:<\/b> <code>npm test<\/code>/);
+    const planned = runCard(`relayCard(${j({...ok, relay: {...ok.relay, plan: {model: "g", label: "GLM 5.4 (OpenRouter)"}}})}, {name: "x"})`);
+    assert.match(planned.body, /<b>Plans first:<\/b> <b>GLM 5.4 \(OpenRouter\)<\/b>/);
     const noted = runCard(`relayCard(${j({...ok, relay: {...ok.relay, reviewers: [{...ok.relay.reviewers[0], note: "found 3/3 planted bugs"}]}})}, {name: "x"})`);
     assert.match(noted.body, /GPT-6.2 Sol \(OpenRouter\)<\/b> <span class=sbmute>\(found 3\/3 planted bugs\)<\/span>/);
     const bad = runCard(`relayCard(${j({ok: false, error: "no model called \"gpt-9\"", relay: {...ok.relay, reviewers: ["gpt-9"]}})}, {name: "x"})`);
