@@ -19,7 +19,7 @@ const PRIVATE: &[&str] = &["stop_requested"];
 
 #[derive(Default)]
 pub(super) struct Book {
-    recs: indexmap::IndexMap<String, Map<String, Value>>,
+    pub(super) recs: indexmap::IndexMap<String, Map<String, Value>>,
     /// Callers blocked in a wait, per Helper: when one finishes with a
     /// caller waiting, that caller takes the answer and nothing is queued.
     waiters: HashMap<String, usize>,
@@ -33,6 +33,9 @@ pub(super) struct Book {
 pub(super) struct Helpers {
     book: Mutex<Book>,
     changed: std::sync::Condvar,
+    /// Relays (relay.rs): id -> record, the newest last.
+    pub(super) relays: Mutex<indexmap::IndexMap<String, Map<String, Value>>>,
+    pub(super) relays_loaded: std::sync::atomic::AtomicBool,
 }
 
 fn s<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
@@ -64,13 +67,13 @@ impl Shared {
 
     /// On unless config.json says `helpers.enabled: false` (user decision,
     /// 2026-12-04).
-    fn helpers_enabled(&self) -> bool {
+    pub(super) fn helpers_enabled(&self) -> bool {
         get(&self.config(), "helpers.enabled").and_then(Value::as_bool).unwrap_or(true)
     }
 
     /// The book, read from disk the first time: Helpers that were running
     /// when the dispatcher stopped are failed, since nothing watches them.
-    fn helper_book(&self) -> std::sync::MutexGuard<'_, Book> {
+    pub(super) fn helper_book(&self) -> std::sync::MutexGuard<'_, Book> {
         let mut b = self.helpers.book.lk();
         if !b.loaded {
             b.loaded = true;
@@ -113,7 +116,7 @@ impl Shared {
 
     /// Every model a Helper can run on: the login's, and each enabled
     /// profile's whole cached list (not only the models picked in Settings).
-    fn helper_candidates(&self) -> Vec<Candidate> {
+    pub(super) fn helper_candidates(&self) -> Vec<Candidate> {
         let mut all = hp::login_candidates(self.catalog.get().as_ref());
         if all.is_empty() {
             all = hp::login_fallback();
@@ -129,7 +132,7 @@ impl Shared {
 
     /// The session that asked: by its process (stable across /clear), else
     /// by its session id.
-    fn helper_parent(&self, p: &Map<String, Value>) -> Option<Row> {
+    pub(super) fn helper_parent(&self, p: &Map<String, Value>) -> Option<Row> {
         let rows = self.sessions(2.0);
         let num = |v: &Value| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()));
         // The MCP server's own ancestors (nearest first): one of them is
@@ -435,6 +438,10 @@ impl Shared {
             rec.insert("fork_from".into(), json!(from));
             rec.insert("fork_cut".into(), json!(cut));
         }
+        if let Some(relay) = p.get("relay").and_then(Value::as_str).filter(|r| crate::relay::valid_id(r)) {
+            rec.insert("relay".into(), json!(relay));
+            rec.insert("quiet".into(), json!(true));
+        }
         if p.get("outlive").and_then(Value::as_bool) == Some(true) {
             rec.insert("outlive".into(), json!(true));
         }
@@ -644,6 +651,10 @@ impl Shared {
                 false
             } else if waiting {
                 r.insert("delivered".into(), json!("tool"));
+                false
+            } else if truthy(r.get("quiet")) {
+                // A Relay's Helper: the Relay takes its answer.
+                r.insert("delivered".into(), json!("relay"));
                 false
             } else if s(r, "parent").is_some() {
                 r.insert("delivered".into(), json!("queued"));

@@ -1,6 +1,6 @@
 # Research: one task, several models
 
-> **Status 2026-12-04:** phases 0-2 are built on branch `helpers` and checked through a sandbox dispatcher: read-only and writing Helpers, `fork`, the window and Settings; see [helpers-spike.md](helpers-spike.md). Remote hosts are deferred (ROADMAP.md). Limits are off unless set, and Esc stops a Helper the turn waits on (user decisions). Not deployed yet.
+> **Status 2026-12-04:** phases 0-3 (Helpers and the Relay) are built on branch `helpers` and checked through a sandbox dispatcher: read-only and writing Helpers, `fork`, the window and Settings; see [helpers-spike.md](helpers-spike.md). Remote hosts are deferred (ROADMAP.md). Limits are off unless set, and Esc stops a Helper the turn waits on (user decisions). Not deployed yet.
 
 2026-12-04. This answers a request from users of the OpenRouter feature: a task should be able to use more than one model. Two example requests:
 

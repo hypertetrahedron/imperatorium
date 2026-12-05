@@ -177,7 +177,14 @@ fn pick(found: Vec<&Candidate>) -> Resolved {
     // One model the login and a provider both serve: the login.
     let login: Vec<&Candidate> = found.iter().copied().filter(|c| c.provider.is_none()).collect();
     let found = if !login.is_empty() && login.len() < found.len() {
-        let login_keys: Vec<Vec<String>> = login.iter().map(|c| key(&words(&c.model))).collect();
+        // The login's models by every name they go by: Claude Code lists
+        // `opus` as "Opus 5.5", which is OpenRouter's anthropic/claude-opus-5.5.
+        let login_keys: Vec<Vec<String>> = login
+            .iter()
+            .flat_map(|c| std::iter::once(&c.model).chain(c.names.iter()))
+            .map(|n| key(&words(n)))
+            .filter(|k| !k.is_empty())
+            .collect();
         let rest_same = found
             .iter()
             .filter(|c| c.provider.is_some())
@@ -669,6 +676,25 @@ mod tests {
         assert_eq!(one("opus", None).model, "opus");
         assert_eq!(one("kimi", None).model, "moonshotai/kimi-k2.7-code");
         assert_eq!(one("gemini", None).model, "google/gemini-4-neon");
+    }
+
+    #[test]
+    fn the_login_wins_when_its_display_name_is_the_providers_model() {
+        // Claude Code 2.1.336's catalog: `opus` shown as "Opus 5.5", with no
+        // resolved id; OpenRouter serves anthropic/claude-opus-5.5.
+        let catalog = json!({"models": [{"value": "opus", "displayName": "Opus 5.5"},
+                                         {"value": "claude-opus-5", "displayName": "Opus 5"}]});
+        let mut all = login_candidates(Some(&catalog));
+        all.extend(profile_candidates("openrouter", "OpenRouter",
+            &[("anthropic/claude-opus-5.5".to_string(), "Anthropic: Claude Opus 5.5".to_string())], &[]));
+        match resolve("claude opus 5.5", None, &all) {
+            Resolved::One(c) => assert_eq!((c.model.as_str(), c.provider), ("opus", None)),
+            other => panic!("{other:?}"),
+        }
+        match resolve("claude opus 5.5", Some("openrouter"), &all) {
+            Resolved::One(c) => assert_eq!(c.model, "anthropic/claude-opus-5.5"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

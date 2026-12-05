@@ -63,6 +63,7 @@ mod prs;
 mod pyish;
 mod qualify;
 mod registry;
+mod relay;
 mod release;
 mod remote;
 mod remote_cli;

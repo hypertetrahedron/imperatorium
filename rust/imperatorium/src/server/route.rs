@@ -199,6 +199,9 @@ impl Shared {
             "/api/helper/stop",
             "/api/helper/send",
             "/api/helper/release",
+            "/api/relay",
+            "/api/relay/stop",
+            "/api/relay/plan",
         ];
         if API.contains(&path) && object.is_none() {
             return (400, Body::Json(json!({"error": "expected an object"})));
@@ -365,6 +368,17 @@ impl Shared {
             "/api/fleet/watch" => (200, Body::Json(self.post_watch(p, from_window))),
             // Helpers: any session may start one (through `imperatorium mcp`);
             // each is capped, and none can approve anything.
+            // Relays: a fixed run of Helpers (relay.rs), started like one.
+            "/api/relay" | "/api/relay/stop" | "/api/relay/plan" => {
+                let Some(store) = &self.store else {
+                    return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
+                };
+                (200, Body::Json(match path {
+                    "/api/relay" => self.relay_start(store, p),
+                    "/api/relay/stop" => self.relay_stop(p),
+                    _ => self.relay_plan(p),
+                }))
+            }
             "/api/helper" | "/api/helper/stop" | "/api/helper/send" | "/api/helper/release" => {
                 let Some(store) = &self.store else {
                     return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
@@ -728,6 +742,8 @@ impl Shared {
                 (200, Body::Json(self.helper_get(&arg("id"), wait)))
             }
             ("GET", "/api/helpers") => (200, Body::Json(self.helper_list(&arg("parent")))),
+            ("GET", "/api/relay") => (200, Body::Json(self.relay_get(&arg("id")))),
+            ("GET", "/api/relays") => (200, Body::Json(self.relay_list())),
             ("GET", "/api/decisions") => (
                 200,
                 Body::Json(json!({"decisions": decisions(&self.state_dir(), 60)})),

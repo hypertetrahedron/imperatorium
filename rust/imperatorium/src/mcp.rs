@@ -107,6 +107,19 @@ fn tools() -> Value {
         {"name": "helper_stop",
          "description": "Stop a Helper that is still working.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+        {"name": "relay_start",
+         "description": "Start a Relay: Imperatorium runs a task through several models in a fixed loop, in a new git worktree made from this branch - one model implements and commits, the project's check runs (if given), another model reviews the diff, the implementer fixes what the reviewer found, and the review repeats, for up to `rounds` rounds (default 2) or until the reviewer approves. Use it when the person asks for that whole cycle, e.g. 'implement X using opus and then review with gpt-6.2 sol'. It runs in the background: this call returns at once, and the outcome (approved, unresolved with the last review, failed or stopped, with the branch) is delivered into this session when it ends. The implementer defaults to this session's own model. Write `task` as a complete brief: the implementer sees nothing of this conversation.",
+         "inputSchema": {"type": "object", "properties": {
+             "task": {"type": "string", "description": "What to build, complete in itself"},
+             "review": {"type": "string", "description": "The reviewing model, as the person named it"},
+             "implement": {"type": "string", "description": "The implementing model (default: this session's own)"},
+             "rounds": {"type": "integer", "description": "Review rounds at most, 1-5 (default 2)"},
+             "check": {"type": "string", "description": "A command that checks the work, e.g. `cargo test` or `npm test` (run in the worktree)"}},
+           "required": ["task", "review"]}},
+        {"name": "relay_result",
+         "description": "Where a Relay stands: its round, its steps, and once it ends its outcome and the reviewer's last word.",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+         "annotations": {"readOnlyHint": true}},
         {"name": "helper_list",
          "description": "The Helpers this session started: model, state, cost, what each was asked.",
          "inputSchema": {"type": "object", "properties": {}},
@@ -363,6 +376,31 @@ fn call(name: &str, a: &Map<String, Value>) -> Out {
             helper_then_wait(sent, wait_of(a, "wait"))
         }
         "helper_stop" => post("/api/helper/stop", json!({"id": arg(a, "id")})),
+        "relay_start" => {
+            let mut body = a.clone();
+            for (k, v) in [("parent", env("CLAUDE_CODE_SESSION_ID")), ("depth", env("IMPERATORIUM_HELPER_DEPTH")),
+                           ("fallback_cwd", std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()))] {
+                if let Some(v) = v {
+                    body.insert(k.into(), json!(v));
+                }
+            }
+            body.insert("parent_pids".into(), json!(ancestors()));
+            let got = post("/api/relay", Value::Object(body))?;
+            if got.get("ok") == Some(&json!(true)) {
+                return Ok(json!({"id": got["id"], "implement": got["implement"], "review": got["review"], "rounds": got["rounds"],
+                    "note": "The Relay runs in the background. Its outcome is delivered into this session when it ends; relay_result shows where it stands."}));
+            }
+            Ok(got)
+        }
+        "relay_result" => {
+            let mut r = get(&format!("/api/relay?id={}", quote(arg(a, "id"))))?;
+            if let Some(o) = r.as_object_mut() {
+                if o.contains_key("last_review") {
+                    o.insert("note".into(), json!(DATA_NOTE));
+                }
+            }
+            Ok(r)
+        }
         "helper_list" => {
             let me = env("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
             get(&format!("/api/helpers?parent={}", quote(&me)))

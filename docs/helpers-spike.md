@@ -52,3 +52,22 @@
 | Esc | `notifications/cancelled` for a waiting call stops its Helper (`tests/helpers_http.rs`, against the real `imperatorium mcp`). **Checked live, 2026-12-04:** a background session called `helper_start` (Haiku, a slow count) through a test copy of the mod's MCP server and waited. Its turn was then interrupted through the sandbox's Stop, which goes through the mod, as the window's does. Claude Code cancelled the call, and the Helper stopped after 18 s: `stopped_because: the turn waiting for it was interrupted`, nothing queued. The mod's interrupt is Claude Code's own, as Esc's is; the key itself was not pressed, since a background session has no terminal. |
 
 Spend for phase 2: about $0.30.
+
+## Phase 3: the Relay, run through the sandbox dispatcher (2026-12-04)
+
+- **The sentence.** "implement the new feature as described using claude opus 5.5 and then review with gpt-6.2 sol" read as task / Opus 5.5 on the login / GPT-6.2 Sol on OpenRouter / 2 rounds.
+  - This found a resolver bug: Claude Code's catalog lists `opus` as "Opus 5.5" with no resolved id, so OpenRouter's `anthropic/claude-opus-5.5` tied with it.
+  - The login now wins when one of its display names is the provider's model.
+- **A real Relay:** Haiku implements `median()` with tests, GPT-6.2 Sol reviews, the check is `python test_median.py`, at most 2 rounds.
+
+| Step | Result |
+|---|---|
+| Implement | Haiku wrote `median()` and `test_median.py` and committed (`1e31a93`). |
+| Check 1 | Passed. |
+| Review 1 | Changes: the sum of two large finite floats overflows to infinity. |
+| Fix | Haiku halved before adding, added regression tests, and committed (`a2a40d8` and two more). |
+| Check 2 | Passed. |
+| Review 2 | Approved: "The earlier overflow finding is fixed … VERDICT: APPROVE". |
+
+- **Outcome:** approved after 2 rounds, $0.19 for every step.
+- **Permission prompts:** seven (heredoc writes, `sed`, `python`, `git commit`) parked and were answered through the sandbox's `/api/decide`, as the window would.

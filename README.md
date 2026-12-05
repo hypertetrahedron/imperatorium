@@ -973,6 +973,58 @@ The HTTP API:
 - `GET /api/helper?id=&wait=S` waits up to S seconds for the answer.
 - `GET /api/helpers?parent=` lists a session's Helpers.
 
+## Relay: build with one model, review with another
+
+A Relay runs one task through two models in a fixed loop, so nothing depends
+on a model remembering the next step:
+
+1. **Implement.** One model builds it, in a new git worktree made from the
+   session's branch, and commits there.
+2. **Check** (if given). The project's own command runs in the worktree,
+   such as `npm test`. A failure goes back to the implementer first.
+3. **Review.** Another model reads the diff since the work started, with
+   the task and the implementer's account as a claim to check. It can
+   change nothing. It ends with `VERDICT: APPROVE` or `VERDICT: CHANGES`.
+4. **Fix.** The implementer gets the findings as claims to verify, fixes the
+   real ones and says why it rejects the rest. Then the review repeats.
+
+**When it ends:**
+- It ends when the reviewer approves, or after the last round (2 by default,
+  at most 5).
+- The outcome (`approved`, `unresolved` with the last review, `failed` or
+  `stopped`) is queued into the session that started it and starts a turn
+  there, shown as a folded block.
+- The branch is in the Worktrees tab to merge, open a PR or discard.
+
+**Starting one:**
+- **From the prompt box**, in plain words: "implement the new feature as
+  described using claude opus 5.5 and then review with gpt-6.2 sol", with
+  "up to N rounds" if wanted. Instead of sending it, the window shows a Plan
+  Card: the task, which model builds and which reviews (found by name, as
+  for Helpers), the rounds, and where the work goes. It has Start Relay,
+  Send as a message instead, and Cancel. With no "using …", the session's
+  own model builds.
+- **From a session**, with the `relay_start` tool of `imperatorium mcp`.
+  The session gets the outcome in its chat when the Relay ends.
+- **From the command line:**
+
+  ```
+  imperatorium relay start --implement opus --review "gpt-6.2 sol" --rounds 2 --check "npm test" "Add CSV export to the report page"
+  imperatorium relay plan "add export using opus and then review with gpt-6.2 sol"
+  imperatorium relay list | show r-1a2b3c | stop r-1a2b3c
+  ```
+
+**How it runs.** The steps are Helpers, so each one is a row in the
+session's task list, with Stop. The implementer's permission prompts park
+in the window like any session's. The reviewer reads only. The same model
+cannot review its own work. The Helper limits in Settings apply to each
+step.
+
+Each Relay is kept in `relays/<id>/` beside the state: `relay.json`, each
+review and each check's output. The HTTP API is `POST /api/relay`,
+`/api/relay/plan` and `/api/relay/stop`, and `GET /api/relay?id=` and
+`/api/relays`.
+
 ## How dispatch actually works
 
 With the mod installed, the next paragraphs describe the fallback: sessions

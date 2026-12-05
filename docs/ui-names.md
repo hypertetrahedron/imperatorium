@@ -145,8 +145,8 @@ the Chat Matrix; everything else is filled in by the script).
       calls and results, collapsed to one line (count, tools, failures);
       its blocks inside in `.gb`
     - Compaction Marker `details.compact`
-    - Helper Block `.turn.helper-turn` (2026-12-04): a Helper's answer delivered
-      into the session, folded (`details.hlp`) under its header: Helper, the
+    - Helper Block `.turn.helper-turn` (2026-12-04): a Helper's answer, or a
+      Relay's outcome (`Relay` in place of `Helper`), delivered into the session, folded (`details.hlp`) under its header: Helper, the
       model, the title (`.ht`), the outcome (`.hs`, `.bad` unless done), the
       cost (`.hc`) and the Helper's id (`.hid`)
     - Path `.pth`: a click opens the Path Menu (below)
@@ -251,6 +251,12 @@ worktree, or when there is something to warn about - Check Text `#sbbody`
 (with a Warning `.sbwarn`), Check Buttons `#sbbar` (`[data-sb]`: Create
 worktree, Use the same folder, Copy changes and continue, Start without
 context, Cancel), Check Footer `#sbfoot`
+
+The same box is the **Relay Plan Card** (2026-12-04, titled Relay): what a
+message asking for a build-and-review cycle would start (Task, Builds,
+Reviews, Rounds, and where the work goes), a Warning when a model was not
+found, and Start Relay, Send as a message instead, Cancel (`[data-sb]`
+relay, send, cancel)
 
 ## Chat Matrix window
 

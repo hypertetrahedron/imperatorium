@@ -38,6 +38,7 @@ mod helpers;
 mod hook;
 mod prefs;
 mod providers;
+mod relay;
 mod remote_setup;
 mod route;
 mod snapshot;

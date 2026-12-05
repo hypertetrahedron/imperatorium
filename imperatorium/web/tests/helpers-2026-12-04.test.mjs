@@ -64,6 +64,9 @@ describe("A Helper's answer in the chat", () => {
     const viaMod = turn("[Delivered by Imperatorium, the session dispatcher on this machine - there is no sending session behind it.]\n\n" + t.blocks[0].text);
     assert.equal(runFold(`helperHead(${j(viaMod)})`).id, "h-0a1b2c", "after the delivery note");
     assert.equal(runFold(`helperHead(${j(turn("have this plan reviewed by gpt"))})`), null);
+    const relay = turn("[Imperatorium Relay r-0a1b2c · approved · 2 rounds · $0.40]\nTask: add export");
+    assert.deepEqual(runFold(`helperHead(${j(relay)})`), {kind: "Relay", id: "r-0a1b2c", label: "", state: "approved", title: "2 rounds", cost: "$0.40"});
+    assert.match(runFold(`helperTurnHtml({}, helperHead(${j(relay)}), "", 1, false)`), /class="who helper">Relay<\/span>[\s\S]*class="hs">approved/);
     assert.equal(runFold(`helperHead(${j({...t, speaker: "claude"})})`), null, "only a delivered prompt");
   });
   it("is folded, with the header in view", () => {
@@ -72,5 +75,33 @@ describe("A Helper's answer in the chat", () => {
     assert.match(html, /<b>Kimi &lt;K2><\/b>/);
     assert.match(html, /class="hs bad">over_budget/);
     assert.match(html, /<\/summary><p>body<\/p><\/details>/);
+  });
+});
+
+describe("The Relay Plan Card", () => {
+  const CARD = between(SCRIPT, "const mayBeRelay =", "\n// Asks, and starts it if wanted");
+  const runCard = expr => evalJson(cat("const esc = x => String(x).replace(/</g, '&lt;');\nconst nameOf = s => s.name;\n", CARD,
+    "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+  it("asks the dispatcher only about a sentence that may be a Relay", () => {
+    assert.deepEqual(runCard(`[
+      mayBeRelay("implement the new feature using claude opus 5.5 and then review with gpt-6.2 sol"),
+      mayBeRelay("add tests, then have it reviewed by kimi"),
+      mayBeRelay("fix the bug"), mayBeRelay("review this with care"), mayBeRelay("/review then with x")]`),
+      [true, true, false, false, false]);
+  });
+  it("says what would run, and offers Start only when both models were found", () => {
+    const ok = {ok: true, relay: {task: "add export", rounds: 2,
+      implement: {asked: "opus", model: "opus", label: "Opus 5.5 (Claude)", provider: "claude"},
+      review: {asked: "gpt-6.2 sol", model: "openai/gpt-6.2-sol", label: "GPT-6.2 Sol (OpenRouter)", provider: "openrouter"}}};
+    const c = runCard(`relayCard(${j(ok)}, {name: "gem-trip"})`);
+    assert.match(c.body, /<b>Task:<\/b> add export/);
+    assert.match(c.body, /<b>Builds:<\/b> <b>Opus 5.5 \(Claude\)<\/b> - in a new worktree from gem-trip's branch/);
+    assert.match(c.body, /<b>Reviews:<\/b> <b>GPT-6.2 Sol \(OpenRouter\)<\/b>/);
+    assert.deepEqual(c.buttons.map(b => b[0]), ["relay", "send", "cancel"]);
+    const noImpl = runCard(`relayCard(${j({...ok, relay: {...ok.relay, implement: null}})}, {name: "x", model: "claude-sonnet-5-5"})`);
+    assert.match(noImpl.body, /<b>Builds:<\/b> <b>claude-sonnet-5-5<\/b>/, "the session's own model");
+    const bad = runCard(`relayCard(${j({ok: false, error: "no model called \"gpt-9\"", relay: {...ok.relay, review: "gpt-9"}})}, {name: "x"})`);
+    assert.match(bad.body, /class=sbwarn>no model called/);
+    assert.deepEqual(bad.buttons.map(b => b[0]), ["send", "cancel"], "nothing to start");
   });
 });

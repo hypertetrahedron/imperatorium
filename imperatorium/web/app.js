@@ -291,10 +291,16 @@ function helperHead(it){
   const b = (it.blocks || []).find(x => x.kind === "text");
   // A prompt the mod delivered may still lead with the dispatcher's
   // "[Delivered by Imperatorium ...]" note (conversation.rs ORIGIN_NOTE).
-  const m = b && /^\s*(?:\[Delivered by Imperatorium[^\]]*\]\s*)?\[Imperatorium Helper (h-[0-9a-f]{6}) \u00b7 ([^\]\n]*)\]/.exec(b.text || "");
+  const m = b && /^\s*(?:\[Delivered by Imperatorium[^\]]*\]\s*)?\[Imperatorium (Helper|Relay) ([hr]-[0-9a-f]{6}) \u00b7 ([^\]\n]*)\]/.exec(b.text || "");
   if (!m) return null;
-  const parts = m[2].split(" \u00b7 ");
-  const head = {id: m[1], label: parts[0] || "", state: parts[1] || ""};
+  const parts = m[3].split(" \u00b7 ");
+  // A Relay's outcome (relay.rs outcome_note): "STATE · N rounds · $COST".
+  if (m[1] === "Relay"){
+    const head = {kind: "Relay", id: m[2], label: "", state: parts[0] || "", title: parts[1] || ""};
+    if (parts[2] && /^\$[\d.]+$/.test(parts[2])) head.cost = parts[2];
+    return head;
+  }
+  const head = {id: m[2], label: parts[0] || "", state: parts[1] || ""};
   const rest = parts.slice(2);
   if (rest.length && /^\$[\d.]+$/.test(rest[0])) head.cost = rest.shift();
   head.title = rest.join(" \u00b7 ");
@@ -302,8 +308,8 @@ function helperHead(it){
 }
 // Pure: the Helper Block for turn `it` with header `h` and its drawn `body`.
 function helperTurnHtml(it, h, body, i, found){
-  const bad = h.state && h.state !== "done";
-  return `<div class="turn helper-turn${found ? " found" : ""}" data-i="${i}"><details class=hlp><summary><span class="who helper">Helper</span> ` +
+  const bad = h.state && !["done", "approved"].includes(h.state);
+  return `<div class="turn helper-turn${found ? " found" : ""}" data-i="${i}"><details class=hlp><summary><span class="who helper">${esc(h.kind || "Helper")}</span> ` +
     `<b>${esc(h.label)}</b>${h.title ? ` <span class=ht>${esc(h.title)}</span>` : ""}` +
     `<span class="hs${bad ? " bad" : ""}">${esc(h.state)}</span>${h.cost ? `<span class=hc>${esc(h.cost)}</span>` : ""}` +
     `<span class=hid>${esc(h.id)}</span></summary>${body}</details></div>`;
@@ -5640,11 +5646,55 @@ function slashKey(open, typed, names, key){
   return false;
 }
 
+// -- Relay: the Plan Card ---------------------------------------------------
+// A message that asks for one model to build and another to review ("add X
+// using opus and then review with gpt-6.2 sol") is offered as a Relay
+// (2026-12-04): the card says what would run, and nothing runs until Start.
+// Pure: worth asking the dispatcher about (it reads the sentence itself).
+const mayBeRelay = t => !/^\//.test(t) && /\bthen\b[\s\S]*\b(review|reviewed|check|checked)\b[\s\S]*\b(with|using|by|on|via)\b/i.test(t);
+// Pure: the card for /api/relay/plan's answer `d`, for session `s`.
+function relayCard(d, s){
+  const r = d.relay || {};
+  const who = (x, fallback) => x && x.label ? `<b>${esc(x.label)}</b>` : x && x.asked ? `<b>${esc(x.asked)}</b>` : fallback;
+  const body = [
+    `<p><b>Task:</b> ${esc(r.task || "")}</p>`,
+    `<p><b>Builds:</b> ${who(r.implement, `<b>${esc((s && s.model) || "this session's model")}</b>`)}` +
+      ` - in a new worktree from ${esc((s && nameOf(s)) || "this session")}'s branch, committing there</p>`,
+    `<p><b>Reviews:</b> ${who(r.review, "")} - reads the diff, can change nothing</p>`,
+    `<p><b>Rounds:</b> up to ${esc(String(r.rounds || 2))}: review, fix, review again, until the reviewer approves</p>`,
+    `<p class=sbmute>The outcome comes back into this session and starts a turn there. The branch is in the Worktrees tab to merge, open a PR or discard.</p>`,
+  ];
+  if (d.error) body.push(`<p class=sbwarn>${esc(d.error)}</p>`);
+  const buttons = d.ok ? [["relay", "Start Relay", ""], ["send", "Send as a message instead", "ghost"], ["cancel", "Cancel", "ghost"]]
+    : [["send", "Send as a message instead", ""], ["cancel", "Cancel", "ghost"]];
+  return {body: body.join(""), buttons, foot: ""};
+}
+// Asks, and starts it if wanted: true when the message was dealt with.
+async function maybeRelay(s, text){
+  if (!mayBeRelay(text)) return false;
+  let d;
+  try { d = await post("/api/relay/plan", {text}); } catch (e) { return false; }
+  if (!d || !d.relay) return false;
+  const pick = await spawnDialog("Relay", relayCard(d, s));
+  if (pick === "cancel") return true;
+  if (pick === "send") return false;
+  const r = d.relay;
+  const body = {task: r.task, review: r.review.model, review_provider: r.review.provider, rounds: r.rounds,
+                parent: key(s), cwd: s.cwd};
+  if (r.implement && r.implement.model){ body.implement = r.implement.model; body.implement_provider = r.implement.provider; }
+  let out;
+  try { out = await post("/api/relay", body); } catch (e) { out = {ok: false, error: "the dispatcher did not answer"}; }
+  if (out.ok){ clearPrompt(key(s), text); say(`Relay ${out.id} started: ${out.implement} builds, ${out.review} reviews`, key(s)); }
+  else say(out.error || "the Relay did not start", key(s));
+  return true;
+}
+
 async function send(mode){
   if (view === "fleet"){ if (mode !== "background") askFleet(); return; }
   const s = sessions.find(x => key(x) === selected);
   const text = $("#prompt").value.trim();
   if (!s || !text || busy) return;
+  if (mode !== "background" && !s.remote && await maybeRelay(s, text)) return;
   busy = true; say("sending…", key(s));
   // A background send starts another session; only this one's goes in its chat.
   const p = mode === "background" ? null : addPending(key(s), text);

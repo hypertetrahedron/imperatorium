@@ -14,6 +14,17 @@ are optional.
 
 ### Added
 
+- Relay: one model builds and another reviews, in a fixed loop, until the
+  reviewer approves or the rounds run out. "implement the new feature using
+  claude opus 5.5 and then review with gpt-6.2 sol" in the prompt box
+  brings up a Plan Card with the models it found, and nothing runs until
+  Start.
+  - The implementer works in a worktree of its own and commits.
+  - An optional check (the project's tests) runs before each review.
+  - The reviewer reads the diff and gives a verdict.
+  - The implementer verifies the findings and fixes the real ones.
+  - The outcome comes back into the session that started it.
+  - Also `relay_start` in `imperatorium mcp` and `imperatorium relay`.
 - Helpers: a session can hand part of its work to another model and get the
   answer back. Ask for it in your own words: "have this plan reviewed by
   gpt-6.2 sol", "ask gemini why this fails". The other model is its own
