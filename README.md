@@ -938,6 +938,9 @@ fits several models is refused with the candidates. Nothing is guessed.
   waits.
 - A Helper's own session is nested under the session that started it,
   marked "↳ helper".
+- An answer delivered into the session after the wait shows in its chat as a
+  folded Helper Block: the model, the outcome, the cost and the title, with
+  the answer beneath.
 - Settings > Helpers turns them off and sets the limits below.
 
 **Limits** are all in Settings > Helpers (`config.json` under `helpers`). None is set by default: a

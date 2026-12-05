@@ -145,6 +145,10 @@ the Chat Matrix; everything else is filled in by the script).
       calls and results, collapsed to one line (count, tools, failures);
       its blocks inside in `.gb`
     - Compaction Marker `details.compact`
+    - Helper Block `.turn.helper-turn` (2026-12-04): a Helper's answer delivered
+      into the session, folded (`details.hlp`) under its header: Helper, the
+      model, the title (`.ht`), the outcome (`.hs`, `.bad` unless done), the
+      cost (`.hc`) and the Helper's id (`.hid`)
     - Path `.pth`: a click opens the Path Menu (below)
     - Question Record `.askq`: with several questions, Record Tabs
       (`.asktabs`) and one Record Page (`.askp`) at a time

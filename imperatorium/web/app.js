@@ -280,6 +280,35 @@ function forkOrder(list){
   for (const s of list) walk(s, 0);  // only a loop is left
   return out;
 }
+// -- a Helper's answer in the chat -------------------------------------------
+// A Helper's answer is delivered into the session that asked as a prompt
+// whose first line is "[Imperatorium Helper ID · MODEL · STATE · $COST ·
+// TITLE]" (helpers.rs answer_note). It is drawn as a Helper Block: that line
+// as its header, the answer folded beneath it (2026-12-04).
+// Pure: the header's parts, or null for any other turn.
+function helperHead(it){
+  if (!it || it.speaker !== "you") return null;
+  const b = (it.blocks || []).find(x => x.kind === "text");
+  // A prompt the mod delivered may still lead with the dispatcher's
+  // "[Delivered by Imperatorium ...]" note (conversation.rs ORIGIN_NOTE).
+  const m = b && /^\s*(?:\[Delivered by Imperatorium[^\]]*\]\s*)?\[Imperatorium Helper (h-[0-9a-f]{6}) \u00b7 ([^\]\n]*)\]/.exec(b.text || "");
+  if (!m) return null;
+  const parts = m[2].split(" \u00b7 ");
+  const head = {id: m[1], label: parts[0] || "", state: parts[1] || ""};
+  const rest = parts.slice(2);
+  if (rest.length && /^\$[\d.]+$/.test(rest[0])) head.cost = rest.shift();
+  head.title = rest.join(" \u00b7 ");
+  return head;
+}
+// Pure: the Helper Block for turn `it` with header `h` and its drawn `body`.
+function helperTurnHtml(it, h, body, i, found){
+  const bad = h.state && h.state !== "done";
+  return `<div class="turn helper-turn${found ? " found" : ""}" data-i="${i}"><details class=hlp><summary><span class="who helper">Helper</span> ` +
+    `<b>${esc(h.label)}</b>${h.title ? ` <span class=ht>${esc(h.title)}</span>` : ""}` +
+    `<span class="hs${bad ? " bad" : ""}">${esc(h.state)}</span>${h.cost ? `<span class=hc>${esc(h.cost)}</span>` : ""}` +
+    `<span class=hid>${esc(h.id)}</span></summary>${body}</details></div>`;
+}
+
 // Pure: the "forked from" marker for a tile - the parent's name when it is
 // on the list, else its id's head.
 function forkMark(s, all){
@@ -876,6 +905,8 @@ function drawLog(force){
     if (it.note === SUMMARY_NOTE)
       html = modeOf("system") === "hidden" ? "" : `<details class="compact"><summary>compacted here - show the summary it kept</summary>${
         renderBlocks(it.blocks)}</details>`;
+    else if (helperHead(it))
+      html = helperTurnHtml(it, helperHead(it), shapeBlocks(it, i, opened), i, findSet.has(i));
     else {
       const body = shapeBlocks(it, i, opened);
       const mate = mateTurn(it);
