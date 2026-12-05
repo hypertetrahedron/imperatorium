@@ -776,7 +776,9 @@ stdio MCP server over the same API, with `fleet_status`, `session_detail`,
 `conversation_tail`, `recent_events`, `spend`, `project_changes`,
 `list_watches`, and `propose_watch` / `propose_action`, which only propose.
 Text that comes from a session's transcript is handed back marked as data,
-not instructions. Register it once, for every project:
+not instructions. The Imperatorium mod brings it to every session (as
+`plugin:imperatorium:imperatorium`, with the Helper tools below). Without
+the mod, register it once, for every project:
 
 ```
 claude mcp add --scope user imperatorium -- "%LOCALAPPDATA%\Programs\imperatorium\imperatorium.exe" mcp
@@ -867,6 +869,106 @@ hook-only listener there answers `/provider/key` for that host's token and
 nothing else, and a wrong token is logged as an event. A host without a
 tunnel cannot take a profile. Only the window starts a host's session on a
 provider: a send from anywhere else stays on the host's own login.
+
+## Helpers: another model on part of the work
+
+A session can hand part of its work to another model and get the answer
+back in its own conversation: "have this plan reviewed by gpt-6.2 sol",
+"ask gemini why this test is flaky", "get a second opinion from opus". The
+other model is a **Helper**, its own Claude Code session on its own
+provider: Claude on your login, or any model a provider profile serves.
+(Why it is built this way: `docs/research-multi-model.md`.)
+
+**Using it.** You just ask. The session uses the `helper_*` tools of
+`imperatorium mcp` and the `/helpers` skill. Both come with the
+Imperatorium mod, so `install` sets them up with nothing to register.
+
+**What the Helper gets.** The brief the session writes. Helpers see none of
+the conversation unless it is attached, so exact material can be attached
+instead of paraphrased:
+
+| Attachment | What it adds |
+|---|---|
+| `last_plan` | The plan from plan mode. |
+| `last_reply` | The previous reply. |
+| `turns:N` | The last N turns. |
+| `files:a|b` | Those files. |
+| `diff:BASE` | `git diff BASE`, uncommitted changes included. |
+| `fork` | The whole conversation: the Helper starts on a copy of it, cut at the last finished turn. For "carry this on with another model", not for an independent review. |
+
+**What it may do.** Every Helper names its permission mode, so your own
+default (bypass, say) never reaches one.
+
+| Access | What the Helper may do |
+|---|---|
+| `read` (default) | Read the repository and run read-only git. Anything else it tries is refused, not asked. |
+| `none` | Answer from the brief alone. |
+| `write` | Do work: edit files and run commands, in `acceptEdits` mode, so its permission prompts park in the window like any session's. By default it works in a new git worktree made from the asking session's branch, and commits there. Its answer names the branch, and the work shows in the Worktrees tab to merge, open a PR or discard. `where: here` puts it in the session's own folder instead, only when asked. |
+
+**Naming the model.** Models are named as people say them. "gpt-6.2 sol",
+"opus 5.5", "kimi" and `openai/gpt-6.2-sol` all work. The name is matched
+against Claude Code's own list and each provider's whole catalog. A Claude
+model runs on your login, not a provider's copy, unless asked. A name that
+fits several models is refused with the candidates. Nothing is guessed.
+
+**The answer.**
+- A session waits up to 25 minutes for it; Claude Code moves a long wait to
+  the background after two minutes.
+- If the Helper takes longer, its answer is queued into the session that
+  asked and starts a turn there by itself, framed as a Helper's answer,
+  never as you.
+- A follow-up (`helper_send`) continues the Helper's own conversation.
+- While a writing Helper waits for you on a permission prompt, the session
+  waiting for it is told so, and can tell you.
+
+**Stopping**, as Claude Code stops subagents:
+- **Esc on the turn that waits for a Helper stops it**, as Esc stops a
+  foreground subagent. Nothing is queued afterwards.
+- **A Helper in the background keeps running and reports back**, as
+  background subagents do. That is one the session started without waiting,
+  or one whose wait Claude Code moved to the background after two minutes.
+  Stop it from its row in the tile (Stop) or with `helper_stop`.
+- **A Helper stops when the session that started it ends**, unless it was
+  started with `outlive`. `/clear` does not count as ending.
+
+**In the window:**
+- A session's Helpers are rows of its tile's task list (mark "help"),
+  running and recently ended. Each opens to its model, brief and answer,
+  with Stop while it runs, and "asks you" when one of its permission prompts
+  waits.
+- A Helper's own session is nested under the session that started it,
+  marked "↳ helper".
+- Settings > Helpers turns them off and sets the limits below.
+
+**Limits** are all in Settings > Helpers (`config.json` under `helpers`). None is set by default: a
+Helper spends what the work takes, as the session that asked does.
+
+| Setting | Default | What it limits, when set |
+|---|---|---|
+| `budget_usd` | none | One Helper. It is priced from its transcript at the provider's host price and stopped past the budget. Checked every 5 seconds, so one large request can go over. A session may also give a Helper a budget when you ask it to. |
+| `max_budget_usd` | none | The most any one Helper may spend, whatever was asked. |
+| `daily_usd` | none | One session's Helpers, per day. |
+| `max_running` | none | Helpers running at once. |
+| `nesting` | false | A Helper cannot start Helpers. |
+| `enabled` | true | All Helpers. `false` turns them off. |
+
+Each Helper is kept in `helpers/<id>/` beside the state: `helper.json`, the
+briefs, the answer and the run's output. Starts and ends are events.
+
+**From the command line:**
+
+```
+imperatorium helper start --model "gpt-6.2 sol" --attach diff:main --wait 600 "Review these changes for bugs"
+imperatorium helper list
+imperatorium helper show h-1a2b3c
+imperatorium helper send h-1a2b3c "What about the migration?"
+imperatorium helper stop h-1a2b3c
+```
+
+The HTTP API:
+- `POST /api/helper`, `/api/helper/send` and `/api/helper/stop`.
+- `GET /api/helper?id=&wait=S` waits up to S seconds for the answer.
+- `GET /api/helpers?parent=` lists a session's Helpers.
 
 ## How dispatch actually works
 

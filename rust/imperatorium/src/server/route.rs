@@ -195,6 +195,10 @@ impl Shared {
             "/api/providers/save",
             "/api/providers/refresh",
             "/api/session/switch",
+            "/api/helper",
+            "/api/helper/stop",
+            "/api/helper/send",
+            "/api/helper/release",
         ];
         if API.contains(&path) && object.is_none() {
             return (400, Body::Json(json!({"error": "expected an object"})));
@@ -359,6 +363,19 @@ impl Shared {
                 (200, Body::Json(self.stop_turn(store, p.get("session_id"))))
             }
             "/api/fleet/watch" => (200, Body::Json(self.post_watch(p, from_window))),
+            // Helpers: any session may start one (through `imperatorium mcp`);
+            // each is capped, and none can approve anything.
+            "/api/helper" | "/api/helper/stop" | "/api/helper/send" | "/api/helper/release" => {
+                let Some(store) = &self.store else {
+                    return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
+                };
+                (200, Body::Json(match path {
+                    "/api/helper" => self.helper_start(store, p),
+                    "/api/helper/stop" => self.helper_stop(p),
+                    "/api/helper/release" => self.helper_release(p),
+                    _ => self.helper_send(store, p),
+                }))
+            }
             "/api/fleet/action" => {
                 let Some(store) = &self.store else {
                     return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
@@ -706,6 +723,11 @@ impl Shared {
             ("GET", "/api/matrix") => (200, Body::Json(self.api_matrix())),
             ("GET", "/api/fleet") => (200, Body::Json(self.api_fleet())),
             ("GET", "/api/fleet/book") => (200, Body::Json(self.api_book())),
+            ("GET", "/api/helper") => {
+                let wait = arg("wait").parse::<f64>().ok().filter(|w| w.is_finite()).unwrap_or(0.0);
+                (200, Body::Json(self.helper_get(&arg("id"), wait)))
+            }
+            ("GET", "/api/helpers") => (200, Body::Json(self.helper_list(&arg("parent")))),
             ("GET", "/api/decisions") => (
                 200,
                 Body::Json(json!({"decisions": decisions(&self.state_dir(), 60)})),

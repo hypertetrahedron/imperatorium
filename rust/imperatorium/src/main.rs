@@ -35,6 +35,7 @@ mod conversation;
 mod costs;
 mod deeplink;
 mod fleet;
+mod helpers;
 mod history;
 mod hotkey;
 mod hooks;

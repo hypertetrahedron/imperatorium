@@ -69,6 +69,25 @@ fn main() {
         console(args.iter().any(|a| a == "--stubborn"));
         return;
     }
+    // `claude -p` with its prompt on stdin (a Helper, helpers.rs): the
+    // prompt is logged, and the run answers as print mode does - after
+    // FAKE_PRINT_SECONDS, if set.
+    if prog == "claude" && args.iter().any(|a| a == "-p") && args.iter().any(|a| a == "--session-id" || a == "--resume") {
+        let mut stdin = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut stdin);
+        log(serde_json::json!({"prog": prog, "args": args, "cwd": cwd, "session_env": present, "stdin": stdin,
+                               "helper": std::env::var("IMPERATORIUM_HELPER").ok()}));
+        if let Some(s) = std::env::var("FAKE_PRINT_SECONDS").ok().and_then(|s| s.parse::<f64>().ok()) {
+            std::thread::sleep(std::time::Duration::from_secs_f64(s));
+        }
+        let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+        let sid = after("--session-id").or_else(|| after("--resume")).unwrap_or_default();
+        let first = stdin.lines().next().unwrap_or("").to_string();
+        println!("{}", serde_json::json!({"type": "result", "subtype": "success", "is_error": false,
+            "result": format!("fake answer to: {first}"), "session_id": sid, "num_turns": 1,
+            "total_cost_usd": 0.0, "permission_denials": []}));
+        return;
+    }
     log(serde_json::json!({"prog": prog, "args": args, "cwd": cwd, "session_env": present}));
     if prog == "claude" && args.iter().any(|a| a == "--bg") {
         println!("Background session started: 1f2e3d4c");

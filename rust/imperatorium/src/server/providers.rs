@@ -80,7 +80,7 @@ impl Shared {
     }
 
     /// Where keys and config.json are.
-    fn key_home(&self) -> PathBuf {
+    pub(super) fn key_home(&self) -> PathBuf {
         paths::config_home(self.home.as_deref())
     }
 

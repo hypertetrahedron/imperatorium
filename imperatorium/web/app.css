@@ -741,6 +741,7 @@ select.tiny{background:var(--panel);color:var(--muted);border:1px solid var(--li
    in per generation, with a guide line, the tile's own padding untouched. */
 .s.fk{margin-left:calc(var(--fd,1) * 14px);box-shadow:inset 2px 0 0 var(--line)}
 .s .fork{color:var(--muted);margin-right:3px}
+.s .fork.helper{font-size:.82em;letter-spacing:.02em}
 .s .d{color:var(--ink);font-size:12px;margin-top:2px;opacity:.8;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   font-family:var(--mono)}

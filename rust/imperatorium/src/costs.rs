@@ -154,6 +154,41 @@ fn inum(v: Option<&Value>) -> i64 {
     }
 }
 
+/// One transcript's cost, priced as the ledger prices it (the gateway's host
+/// price where the transcript names the host), each message once however
+/// many entries its stream wrote: (dollars, every message priced). For a
+/// Helper's budget, checked while it runs (helpers.rs).
+pub fn transcript_cost(text: &str) -> (f64, bool) {
+    let mut last: indexmap::IndexMap<String, (String, [i64; 5])> = indexmap::IndexMap::new();
+    let mut all_priced = true;
+    for (n, line) in text.lines().enumerate() {
+        let Ok(entry) = serde_json::from_str::<Value>(line.trim()) else { continue };
+        if entry["type"] != "assistant" {
+            continue;
+        }
+        let msg = &entry["message"];
+        let Some(usage) = msg["usage"].as_object() else { continue };
+        let model = &msg["model"];
+        if !truthy(Some(model)) || model.as_str() == Some("<synthetic>") {
+            continue;
+        }
+        let (mut name, priced) = resolve(Some(model));
+        if !priced {
+            all_priced = false;
+            continue;
+        }
+        if let Some(host) = msg["provider"].as_str().filter(|h| !h.is_empty()) {
+            let k = crate::providers::host_key(&name, host);
+            if crate::providers::price_of(&k).is_some() {
+                name = k;
+            }
+        }
+        let id = msg["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("line{n}"));
+        last.insert(id, (name, vector(usage)));
+    }
+    (last.values().fold(0.0, |sum, (k, v)| sum + price(k, v)), all_priced)
+}
+
 /// costs._vector: [input, output, cache read, cache write 5m, 1h].
 fn vector(usage: &serde_json::Map<String, Value>) -> [i64; 5] {
     let total = inum(usage.get("cache_creation_input_tokens"));
@@ -708,6 +743,24 @@ fn session_files(sid: &str, root: &std::path::Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transcript_is_priced_once_per_message() {
+        crate::providers::publish_prices(&crate::providers::parse_models(&json!({"data": [
+            {"id": "costtest/helper", "pricing": {"prompt": "0.000002", "completion": "0.00001"}}]})));
+        let entry = |id: &str, model: &str, out: i64| {
+            json!({"type": "assistant", "message": {"id": id, "model": model,
+                   "usage": {"input_tokens": 1_000_000, "output_tokens": out}}}).to_string()
+        };
+        // The same message streamed twice: counted once, as its last entry says.
+        let text = [entry("m1", "costtest/helper", 0), entry("m1", "costtest/helper", 100_000),
+                    "{\"type\":\"user\"}".to_string(), "not json".to_string()].join("\n");
+        let (usd, all) = transcript_cost(&text);
+        assert!((usd - (2.0 + 1.0)).abs() < 1e-9, "{usd}");
+        assert!(all);
+        let (_, all) = transcript_cost(&entry("m2", "costtest/unknown-model", 1));
+        assert!(!all, "a model with no price is said to be unpriced");
+    }
 
     #[test]
     fn a_gateway_model_is_priced_at_the_gateways_list() {

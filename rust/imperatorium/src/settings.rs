@@ -199,12 +199,13 @@ mod tests {
             let voice_block = d.get("from").and_then(Value::as_str) == Some("voice_block");
             match t {
                 "bool" => assert!(d.is_boolean() || voice_block, "{key}: default"),
-                "int" | "optint" | "numbers" => {
+                "int" | "optint" | "optnum" | "numbers" => {
                     assert!(f["min"].is_number() && f["max"].is_number(), "{key}: min/max");
                     assert!(f["min"].as_f64() <= f["max"].as_f64(), "{key}: min > max");
                     match t {
                         "int" => assert!(d.is_i64(), "{key}: default"),
                         "optint" => assert!(d.is_i64() || d.is_null(), "{key}: default"),
+                        "optnum" => assert!(d.is_number() || d.is_null(), "{key}: default"),
                         _ => assert!(d.as_array().is_some_and(|a| a.iter().all(Value::is_number))),
                     }
                 }
@@ -383,6 +384,27 @@ pub fn check(field: &Value, v: &Value, current: &Value) -> Result<Value, String>
             if !(num(field, "min") <= n as f64 && n as f64 <= num(field, "max")) {
                 let (lo, hi) = bounds();
                 return Err(format!("must be from {lo} to {hi}"));
+            }
+            return Ok(json!(n));
+        }
+        // A number with a fraction, or blank for none (2026-12-04: Helpers'
+        // dollar limits).
+        "optnum" => {
+            if v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty()) {
+                return Ok(Value::Null);
+            }
+            let n: Option<f64> = match v {
+                Value::Number(n) => n.as_f64(),
+                Value::String(s) => s.trim().parse::<f64>().ok(),
+                _ => None,
+            }
+            .filter(|f| f.is_finite());
+            let Some(n) = n else {
+                return Err("expected a number, or blank for none".into());
+            };
+            if !(num(field, "min") <= n && n <= num(field, "max")) {
+                let (lo, hi) = bounds();
+                return Err(format!("must be from {lo} to {hi}, or blank"));
             }
             return Ok(json!(n));
         }
@@ -780,6 +802,19 @@ mod py_ported {
         for v in [json!(-1), json!(90000), json!("soon"), json!(1.5), json!(true)] {
             bad("notify.ntfy.delay", v);
         }
+    }
+
+    #[test]
+    fn a_helper_limit_is_dollars_or_none() {
+        assert_eq!(ok("helpers.budget_usd", json!("2.5")), json!(2.5));
+        assert_eq!(ok("helpers.budget_usd", json!(3)), json!(3.0));
+        assert_eq!(ok("helpers.budget_usd", json!("")), Value::Null);
+        assert_eq!(ok("helpers.daily_usd", Value::Null), Value::Null);
+        assert_eq!(ok("helpers.max_running", json!("")), Value::Null);
+        for v in [json!(0), json!(-1), json!("lots"), json!(true), json!(1e9)] {
+            bad("helpers.budget_usd", v);
+        }
+        assert_eq!(ok("helpers.enabled", json!(false)), json!(false));
     }
 
     #[test]

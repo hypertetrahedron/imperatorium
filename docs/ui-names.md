@@ -71,7 +71,10 @@ the Chat Matrix; everything else is filled in by the script).
       session only), Pin, Close, Unarchive, Dismiss (archived, nothing running);
       in the open tile's top right corner (end of its Name Line), on no closed tile
     - Name Line `.n`: App Icon (or VS Code Icon), Worktree Icon, Host Badge
-      (`.hb`, a remote session's machine), Pin Star, New Badge
+      (`.hb`, a remote session's machine), Pin Star, New Badge, Fork Mark
+      (`.fork`, ↳ on a fork nested under the session it came from) or Helper
+      Mark (`.fork.helper`, "↳ helper" on a Helper's own session nested under
+      the session that started it; 2026-12-04)
     - Unreachable Line `.w.unr`: in place of the Window Title Line while the
       session's machine is not answering, with Retry Now
     - Window Title Line `.w`
@@ -82,7 +85,10 @@ the Chat Matrix; everything else is filled in by the script).
       names `.ml`, aligned with the Meta Line in its own colour (`--mcp`),
       above the Task List so it is not read as a task
     - **Task List** `.tk`: Tasks Header `.tkh`, Task Rows `.tki` (Kind Mark
-      `.k`, plain text; Fresh-Output Dot `.live`, pulses)
+      `.k`, plain text; Fresh-Output Dot `.live`, pulses). A Helper Row
+      (kind `helper`, mark "help", 2026-12-04) is one of the session's
+      Helpers; its Asks-You Chip (`.st.bad`, "asks you") shows while one of
+      its permission prompts waits for you
 
 **2. Main Area** `#main`
 - **Cache Bar** `#coldbar`: above the Decision Bar, at the chat's bottom
@@ -147,7 +153,9 @@ the Chat Matrix; everything else is filled in by the script).
     - Show Most Recent Button `.newest button`: floats at the bottom of
       the log while its end is out of view
   - **Task View** `#taskview`: a task opened from the tile's Task List, in
-    place of the chat (Task Header `#tvhead`, Task Text `#tvtext`). The
+    place of the chat (Task Header `#tvhead`, Task Text `#tvtext`). A Helper
+    shows its model, access, brief and answer, with Stop (`[data-tvact=hstop]`,
+    asked twice) while it runs and Copy. The
     Process Drawer (`#procs`) that sat here was removed 2026-11-15
   - **Changes Panel** `#changes`: Review Box (`#review`, holding Line
     Comments `.rv`), Branch Line, File List, Diff View, Recent Commits

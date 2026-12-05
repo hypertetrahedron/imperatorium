@@ -1,0 +1,54 @@
+# Spike and first runs: Helpers
+
+2026-12-04. Claude Code 2.1.336. This is phase 0 of [research-multi-model.md](research-multi-model.md), and the runs that checked phase 1.
+
+## Setup
+
+- **Repositories:** throwaway ones in the session scratchpad.
+- **Environment:** every `CLAUDE*` and `IMPERATORIUM*` variable stripped. Hooks, the permission park and the mod pointed at a fake dispatcher, or later at a sandbox dispatcher (`serve --state`, its own home, port 8833), never the live one.
+- **Profiles:** the sandbox had its own copy of the OpenRouter profile and the DPAPI-sealed key, deleted afterwards.
+- **Transcripts:** the spike's sessions were removed from `~/.claude/projects` at the end.
+- **Cost:** Haiku runs cost under a cent each. The OpenRouter runs (GPT-6.2 Sol, Kimi K2.7 Code) cost about $0.20 in all.
+
+## Phase 0 answers
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Can the brief go in on stdin, not the command line? | **Yes.** `claude -p --output-format json` with no prompt argument reads it from stdin. |
+| 2 | `--tools ""` and `--permission-mode dontAsk` | **Holds.** No tools, one turn, the answer in `result`. |
+| 3 | Does `read` stay read-only under the person's `defaultMode: bypassPermissions`? | **Yes.** With `--tools Read,Grep,Glob,Bash`, `--allowedTools` for read-only git, `--disallowedTools Edit Write NotebookEdit WebFetch WebSearch` and `--permission-mode dontAsk`: the file was read, `echo hi > out.txt` and a Python write were not run, and nothing was written. The refused call is in `permission_denials`. No PermissionRequest fired, so nothing parks in the window; it is simply denied. |
+| 4 | Do read-only git rules match? | **Only without `-C`.** The model ran `git -C <path> log`, which `Bash(git log:*)` does not match, so it was refused. The Helper's system prompt now says to run git in its folder, never with `-C`. |
+| 5 | Does a follow-up continue the same session? | **Yes.** `claude -p --resume ID` keeps the same session id, and it remembered the earlier answer. |
+| 6 | Where is a plan? | **In a file:** `~/.claude/plans/<slug>.md`, or `plansDirectory`. Every transcript entry carries the session's `slug`. In print mode the model could not call ExitPlanMode, but wrote the plan file anyway. So `last_plan` reads the file named by the newest `slug`, and falls back to the `plan` of the last ExitPlanMode call. |
+| 7 | How long can an MCP tool call block? | **Long enough.** Claude Code's default is about 28 hours. A call in the main conversation still running after two minutes moves to a background task, whose result arrives later. A stdio server that says nothing for 30 minutes is given up on, so a wait is capped at 25 minutes. (Docs, not run.) |
+| 8 | Does the mod's plugin folder bring an MCP server and a skill? | **Yes.** A plugin folder with `.mcp.json` and `skills/helpers/SKILL.md`, loaded with `--plugin-dir`, gave the session `mcp__plugin_imperatorium_imperatorium__helper_*` and the skill `imperatorium:helpers`. |
+| 9 | Which variables reach the plugin's MCP server? | **`CLAUDE_CODE_SESSION_ID`, but not `CLAUDE_PID`.** The MCP server therefore also sends its own ancestors' process ids, one of which is the session's claude process. Those survive a `/clear`, which changes the session id. |
+
+## Phase 1, run through the sandbox dispatcher
+
+| Run | Result |
+|---|---|
+| Haiku on the login, `access: none`, "6*7" | `done`, "42", 3 s, $0.001. The answer was handed to the waiting caller (`delivered: tool`). |
+| GPT-6.2 Sol on OpenRouter, `read`, `attach: diff:HEAD`, review of a new `calc.py` with a wrong divisor | `done` in 9 s, $0.047. It found the wrong divisor and the empty-list case, each with `calc.py:2` and a fix. |
+| Follow-up to it (`/api/helper/send`) | It answered from its own conversation. Turn 2's cost covered both turns, $0.054. |
+| GPT-6.2 Sol with a $0.002 budget | `over_budget`: stopped at $0.042. The first request alone passed the budget, since the cost is checked every 5 seconds. |
+| Haiku counting to 400, stopped after 2 s | `stopped`. |
+| `imperatorium mcp`, `helper_start` with "kimi k2.7" | The answer came back framed as another model's. `helper_list` answered while the start was still waiting, so tool calls run concurrently. |
+| An ambiguous name ("gpt luna") | Refused, with the eight candidates. The `:batch` variants are now dropped when their base model fits too. |
+| Late delivery | A throwaway `claude --bg` parent was idle. A Helper started for it with no one waiting (GPT-6.2 Sol, "capital of Australia") finished, was queued (`delivered: queued`), and **started a turn in the parent by itself**. The parent read the answer and replied. |
+
+## Left open
+
+- **Bypass sessions.** Delivery into a session in bypass mode goes through the mod when the mod is live, as every queued prompt does. Without the mod it goes to the inbox, where a bypass session holds a peer message for approval. That is Claude Code's own behaviour, and true of every queued prompt.
+- **A Helper's tile.** Done in phase 2 (below).
+
+## Phase 2, run through the sandbox dispatcher (2026-12-04)
+
+| Run | Result |
+|---|---|
+| Kimi K2.7 Code, `access: write`, "fix the divisor, add a test, run it, commit" | It got a worktree (`.claude/worktrees/helper-b8702c`, branch `worktree-helper-b8702c` from `master`), edited, and asked to run `python test_calc.py` and `git commit`. Both prompts parked (the policy does not auto-approve them) and were answered through the sandbox's `/api/decide`, as the window would. It committed `226270c` (calc.py, test_calc.py, and a ROADMAP.md its user-level CLAUDE.md asks for), and its answer named the branch. $0.057. |
+| `attach: fork` from an idle parent that had been told "remember APPLE" | Haiku in the same folder, GPT-6.2 Sol on OpenRouter, and Haiku running in another folder all answered "APPLE". `--resume` finds the parent's transcript from another folder, so a fork into a worktree works. |
+| The window's data | While a Helper runs, its own session row carries `helper: {parent, label, title}`, and the parent's `/api/awaited` lists it as a `helper` task. It is listed as completed after it ends, with brief, answer and cost. The page itself could not be driven: the browser extension timed out on the window's open event stream. Drawing is covered by `tests/helpers-2026-12-04.test.mjs`. |
+| Esc | `notifications/cancelled` for a waiting call stops its Helper (`tests/helpers_http.rs`, against the real `imperatorium mcp`). **Still to check with a real interactive session:** that Claude Code sends that notification when Esc interrupts an MCP call. Its docs say so for MCP tasks, not for plain calls. |
+
+Spend for phase 2: about $0.30.

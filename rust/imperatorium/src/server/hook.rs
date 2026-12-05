@@ -94,6 +94,11 @@ impl Shared {
                 ev("session_start", json!({"cwd": meta.get("cwd")}));
             }
             "SessionEnd" => {
+                // Its Helpers end with it, as a session's background shells
+                // do - but not on /clear, where the same process carries on.
+                if host.is_none() && payload.get("reason").and_then(Value::as_str) != Some("clear") {
+                    self.helpers_end_with(&key);
+                }
                 let gone = store.session(&key).unwrap_or_default();
                 store.forget(&key);
                 self.live.forget(&key);

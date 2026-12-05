@@ -265,7 +265,7 @@ function unreachableHtml(s, now){
 // parent's forks keep the order they had. A loop cannot nest anything.
 function forkOrder(list){
   const here = new Set(list.map(key)), kids = new Map();
-  const parentOf = s => { const p = (s.work || {}).forked_from; return p && p !== key(s) && here.has(p) ? p : null; };
+  const parentOf = s => { const p = parentKey(s); return p && p !== key(s) && here.has(p) ? p : null; };
   for (const s of list){
     const p = parentOf(s);
     if (p){ if (!kids.has(p)) kids.set(p, []); kids.get(p).push(s); }
@@ -283,13 +283,19 @@ function forkOrder(list){
 // Pure: the "forked from" marker for a tile - the parent's name when it is
 // on the list, else its id's head.
 function forkMark(s, all){
-  const p = (s.work || {}).forked_from;
+  const p = parentKey(s);
   if (!p) return "";
   const parent = (all || []).find(x => key(x) === p);
   const name = parent ? nameOf(parent) : p.slice(0, 8);
+  if (s.helper)
+    return `<span class="fork helper" title="${esc("a Helper " + name + " started: " + (s.helper.label || "another model") +
+      (s.helper.title ? " - " + s.helper.title : ""))}">&#8627; helper</span>`;
   return `<span class="fork" title="forked from ${esc(name)}">&#8627;</span>`;
 }
 
+// A Helper's own session (2026-12-04) sits under the session that started
+// it, as a fork does under the one it came from.
+const parentKey = s => (s.helper && s.helper.parent) || (s.work || {}).forked_from;
 function tree(list){
   const fams = new Map();
   for (const s of list){
@@ -2588,10 +2594,10 @@ try {
   watchesOpen = localStorage.getItem("imperatorium.watchesOpen") === "1";
 } catch (e) {}
 const TASK_MARK = {tool: "tool", shell: "$", monitor: "mon", agent: "agent", wakeup: "wake",
-                   process: "proc", mcp: "mcp", hooks: "hook", watch: "watch", other: "task"};
+                   process: "proc", mcp: "mcp", hooks: "hook", watch: "watch", other: "task", helper: "help"};
 const TASK_KINDS_SAID = [["tool", "tool call"], ["shell", "shell"], ["monitor", "monitor"],
-                         ["agent", "subagent"], ["wakeup", "wakeup"], ["process", "process"]];
-const LIVE_KINDS = new Set(["shell", "monitor", "agent", "wakeup"]);
+                         ["agent", "subagent"], ["helper", "Helper"], ["wakeup", "wakeup"], ["process", "process"]];
+const LIVE_KINDS = new Set(["shell", "monitor", "agent", "wakeup", "helper"]);
 
 // Pure: {running, idle, done, extra, watches, mcp} for row `s`, given what
 // /api/awaited said. `idle` is teammates waiting for a message; `extra` is
@@ -2681,6 +2687,7 @@ function taskRow(t, now, sub, running){
   const live = !t.done && t.mtime && now - t.mtime < 5;
   const why = t.kind === "tool" ? "show it in the chat: " : "show it: ";
   const status = t.idle ? `<span class=st title="waiting for a message">idle</span>`
+    : t.waiting_for_person ? `<span class="st bad" title="${esc("waiting for you: " + t.waiting_for_person.join("; "))}">asks you</span>`
     : t.done && t.status && t.status !== "completed"
     ? `<span class="st ${t.status === "failed" ? "bad" : ""}">${esc(STATUS_WORD[t.status] || t.status)}</span>` : "";
   // A subagent's own calls are not listed beneath it: opening it shows them.
@@ -2926,6 +2933,11 @@ function taskActions(t){
   if (!t) return "";
   if (t.text && (t.kind === "shell" || t.kind === "monitor")) out.push(`<button class="ghost sm" data-tvact="copy">Copy output</button>`);
   if (t.path) out.push(`<button class="ghost sm" data-tvact="path" title="${esc(t.path)}">Copy path</button>`);
+  // A Helper (2026-12-04) is the dispatcher's own child: stopped directly.
+  if (t.kind === "helper" && !t.done)
+    out.push(`<button class="ghost sm${tvArm === "hstop" ? " danger" : ""}" data-tvact="hstop" title="stop this Helper; nothing is sent to the session">${
+      tvArm === "hstop" ? "Click again to stop" : "Stop"}</button>`);
+  if (t.kind === "helper" && t.text) out.push(`<button class="ghost sm" data-tvact="copy">Copy</button>`);
   const s = current();
   if (!t.done && (t.kind === "shell" || t.kind === "monitor" || t.kind === "agent") && s && s.dispatchable)
     out.push(`<button class="ghost sm${tvArm === "stop" ? " danger" : ""}" data-tvact="stop" title="sends the session a prompt asking it to stop this task">${
@@ -3023,6 +3035,14 @@ $("#taskview").addEventListener("click", async e => {
       try { await navigator.clipboard.writeText(what === "copy" ? t.text : t.path); act.textContent = "copied"; }
       catch (x) { act.textContent = "copy failed"; }
       return;
+    }
+    if (what === "hstop"){
+      if (tvArm !== "hstop"){ tvArm = "hstop"; $("#tvhead").dataset.sig = ""; return drawTaskView(); }
+      tvArm = "";
+      const r = await post("/api/helper/stop", {id: t.helper, why: "stopped from the Imperatorium window"});
+      $("#say").textContent = r.ok ? "stopping the Helper" : (r.error || "not stopped");
+      $("#tvhead").dataset.sig = "";
+      return drawTaskView();
     }
     if (what === "stop"){
       if (tvArm !== "stop"){ tvArm = "stop"; $("#tvhead").dataset.sig = ""; return drawTaskView(); }

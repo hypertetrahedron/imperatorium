@@ -137,6 +137,59 @@
    "help": "When a new session would get a git worktree of its own (another session is already running in that folder), say so first and offer to share the folder instead. Off: the worktree is made without asking. A warning about uncommitted files is still shown."
   },
   {
+   "key": "helpers.enabled",
+   "section": "helpers",
+   "label": "Sessions may start Helpers",
+   "type": "bool",
+   "default": true,
+   "applies": "live",
+   "help": "A session can hand part of its work to another model - Claude on your login, or a provider's - and get the answer back: \"have this plan reviewed by gpt-6.2 sol\". Off, the helper tools refuse."
+  },
+  {
+   "key": "helpers.budget_usd",
+   "section": "helpers",
+   "label": "Budget per Helper ($)",
+   "type": "optnum",
+   "min": 0.01,
+   "max": 10000,
+   "default": null,
+   "applies": "live",
+   "help": "A Helper is stopped once it has spent this much, priced from its transcript at the provider's own price. Blank: no limit, the default - a Helper spends what its work takes, as the session that asked does."
+  },
+  {
+   "key": "helpers.max_budget_usd",
+   "section": "helpers",
+   "label": "Most any Helper may spend ($)",
+   "type": "optnum",
+   "min": 0.01,
+   "max": 10000,
+   "default": null,
+   "applies": "live",
+   "help": "A ceiling on every Helper's budget, whatever a session asks for. Blank: none."
+  },
+  {
+   "key": "helpers.daily_usd",
+   "section": "helpers",
+   "label": "Daily total per session ($)",
+   "type": "optnum",
+   "min": 0.01,
+   "max": 100000,
+   "default": null,
+   "applies": "live",
+   "help": "Once one session's Helpers have spent this much today, it cannot start another. Blank: none."
+  },
+  {
+   "key": "helpers.max_running",
+   "section": "helpers",
+   "label": "Helpers running at once",
+   "type": "optint",
+   "min": 1,
+   "max": 100,
+   "default": null,
+   "applies": "live",
+   "help": "How many Helpers may run at the same time, across every session. Blank: no limit."
+  },
+  {
    "key": "list.hide_finished_hours",
    "section": "background",
    "label": "Hide finished sessions after (hours)",
@@ -714,6 +767,10 @@
   [
    "providers",
    "Providers"
+  ],
+  [
+   "helpers",
+   "Helpers"
   ],
   [
    "notify",

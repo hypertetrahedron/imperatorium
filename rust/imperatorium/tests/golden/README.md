@@ -39,6 +39,10 @@ The `service` and `events` sections (2026-11-30, Settings' Service and Event
 log), after `updates` in every settings answer: they have no fields.
 The `providers` section (2026-12-02, Settings > Providers: OpenRouter), after
 `worktrees` in every settings answer: it has no fields.
+The `helpers` section and its five fields (2026-12-04, Helpers: `enabled`,
+`budget_usd`, `max_budget_usd`, `daily_usd`, `max_running`, the dollar ones of
+the new `optnum` type), after `providers` and after `worktrees.confirm` in
+every settings answer.
 `inbox_twin/steps.jsonl` (2026-11-21): a session's record gains
 `last_stop_at` (when its last Stop hook came, for a "finishes" watch)
 after `last_event_at`; masked as a clock in both twins.
