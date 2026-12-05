@@ -84,23 +84,104 @@ impl Shared {
         }
     }
 
+    /// A recipe from config.json `relay.recipes`: {implement?, review
+    /// (one model or a list), rounds?, check?}.
+    fn relay_recipe(&self, name: &str) -> Result<Map<String, Value>, String> {
+        let cfg = self.config();
+        let recipes = get(&cfg, "relay.recipes").and_then(Value::as_object);
+        recipes.and_then(|r| r.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone()))
+            .and_then(|v| v.as_object().cloned())
+            .ok_or_else(|| {
+                let known: Vec<String> = recipes.map(|r| r.keys().cloned().collect()).unwrap_or_default();
+                if known.is_empty() { format!("no recipe called {name:?} (config.json relay.recipes has none)") }
+                else { format!("no recipe called {name:?}; there are {}", known.join(", ")) }
+            })
+    }
+
+    /// Haiku reads a message the phrases missed, as Fleet's Ask runs a model:
+    /// print mode, no tools, no hooks, no MCP servers, no saved session.
+    fn relay_planner(&self, text: &str) -> Option<rl::Asked> {
+        let model = get(&self.config(), "relay.planner_model").and_then(Value::as_str).unwrap_or("haiku").to_string();
+        let dir = self.state_dir();
+        let mut cmd = std::process::Command::new("claude");
+        cmd.args(["-p", "--model", &model, "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                  "--output-format", "json", "--settings", r#"{"disableAllHooks": true}"#,
+                  "--system-prompt", rl::PLANNER_SYSTEM, "--json-schema"])
+            .arg(rl::planner_schema().to_string())
+            .arg(format!("<message>\n{}\n</message>", crate::pyish::take(text, 4000)))
+            .current_dir(&dir);
+        for (k, _) in std::env::vars_os() {
+            let k = k.to_string_lossy().into_owned();
+            if k == "CLAUDECODE" || k == "CLAUDE_PID" || (k.starts_with("CLAUDE_CODE_") && k != "CLAUDE_CODE_GIT_BASH_PATH") {
+                cmd.env_remove(&k);
+            }
+        }
+        crate::proc::no_window(&mut cmd);
+        let out = crate::proc::run_timeout(&mut cmd, std::time::Duration::from_secs(60)).ok()?;
+        let reply: Value = serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).ok()?;
+        rl::from_planner(&reply)
+    }
+
     /// POST /api/relay/plan {text}: what a sentence would start, the models
     /// found - or why not; nothing is started. `relay: null` for a sentence
     /// that asks for no Relay.
     pub(super) fn relay_plan(&self, p: &Map<String, Value>) -> Value {
         let text = p.get("text").and_then(Value::as_str).unwrap_or("");
-        let Some(a) = rl::parse(text) else {
+        // The phrases first; free wording goes to the planner model when the
+        // window thinks it worth it (`llm`) and config does not say no.
+        let mut by_planner = false;
+        let parsed = rl::parse(text).or_else(|| {
+            let wanted = p.get("llm").and_then(Value::as_bool) == Some(true)
+                && get(&self.config(), "relay.planner").and_then(Value::as_bool) != Some(false);
+            let got = if wanted { self.relay_planner(text) } else { None };
+            by_planner = got.is_some();
+            got
+        });
+        let Some(mut a) = parsed else {
             return json!({"ok": true, "relay": null});
         };
-        let mut plan = rl::plan_json(&a);
         let mut errors = Vec::new();
-        for (k, asked) in [("implement", a.implement.clone()), ("review", Some(a.review.clone()))] {
-            match asked.map(|m| self.relay_model(&m, None)) {
-                Some(Ok(c)) => plan[k] = json!({"asked": plan[k], "model": c.model, "label": c.label,
-                                                "provider": c.provider.clone().unwrap_or_else(|| "claude".into())}),
-                Some(Err(e)) => errors.push(e),
-                None => {}
+        let mut check = None;
+        if let Some(name) = a.recipe.clone() {
+            match self.relay_recipe(&name) {
+                Ok(r) => {
+                    a.implement = a.implement.or(r.get("implement").and_then(Value::as_str).map(str::to_string));
+                    a.review = match r.get("review") {
+                        Some(Value::String(one)) => rl::split_reviewers(one),
+                        Some(Value::Array(many)) => many.iter().filter_map(Value::as_str).map(str::to_string).take(rl::MAX_REVIEWERS).collect(),
+                        _ => vec![],
+                    };
+                    a.rounds = a.rounds.or(r.get("rounds").and_then(Value::as_u64));
+                    check = r.get("check").and_then(Value::as_str).map(str::to_string);
+                    if a.review.is_empty() {
+                        errors.push(format!("the recipe {name:?} names no reviewer"));
+                    }
+                }
+                Err(e) => errors.push(e),
             }
+        }
+        let mut plan = rl::plan_json(&a);
+        plan["check"] = json!(check);
+        if by_planner {
+            plan["planner"] = json!(true);
+        }
+        let found = |me: &Self, m: &str| me.relay_model(m, None).map(|c| json!({"asked": m, "model": c.model, "label": c.label,
+                                                       "provider": c.provider.clone().unwrap_or_else(|| "claude".into())}));
+        if let Some(m) = a.implement.clone() {
+            match found(self, &m) {
+                Ok(v) => plan["implement"] = v,
+                Err(e) => errors.push(e),
+            }
+        }
+        let mut reviewers = Vec::new();
+        for m in &a.review {
+            match found(self, m) {
+                Ok(v) => reviewers.push(v),
+                Err(e) => errors.push(e),
+            }
+        }
+        if errors.is_empty() {
+            plan["reviewers"] = json!(reviewers);
         }
         json!({"ok": errors.is_empty(), "relay": plan, "error": (!errors.is_empty()).then(|| errors.join("; "))})
     }
@@ -114,32 +195,74 @@ impl Shared {
         }
         let text = |k: &str| p.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
         let Some(task) = text("task") else { return fail("say what the Relay should do (task)".into()) };
-        let Some(review_asked) = text("review") else { return fail("name the model that reviews (review)".into()) };
+        // A recipe fills in what the start leaves out.
+        let recipe = match text("recipe") {
+            Some(name) => match self.relay_recipe(&name) {
+                Ok(r) => r,
+                Err(e) => return fail(e),
+            },
+            None => Map::new(),
+        };
+        let from_recipe = |k: &str| recipe.get(k).and_then(Value::as_str).map(str::to_string);
+        // The reviewers: `reviewers` [{model, provider}] (the window), or
+        // `review` - one model, a list, or "a and b" - or the recipe's.
+        let asked_reviewers: Vec<(String, Option<String>)> = match (p.get("reviewers"), p.get("review").or(recipe.get("review"))) {
+            (Some(Value::Array(list)), _) if !list.is_empty() => list.iter().filter_map(|v| match v {
+                Value::String(m) => Some((m.clone(), None)),
+                Value::Object(o) => o.get("model").and_then(Value::as_str)
+                    .map(|m| (m.to_string(), o.get("provider").and_then(Value::as_str).map(str::to_string))),
+                _ => None,
+            }).collect(),
+            (_, Some(Value::String(one))) => {
+                let names = rl::split_reviewers(one);
+                let prov = if names.len() == 1 { text("review_provider") } else { None };
+                names.into_iter().map(|m| (m, prov.clone())).collect()
+            }
+            (_, Some(Value::Array(list))) => list.iter().filter_map(Value::as_str).map(|m| (m.to_string(), None)).collect(),
+            _ => vec![],
+        };
+        if asked_reviewers.is_empty() {
+            return fail("name the model that reviews (review)".into());
+        }
+        if asked_reviewers.len() > rl::MAX_REVIEWERS {
+            return fail(format!("at most {} reviewers", rl::MAX_REVIEWERS));
+        }
         let parent = self.helper_parent(p);
         let parent_model = parent.as_ref().and_then(|r| r.get("model").and_then(Value::as_str)).map(str::to_string);
-        let Some(impl_asked) = text("implement").or(parent_model) else {
+        let Some(impl_asked) = text("implement").or(from_recipe("implement")).or(parent_model) else {
             return fail("name the model that implements (implement)".into());
         };
         let implement = match self.relay_model(&impl_asked, text("implement_provider").as_deref()) {
             Ok(c) => c,
             Err(e) => return fail(format!("implement: {e}")),
         };
-        let review = match self.relay_model(&review_asked, text("review_provider").as_deref()) {
-            Ok(c) => c,
-            Err(e) => return fail(format!("review: {e}")),
-        };
-        if implement.model == review.model && implement.provider == review.provider {
-            return fail("the reviewer must be another model than the implementer".into());
+        let mut reviewers = Vec::new();
+        for (m, prov) in &asked_reviewers {
+            let c = match self.relay_model(m, prov.as_deref()) {
+                Ok(c) => c,
+                Err(e) => return fail(format!("review: {e}")),
+            };
+            if c.model == implement.model && c.provider == implement.provider {
+                return fail("a reviewer must be another model than the implementer".into());
+            }
+            if !reviewers.iter().any(|r: &Candidate| r.model == c.model && r.provider == c.provider) {
+                reviewers.push(c);
+            }
         }
-        let rounds = rl::rounds_of(p.get("rounds").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))));
+        let review_label = reviewers.iter().map(|c| c.label.clone()).collect::<Vec<_>>().join(" + ");
+        let rounds = rl::rounds_of(p.get("rounds").or(recipe.get("rounds"))
+            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))));
+        let check = text("check").or(from_recipe("check"));
+        let review = &reviewers[0];
         let id = rl::new_id();
         let mut rec = Map::new();
         for (k, v) in [
             ("id", json!(id)), ("state", json!("running")), ("task", json!(task)), ("rounds", json!(rounds)), ("round", json!(0)),
             ("implement_model", json!(implement.model)), ("implement_provider", json!(implement.provider)),
             ("implement_label", json!(implement.label)), ("review_model", json!(review.model)),
-            ("review_provider", json!(review.provider)), ("review_label", json!(review.label)),
-            ("check", json!(text("check"))), ("started_at", json!(Self::now())), ("steps", json!([])),
+            ("review_provider", json!(review.provider)), ("review_label", json!(review_label)),
+            ("reviewers", json!(reviewers.iter().map(|c| json!({"model": c.model, "provider": c.provider, "label": c.label})).collect::<Vec<_>>())),
+            ("check", json!(check)), ("recipe", json!(text("recipe"))), ("started_at", json!(Self::now())), ("steps", json!([])),
         ] {
             rec.insert(k.into(), v);
         }
@@ -155,7 +278,7 @@ impl Shared {
         self.save_relay(&rec);
         self.relay_book().insert(id.clone(), rec.clone());
         store.add_event_json(json!({"kind": "relay_start", "session_id": rec.get("parent"),
-            "summary": format!("Relay {id}: {} builds, {} reviews: {}", implement.label, review.label, crate::pyish::take(&task, 200)),
+            "summary": format!("Relay {id}: {} builds, {} reviews: {}", implement.label, review_label, crate::pyish::take(&task, 200)),
             "relay": id}));
         let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
             return fail("the dispatcher is stopping".into());
@@ -170,7 +293,7 @@ impl Shared {
             self.relay_update(&id, json!({"state": "failed", "error": e.to_string()}));
             return fail(e.to_string());
         }
-        json!({"ok": true, "id": id, "implement": implement.label, "review": review.label, "rounds": rounds})
+        json!({"ok": true, "id": id, "implement": implement.label, "review": review_label, "rounds": rounds, "check": rec["check"]})
     }
 
     fn relay_stopping(&self, id: &str) -> bool {
@@ -295,6 +418,21 @@ impl Shared {
         }
         let mut account = s(&h, "answer").unwrap_or("").to_string();
         let mut earlier: Option<(String, String)> = None;
+        // No check named: the project's own, from config.json relay.checks.
+        let check = check.or_else(|| rl::check_for(get(&self.config(), "relay.checks"), &worktree, s(&h, "main")));
+        if check.is_some() && s(&rec, "check").is_none() {
+            self.relay_update(id, json!({"check": check, "check_from": "relay.checks"}));
+        }
+        let reviewers: Vec<Map<String, Value>> = rec.get("reviewers").and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_object().cloned()).collect())
+            .filter(|v: &Vec<Map<String, Value>>| !v.is_empty())
+            .unwrap_or_else(|| vec![{
+                let mut m = Map::new();
+                m.insert("model".into(), rec["review_model"].clone());
+                m.insert("provider".into(), rec["review_provider"].clone());
+                m.insert("label".into(), json!(review_label));
+                m
+            }]);
         // 2. Rounds of check, review and fix.
         for round in 1..=rounds {
             self.relay_update(id, json!({"round": round}));
@@ -324,31 +462,44 @@ impl Shared {
                 }
                 check_text = Some(out);
             }
-            let mut body = Map::new();
+            // Every reviewer at once, each on the same diff and brief.
             let earlier_ref = earlier.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
-            for (k, v) in [("model", json!(rec["review_model"])), ("provider", rec["review_provider"].clone()),
-                           ("brief", json!(rl::review_brief(&task, &account, check_text.as_deref(), earlier_ref))),
-                           ("access", json!("read")), ("cwd", json!(worktree)), ("attach", json!([format!("diff:{start}")])),
-                           ("title", json!(format!("Relay {id}: review {round}")))] {
-                body.insert(k.into(), v);
+            let brief = rl::review_brief(&task, &account, check_text.as_deref(), earlier_ref);
+            let mut started = Vec::new();
+            for (n, r) in reviewers.iter().enumerate() {
+                let mut body = Map::new();
+                let suffix = if reviewers.len() > 1 { format!(" ({})", n + 1) } else { String::new() };
+                for (k, v) in [("model", r["model"].clone()), ("provider", r.get("provider").cloned().unwrap_or(Value::Null)),
+                               ("brief", json!(brief)), ("access", json!("read")), ("cwd", json!(worktree)),
+                               ("attach", json!([format!("diff:{start}")])),
+                               ("title", json!(format!("Relay {id}: review {round}{suffix}")))] {
+                    body.insert(k.into(), v);
+                }
+                if body["provider"].is_null() {
+                    body.insert("provider".into(), json!("claude"));
+                }
+                match self.relay_helper(store, id, body) {
+                    Ok(h) => started.push((h, s(r, "label").unwrap_or("a reviewer").to_string())),
+                    Err(e) => return ("failed".into(), Some(format!("a reviewer did not start: {e}"))),
+                }
             }
-            if body["provider"].is_null() {
-                body.insert("provider".into(), json!("claude"));
+            let mut reviews = Vec::new();
+            let mut approved = true;
+            for (hid, label) in &started {
+                let r = self.relay_wait(id, hid);
+                if let Some(e) = stopped(self).or_else(|| ended(&r, "review")) {
+                    return e;
+                }
+                let text = s(&r, "answer").unwrap_or("").to_string();
+                // No verdict line: read as "changes", the safe side.
+                let yes = rl::verdict(&text).unwrap_or(false);
+                approved &= yes;
+                self.relay_step(id, json!({"kind": "review", "round": round, "helper": hid, "reviewer": label, "approved": yes,
+                                           "verdict_given": rl::verdict(&text).is_some(), "at": Self::now()}));
+                reviews.push((label.clone(), text));
             }
-            let reviewer = match self.relay_helper(store, id, body) {
-                Ok(h) => h,
-                Err(e) => return ("failed".into(), Some(format!("the reviewer did not start: {e}"))),
-            };
-            let r = self.relay_wait(id, &reviewer);
-            if let Some(e) = stopped(self).or_else(|| ended(&r, "review")) {
-                return e;
-            }
-            let review = s(&r, "answer").unwrap_or("").to_string();
+            let review = rl::merge_reviews(&reviews);
             let _ = std::fs::write(self.relays_dir().join(id).join(format!("review-{round}.md")), &review);
-            // No verdict line: read as "changes", the safe side.
-            let approved = rl::verdict(&review).unwrap_or(false);
-            self.relay_step(id, json!({"kind": "review", "round": round, "helper": reviewer, "approved": approved,
-                                       "verdict_given": rl::verdict(&review).is_some(), "at": Self::now()}));
             self.relay_update(id, json!({"last_review": review}));
             if approved {
                 return ("approved".into(), None);

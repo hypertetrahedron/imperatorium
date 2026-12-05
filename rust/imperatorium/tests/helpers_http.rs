@@ -228,3 +228,29 @@ fn a_writing_helper_works_in_a_worktree_of_its_own() {
     let (_, r) = d.post("/api/helper", &json!({"model": "sonnet", "brief": "x", "cwd": plain.to_string_lossy(), "access": "write", "where": "here"}));
     assert_eq!((r["ok"].as_bool(), r["where"].as_str()), (Some(true), Some("here")), "{r}");
 }
+
+/// Several Helpers waited for together: asking two models and comparing.
+#[test]
+fn helpers_are_waited_for_together() {
+    let tmp = TempDir::new("helpers-many");
+    let proj = tmp.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let p = proj.to_string_lossy().into_owned();
+    let d = Dispatcher::start(Options {
+        config: Some(json!({"roots": [tmp.path.to_string_lossy()], "providers": {"openrouter": {"enabled": false}}})),
+        fake_cli: vec!["claude.exe"],
+        env: vec![("FAKE_PRINT_SECONDS".into(), "1".into())],
+        ..Options::new()
+    });
+    let start = |m: &str| {
+        let (_, r) = d.post("/api/helper", &json!({"model": m, "brief": format!("opinion from {m}"), "cwd": p, "access": "none"}));
+        r["id"].as_str().unwrap().to_string()
+    };
+    let (a, b) = (start("haiku"), start("sonnet"));
+    let (_, got) = d.get(&format!("/api/helper/wait?ids={a},{b}&wait=30&all=1"));
+    assert_eq!(got["all_done"], true, "{got}");
+    let answers: Vec<&str> = got["helpers"].as_array().unwrap().iter().map(|h| h["answer"].as_str().unwrap()).collect();
+    assert_eq!(answers, ["fake answer to: opinion from haiku", "fake answer to: opinion from sonnet"]);
+    let (_, bad) = d.get("/api/helper/wait?ids=h-000000&wait=1");
+    assert!(bad["error"].as_str().unwrap().contains("no such Helper"), "{bad}");
+}

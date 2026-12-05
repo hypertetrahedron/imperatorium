@@ -516,7 +516,9 @@ fn cmd_relay(a: &Args, base: &str) -> Res<i32> {
     match action {
         "start" => {
             let task = a.pos[1..].join(" ");
-            let Some(review) = a.opt("review") else { return fail("relay start needs --review MODEL") };
+            if a.opt("review").is_none() && a.opt("recipe").is_none() {
+                return fail("relay start needs --review MODEL (or --recipe NAME)");
+            }
             if task.trim().is_empty() {
                 return fail("relay start needs the task");
             }
@@ -524,8 +526,11 @@ fn cmd_relay(a: &Args, base: &str) -> Res<i32> {
                 Some(c) => c.to_string(),
                 None => std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
             };
-            let mut body = json!({"task": task, "review": review, "cwd": cwd});
-            for k in ["implement", "check"] {
+            let mut body = json!({"task": task, "cwd": cwd});
+            if let Some(r) = a.opt("review") {
+                body["review"] = json!(r.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>());
+            }
+            for k in ["implement", "check", "recipe"] {
                 if let Some(v) = a.opt(k) {
                     body[k] = json!(v);
                 }
@@ -1086,7 +1091,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("Window", "streamdeck", "", "The Stream Deck surface"),
     ("Window", "voice", "...", "The dictation model: fetch and check"),
     ("Sessions", "helper", "start --model M [--attach A,B] [--access read|none] [--cwd DIR] [--session S] [--wait S] [--budget USD] BRIEF | show ID [--wait S] | list | send ID TEXT | stop ID", "Helpers: another model (Claude, or a provider's) answers a brief; with --wait, start waits for the answer"),
-    ("Sessions", "relay", "start --review M [--implement M] [--rounds N] [--check CMD] [--cwd DIR] TASK | plan TEXT | show ID | list | stop ID", "Relays: one model implements in a worktree, another reviews, the first fixes, for up to N rounds"),
+    ("Sessions", "relay", "start --review M[,M] [--implement M] [--rounds N] [--check CMD] [--recipe NAME] [--cwd DIR] TASK | plan TEXT | show ID | list | stop ID", "Relays: one model implements in a worktree, another reviews, the first fixes, for up to N rounds"),
     ("Sessions", "provider", "list | key NAME | set-key NAME [--from FILE] | forget-key NAME | models NAME [--refresh] | check NAME", "Provider profiles (OpenRouter): a session's model calls go to that provider's key; `key NAME` is what Claude Code's apiKeyHelper runs"),
     ("Sessions", "sessions", "[--json]", "List live sessions (* = wants attention); also: sessions chain|info|titles|items|list|stats ID, sessions batch (a whole corpus in one run)"),
     ("Sessions", "projects", "[--json]", "List the projects the dispatcher knows"),
@@ -1171,7 +1176,7 @@ fn spec_of(name: &str) -> Spec {
         "resume" | "fork" => Spec { valued: &[("", "prompt")], flags: &[JSON, ("", "bg")] },
         "events" => Spec { valued: &[("n", "n")], flags: &[JSON] },
         "relay" => Spec {
-            valued: &[("", "review"), ("", "implement"), ("", "rounds"), ("", "check"), ("", "cwd")],
+            valued: &[("", "review"), ("", "implement"), ("", "rounds"), ("", "check"), ("", "cwd"), ("", "recipe")],
             flags: &[JSON],
         },
         "helper" => Spec {

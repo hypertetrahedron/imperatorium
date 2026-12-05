@@ -94,8 +94,10 @@ fn tools() -> Value {
              "wait": {"type": "number", "description": "Seconds to wait for the answer (0-1500, default 1500)"}},
            "required": ["model", "brief"]}},
         {"name": "helper_wait",
-         "description": "Wait for a Helper you started to finish, up to `seconds` (default 1500), and return its answer.",
-         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "seconds": {"type": "number"}}, "required": ["id"]}},
+         "description": "Wait for Helpers you started, up to `seconds` (default 1500), and return their answers. One Helper: `id`. Several (to ask several models the same thing and compare, or let two attempt a task): `ids`, with `all: true` to wait for every one, or false (default) to return as soon as the first finishes. Start them with helper_start and wait: 0, then wait for them together.",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"},
+             "ids": {"type": "array", "items": {"type": "string"}}, "all": {"type": "boolean"},
+             "seconds": {"type": "number"}}}},
         {"name": "helper_result",
          "description": "A Helper's state and answer now, without waiting.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
@@ -111,11 +113,12 @@ fn tools() -> Value {
          "description": "Start a Relay: Imperatorium runs a task through several models in a fixed loop, in a new git worktree made from this branch - one model implements and commits, the project's check runs (if given), another model reviews the diff, the implementer fixes what the reviewer found, and the review repeats, for up to `rounds` rounds (default 2) or until the reviewer approves. Use it when the person asks for that whole cycle, e.g. 'implement X using opus and then review with gpt-6.2 sol'. It runs in the background: this call returns at once, and the outcome (approved, unresolved with the last review, failed or stopped, with the branch) is delivered into this session when it ends. The implementer defaults to this session's own model. Write `task` as a complete brief: the implementer sees nothing of this conversation.",
          "inputSchema": {"type": "object", "properties": {
              "task": {"type": "string", "description": "What to build, complete in itself"},
-             "review": {"type": "string", "description": "The reviewing model, as the person named it"},
+             "review": {"type": "string", "description": "The reviewing model as the person named it - or up to three, reviewing in parallel: 'gpt-6.2 sol and gemini 4 neon' (approved only when every one approves)"},
+             "recipe": {"type": "string", "description": "A named recipe from the person's config (relay.recipes) that supplies the models, rounds and check"},
              "implement": {"type": "string", "description": "The implementing model (default: this session's own)"},
              "rounds": {"type": "integer", "description": "Review rounds at most, 1-5 (default 2)"},
-             "check": {"type": "string", "description": "A command that checks the work, e.g. `cargo test` or `npm test` (run in the worktree)"}},
-           "required": ["task", "review"]}},
+             "check": {"type": "string", "description": "A command that checks the work, e.g. `cargo test` or `npm test` (run in the worktree). Leave out to use the project's own (config relay.checks), if it has one"}},
+           "required": ["task"]}},
         {"name": "relay_result",
          "description": "Where a Relay stands: its round, its steps, and once it ends its outcome and the reviewer's last word.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
@@ -364,6 +367,22 @@ fn call(name: &str, a: &Map<String, Value>) -> Out {
             body.insert("mid_turn".into(), json!(true));
             let started = post("/api/helper", Value::Object(body))?;
             helper_then_wait(started, wait_of(a, "wait"))
+        }
+        "helper_wait" if a.get("ids").and_then(Value::as_array).is_some_and(|v| !v.is_empty()) => {
+            let wait = wait_of(a, "seconds");
+            let ids: Vec<String> = a["ids"].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_string).collect();
+            for i in &ids {
+                note_waiting(i);
+            }
+            let all = a.get("all").and_then(Value::as_bool).unwrap_or(false);
+            let got = get_long(&format!("/api/helper/wait?ids={}&wait={wait}&all={}", quote(&ids.join(",")), u8::from(all)), wait)?;
+            if got.get("ok") != Some(&json!(true)) {
+                return Ok(got);
+            }
+            let parts: Vec<String> = got["helpers"].as_array().into_iter().flatten()
+                .map(|h| match helper_text(h) { Ok(Value::String(s)) => s, Ok(v) => v.to_string(), Err(e) => e })
+                .collect();
+            Ok(json!(parts.join("\n\n")))
         }
         "helper_wait" => {
             let wait = wait_of(a, "seconds");

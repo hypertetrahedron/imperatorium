@@ -742,6 +742,11 @@ impl Shared {
                 (200, Body::Json(self.helper_get(&arg("id"), wait)))
             }
             ("GET", "/api/helpers") => (200, Body::Json(self.helper_list(&arg("parent")))),
+            ("GET", "/api/helper/wait") => {
+                let ids: Vec<String> = arg("ids").split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                let wait = arg("wait").parse::<f64>().ok().filter(|w| w.is_finite()).unwrap_or(0.0);
+                (200, Body::Json(self.helper_wait_many(&ids, wait, arg("all") == "1")))
+            }
             ("GET", "/api/relay") => (200, Body::Json(self.relay_get(&arg("id")))),
             ("GET", "/api/relays") => (200, Body::Json(self.relay_list())),
             ("GET", "/api/decisions") => (

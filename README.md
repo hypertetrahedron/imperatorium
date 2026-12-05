@@ -918,6 +918,11 @@ fits several models is refused with the candidates. Nothing is guessed.
   asked and starts a turn there by itself, framed as a Helper's answer,
   never as you.
 - A follow-up (`helper_send`) continues the Helper's own conversation.
+- **Several Helpers can be waited on together**: `helper_wait` with `ids`
+  returns when the first finishes, or with `all` when every one has. This is
+  for asking several models the same thing and comparing, or for letting
+  two attempt a task. `GET /api/helper/wait?ids=a,b&wait=S&all=1` is the
+  same over HTTP.
 - While a writing Helper waits for you on a permission prompt, the session
   waiting for it is told so, and can tell you.
 
@@ -1010,9 +1015,36 @@ on a model remembering the next step:
 
   ```
   imperatorium relay start --implement opus --review "gpt-6.2 sol" --rounds 2 --check "npm test" "Add CSV export to the report page"
+  imperatorium relay start --review "gpt-6.2 sol,gemini 4 neon" --recipe gpt-review "Add CSV export"
   imperatorium relay plan "add export using opus and then review with gpt-6.2 sol"
   imperatorium relay list | show r-1a2b3c | stop r-1a2b3c
   ```
+
+**Several reviewers.** "then review with gpt-6.2 sol and gemini 4 neon" (at
+most three) reviews in parallel. It is approved only when every reviewer
+approves, and the fixer gets every review, each labelled with its reviewer.
+
+**A project's own check.** A start that names no check takes the project's
+from `config.json`: `"relay": {"checks": {"gem-trip": "npm test",
+"C:\src\api": "cargo test"}}`. The key is a project folder's name or its
+path, and a worktree takes its project's check.
+
+**Recipes.** A recipe is a named Relay in `config.json`:
+
+```json
+"relay": {"recipes": {"gpt-review": {"implement": "opus", "review": ["gpt-6.2 sol"], "rounds": 2, "check": "npm test"}}}
+```
+
+"add CSV export with recipe gpt-review" uses one, as do `--recipe gpt-review`
+and `recipe` in `relay_start`.
+
+**Free wording.** A message the fixed phrases miss but that names a review
+and two model families ("get kimi to build the export and have gpt look it
+over") is read by Haiku. It runs as Fleet's Ask does: no tools, no hooks,
+under a tenth of a cent. The Plan Card says the plan was read by a model.
+A message naming one model ("have this reviewed by gpt") is sent at once
+with no model call. `relay.planner: false` turns the planner off, and
+`relay.planner_model` picks another model.
 
 **How it runs.** The steps are Helpers, so each one is a row in the
 session's task list, with Stop. The implementer's permission prompts park

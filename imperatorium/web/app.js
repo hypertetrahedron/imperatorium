@@ -5652,15 +5652,25 @@ function slashKey(open, typed, names, key){
 // (2026-12-04): the card says what would run, and nothing runs until Start.
 // Pure: worth asking the dispatcher about (it reads the sentence itself).
 const mayBeRelay = t => !/^\//.test(t) && /\bthen\b[\s\S]*\b(review|reviewed|check|checked)\b[\s\S]*\b(with|using|by|on|via)\b/i.test(t);
+// Pure: free wording worth a model's reading (the planner): a review word and
+// at least two model families named. One family ("have this reviewed by
+// gpt") is a Helper request, sent at once.
+const MODEL_FAMILIES = /\b(opus|sonnet|haiku|fable|claude|gpt|o\d|gemini|kimi|glm|deepseek|qwen|grok|minimax|mistral|llama|codestral)\b/gi;
+const needsPlanner = t => !/^\//.test(t) && /\b(review\w*|look\w* (it )?over|check\w*)\b/i.test(t) &&
+  new Set((t.match(MODEL_FAMILIES) || []).map(m => m.toLowerCase())).size >= 2;
 // Pure: the card for /api/relay/plan's answer `d`, for session `s`.
 function relayCard(d, s){
   const r = d.relay || {};
   const who = (x, fallback) => x && x.label ? `<b>${esc(x.label)}</b>` : x && x.asked ? `<b>${esc(x.asked)}</b>` : fallback;
   const body = [
     `<p><b>Task:</b> ${esc(r.task || "")}</p>`,
+    r.planner ? `<p class=sbmute>Read by a model from your wording: check the task and the models before you start.</p>` : "",
     `<p><b>Builds:</b> ${who(r.implement, `<b>${esc((s && s.model) || "this session's model")}</b>`)}` +
       ` - in a new worktree from ${esc((s && nameOf(s)) || "this session")}'s branch, committing there</p>`,
-    `<p><b>Reviews:</b> ${who(r.review, "")} - reads the diff, can change nothing</p>`,
+    `<p><b>Reviews:</b> ${(Array.isArray(r.reviewers) ? r.reviewers : []).map(x => typeof x === "string" ? `<b>${esc(x)}</b>` : who(x, "")).join(" and ")}` +
+      `${(r.reviewers || []).length > 1 ? " - in parallel; approved only when every one approves" : ""} - reads the diff, can change nothing</p>`,
+    r.recipe ? `<p><b>Recipe:</b> ${esc(r.recipe)}</p>` : "",
+    r.check ? `<p><b>Check:</b> <code>${esc(r.check)}</code> before each review</p>` : "",
     `<p><b>Rounds:</b> up to ${esc(String(r.rounds || 2))}: review, fix, review again, until the reviewer approves</p>`,
     `<p class=sbmute>The outcome comes back into this session and starts a turn there. The branch is in the Worktrees tab to merge, open a PR or discard.</p>`,
   ];
@@ -5671,16 +5681,20 @@ function relayCard(d, s){
 }
 // Asks, and starts it if wanted: true when the message was dealt with.
 async function maybeRelay(s, text){
-  if (!mayBeRelay(text)) return false;
+  const phrased = mayBeRelay(text), free = !phrased && needsPlanner(text);
+  if (!phrased && !free) return false;
+  if (free) say("reading it as a possible Relay…", key(s));
   let d;
-  try { d = await post("/api/relay/plan", {text}); } catch (e) { return false; }
+  try { d = await post("/api/relay/plan", {text, llm: free}); } catch (e) { return false; }
   if (!d || !d.relay) return false;
   const pick = await spawnDialog("Relay", relayCard(d, s));
   if (pick === "cancel") return true;
   if (pick === "send") return false;
   const r = d.relay;
-  const body = {task: r.task, review: r.review.model, review_provider: r.review.provider, rounds: r.rounds,
-                parent: key(s), cwd: s.cwd};
+  const body = {task: r.task, reviewers: (r.reviewers || []).map(x => ({model: x.model, provider: x.provider})),
+                rounds: r.rounds, parent: key(s), cwd: s.cwd};
+  if (r.recipe) body.recipe = r.recipe;
+  if (r.check) body.check = r.check;
   if (r.implement && r.implement.model){ body.implement = r.implement.model; body.implement_provider = r.implement.provider; }
   let out;
   try { out = await post("/api/relay", body); } catch (e) { out = {ok: false, error: "the dispatcher did not answer"}; }

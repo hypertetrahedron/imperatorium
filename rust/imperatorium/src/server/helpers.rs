@@ -751,6 +751,42 @@ impl Shared {
         json!({"ok": true, "released": id})
     }
 
+    /// GET /api/helper/wait?ids=a,b&wait=S&all=1: several Helpers at once -
+    /// when the first of them is over (or, with `all`, every one), or S
+    /// seconds have passed. For asking several models and comparing, or
+    /// competing attempts. Each is answered as `helper_get` answers.
+    pub(super) fn helper_wait_many(&self, ids: &[String], wait: f64, all: bool) -> Value {
+        let ids: Vec<String> = ids.iter().filter(|i| hp::valid_id(i)).cloned().collect();
+        if ids.is_empty() {
+            return json!({"ok": false, "error": "name the Helpers (ids)"});
+        }
+        let wait = wait.clamp(0.0, hp::MAX_WAIT_S);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(wait);
+        let mut b = self.helper_book();
+        loop {
+            if let Some(missing) = ids.iter().find(|i| !b.recs.contains_key(*i)) {
+                return json!({"ok": false, "error": format!("no such Helper: {missing}")});
+            }
+            let over: Vec<bool> = ids.iter().map(|i| hp::is_final(s(&b.recs[i], "state").unwrap_or(""))).collect();
+            let met = if all { over.iter().all(|x| *x) } else { over.iter().any(|x| *x) };
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if met || left.is_zero() {
+                let list: Vec<Value> = ids.iter().map(|i| public(&b.recs[i], true)).collect();
+                return json!({"ok": true, "helpers": list, "all_done": over.iter().all(|x| *x)});
+            }
+            for i in &ids {
+                *b.waiters.entry(i.clone()).or_default() += 1;
+            }
+            let (g, _) = self.helpers.changed.wait_timeout(b, left).unwrap_or_else(|e| e.into_inner());
+            b = g;
+            for i in &ids {
+                if let Some(n) = b.waiters.get_mut(i) {
+                    *n = n.saturating_sub(1);
+                }
+            }
+        }
+    }
+
     /// GET /api/helpers?parent=: the newest first, answers cut short.
     pub(super) fn helper_list(&self, parent: &str) -> Value {
         let b = self.helper_book();

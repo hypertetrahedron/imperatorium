@@ -619,7 +619,7 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
             Some((&streams, MAX_STREAMS))
         } else if method == "POST" && path == "/permission/park" {
             Some((&parked, MAX_PARKED))
-        } else if method == "GET" && path == "/api/helper" && request.url().contains("wait=") {
+        } else if method == "GET" && (path == "/api/helper" || path == "/api/helper/wait") && request.url().contains("wait=") {
             // A caller waiting for a Helper's answer, for up to 25 minutes.
             Some((&helper_waits, MAX_HELPER_WAITS))
         } else {

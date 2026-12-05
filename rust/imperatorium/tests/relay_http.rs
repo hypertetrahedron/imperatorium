@@ -102,7 +102,45 @@ fn a_relay_that_never_satisfies_its_reviewer_is_unresolved() {
     let (_, plan) = d.post("/api/relay/plan", &json!({"text": "add a parse test using sonnet and then review with haiku, up to 3 rounds"}));
     assert_eq!(plan["ok"], true, "{plan}");
     assert_eq!((plan["relay"]["task"].as_str(), plan["relay"]["rounds"].as_u64()), (Some("add a parse test"), Some(3)));
-    assert_eq!((plan["relay"]["implement"]["model"].as_str(), plan["relay"]["review"]["model"].as_str()), (Some("sonnet"), Some("haiku")));
+    assert_eq!((plan["relay"]["implement"]["model"].as_str(), plan["relay"]["reviewers"][0]["model"].as_str()), (Some("sonnet"), Some("haiku")));
     let (_, none) = d.post("/api/relay/plan", &json!({"text": "add a parse test"}));
     assert!(none["relay"].is_null(), "{none}");
+}
+
+/// Two reviewers in parallel, the project's check from config.json, and the
+/// whole Relay named by a recipe: approved only once both approve.
+#[test]
+fn a_recipe_runs_two_reviewers_and_the_projects_own_check() {
+    let tmp = TempDir::new("relay-recipe");
+    let p = repo(&tmp);
+    // Round 1: the first reviewer asks for changes, the second approves;
+    // round 2: both approve.
+    let d = Dispatcher::start(Options {
+        config: Some(json!({"roots": [tmp.path.to_string_lossy()], "providers": {"openrouter": {"enabled": false}},
+            "relay": {"checks": {"proj": "exit 0"},
+                      "recipes": {"two-eyes": {"implement": "sonnet", "review": ["haiku", "opus"], "rounds": 3}}}})),
+        fake_cli: vec!["claude.exe"],
+        env: vec![("FAKE_VERDICTS".into(), "CHANGES,APPROVE,APPROVE,APPROVE".into())],
+        ..Options::new()
+    });
+    let (_, plan) = d.post("/api/relay/plan", &json!({"text": "add a parse test with recipe two-eyes"}));
+    assert_eq!(plan["ok"], true, "{plan}");
+    let models: Vec<&str> = plan["relay"]["reviewers"].as_array().unwrap().iter().map(|r| r["model"].as_str().unwrap()).collect();
+    assert_eq!((models, plan["relay"]["implement"]["model"].as_str(), plan["relay"]["rounds"].as_u64()), (vec!["haiku", "opus"], Some("sonnet"), Some(3)));
+    let (_, bad) = d.post("/api/relay/plan", &json!({"text": "add a parse test with recipe nope"}));
+    assert!(bad["error"].as_str().unwrap().contains("there are two-eyes"), "{bad}");
+
+    let (_, r) = d.post("/api/relay", &json!({"task": "Add a parse test", "recipe": "two-eyes", "cwd": p}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["review"], "Haiku (Claude) + Opus (Claude)");
+    let done = finished(&d, r["id"].as_str().unwrap());
+    assert_eq!((done["state"].as_str(), done["round"].as_u64()), (Some("approved"), Some(2)), "{done}");
+    assert_eq!(done["check"], "exit 0", "relay.checks named by the project's folder");
+    let kinds: Vec<String> = done["steps"].as_array().unwrap().iter()
+        .map(|s| format!("{}{}", s["kind"].as_str().unwrap(), s["approved"].as_bool().map(|a| if a { "+" } else { "-" }).unwrap_or(""))).collect();
+    assert_eq!(kinds, ["implement", "check", "review-", "review+", "fix", "check", "review+", "review+"], "{done}");
+    // The fixer heard from both reviewers, each labelled.
+    let fix = print_runs(&d).into_iter().find(|c| c["stdin"].as_str().unwrap_or("").starts_with("A reviewer (")).unwrap();
+    let text = fix["stdin"].as_str().unwrap();
+    assert!(text.contains("<review from=\"Haiku (Claude)\">") && text.contains("<review from=\"Opus (Claude)\">"), "{text}");
 }

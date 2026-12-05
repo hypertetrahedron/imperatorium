@@ -88,11 +88,16 @@ describe("The Relay Plan Card", () => {
       mayBeRelay("add tests, then have it reviewed by kimi"),
       mayBeRelay("fix the bug"), mayBeRelay("review this with care"), mayBeRelay("/review then with x")]`),
       [true, true, false, false, false]);
+    assert.deepEqual(runCard(`[
+      needsPlanner("get kimi to build the CSV export and have gpt-6.2 sol look it over"),
+      needsPlanner("build it with opus, gemini should review"),
+      needsPlanner("have this plan reviewed by gpt-6.2 sol"),
+      needsPlanner("compare opus and gpt on speed")]`), [true, true, false, false]);
   });
   it("says what would run, and offers Start only when both models were found", () => {
     const ok = {ok: true, relay: {task: "add export", rounds: 2,
       implement: {asked: "opus", model: "opus", label: "Opus 5.5 (Claude)", provider: "claude"},
-      review: {asked: "gpt-6.2 sol", model: "openai/gpt-6.2-sol", label: "GPT-6.2 Sol (OpenRouter)", provider: "openrouter"}}};
+      reviewers: [{asked: "gpt-6.2 sol", model: "openai/gpt-6.2-sol", label: "GPT-6.2 Sol (OpenRouter)", provider: "openrouter"}]}};
     const c = runCard(`relayCard(${j(ok)}, {name: "gem-trip"})`);
     assert.match(c.body, /<b>Task:<\/b> add export/);
     assert.match(c.body, /<b>Builds:<\/b> <b>Opus 5.5 \(Claude\)<\/b> - in a new worktree from gem-trip's branch/);
@@ -100,7 +105,10 @@ describe("The Relay Plan Card", () => {
     assert.deepEqual(c.buttons.map(b => b[0]), ["relay", "send", "cancel"]);
     const noImpl = runCard(`relayCard(${j({...ok, relay: {...ok.relay, implement: null}})}, {name: "x", model: "claude-sonnet-5-5"})`);
     assert.match(noImpl.body, /<b>Builds:<\/b> <b>claude-sonnet-5-5<\/b>/, "the session's own model");
-    const bad = runCard(`relayCard(${j({ok: false, error: "no model called \"gpt-9\"", relay: {...ok.relay, review: "gpt-9"}})}, {name: "x"})`);
+    const two = runCard(`relayCard(${j({...ok, relay: {...ok.relay, check: "npm test", reviewers: [...ok.relay.reviewers, {model: "g", label: "Gemini 4 Neon (OpenRouter)"}]}})}, {name: "x"})`);
+    assert.match(two.body, /GPT-6.2 Sol \(OpenRouter\)<\/b> and <b>Gemini 4 Neon \(OpenRouter\)<\/b> - in parallel; approved only when every one approves/);
+    assert.match(two.body, /<b>Check:<\/b> <code>npm test<\/code>/);
+    const bad = runCard(`relayCard(${j({ok: false, error: "no model called \"gpt-9\"", relay: {...ok.relay, reviewers: ["gpt-9"]}})}, {name: "x"})`);
     assert.match(bad.body, /class=sbwarn>no model called/);
     assert.deepEqual(bad.buttons.map(b => b[0]), ["send", "cancel"], "nothing to start");
   });
