@@ -330,6 +330,14 @@ async function opData($: Engine, op: Op): Promise<unknown> {
         permissions: await $.settings.read({ key: 'permissions' }).catch(() => null),
         hooks: await $.settings.read({ key: 'hooks' }).catch(() => null),
       }
+    // Stops one background task - a shell, a subagent, a monitor, a
+    // teammate - with Claude Code's own TaskStop, as the model would, but
+    // with no turn (2026-12-05, Stop all: docs/research-stop-all.md).
+    case 'task_stop': {
+      const got = await $.tool.call({ tool: 'TaskStop', task_id: String(args.task_id) } as never) as { text?: string; isError?: boolean }
+      if (got && got.isError) throw new Error(got.text || 'TaskStop failed')
+      return { text: got && got.text ? got.text : null }
+    }
     default:
       throw new Error('unknown op ' + op.op)
   }

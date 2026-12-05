@@ -208,6 +208,12 @@ fn pick(found: Vec<&Candidate>) -> Resolved {
         .into_iter()
         .filter(|c| seen.insert((c.provider.clone(), c.model.to_lowercase())))
         .collect();
+    // Several fit, and exactly one is on the person's own list (Settings >
+    // Providers, or the login's): that is the one they mean by "kimi".
+    let listed: Vec<&Candidate> = found.iter().copied().filter(|c| c.listed).collect();
+    if found.len() > 1 && listed.len() == 1 {
+        return Resolved::One(listed[0].clone());
+    }
     match found.as_slice() {
         [] => Resolved::None,
         [one] => Resolved::One((*one).clone()),
@@ -693,6 +699,30 @@ mod tests {
         }
         match resolve("claude opus 5.5", Some("openrouter"), &all) {
             Resolved::One(c) => assert_eq!(c.model, "anthropic/claude-opus-5.5"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_name_that_fits_several_takes_the_one_the_person_listed() {
+        let mut all = login_fallback();
+        let models: Vec<(String, String)> = [("moonshotai/kimi-k3.1-pro", "MoonshotAI: Kimi K3.1 Pro"), ("moonshotai/kimi-k3", "MoonshotAI: Kimi K3"),
+                                             ("moonshotai/kimi-k2.7-code", "MoonshotAI: Kimi K2.7 Code")]
+            .iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        all.extend(profile_candidates("openrouter", "OpenRouter", &models, &["moonshotai/kimi-k2.7-code".to_string()]));
+        match resolve("kimi", None, &all) {
+            Resolved::One(c) => assert_eq!(c.model, "moonshotai/kimi-k2.7-code"),
+            other => panic!("{other:?}"),
+        }
+        // Two listed: still the person's to choose.
+        let mut two = all.clone();
+        for c in two.iter_mut().filter(|c| c.model == "moonshotai/kimi-k3") {
+            c.listed = true;
+        }
+        assert!(matches!(resolve("kimi", None, &two), Resolved::Many(_)));
+        // An exact name still wins over the listed one.
+        match resolve("kimi k3", None, &all) {
+            Resolved::One(c) => assert_eq!(c.model, "moonshotai/kimi-k3"),
             other => panic!("{other:?}"),
         }
     }

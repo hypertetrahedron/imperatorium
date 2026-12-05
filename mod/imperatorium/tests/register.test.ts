@@ -310,3 +310,20 @@ test('the context is read as /context breaks it down', async ($, on) => {
   expect(b.categories).toEqual([{ name: 'Messages', tokens: 4000 }])
   expect(b.gridRows).toBe(undefined)
 })
+
+test('a background task is stopped with TaskStop, with no turn', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, path => (path === '/api/mod/beat'
+    ? { ok: true, ops: [{ id: 't1', op: 'task_stop', args: { task_id: 'b7x2' } }] }
+    : {}))
+  const calls: Record<string, unknown>[] = []
+  on('tool.call', (_, e) => { calls.push(e as unknown as Record<string, unknown>); return { result: { message: 'Stopped task b7x2' } } as never })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
+  await clock.advance(2000)
+  await clock.advance(2000)
+
+  expect(calls.map(c => [c.tool, c.task_id])).toEqual([['TaskStop', 'b7x2']])
+  const got = resultsOf(w.sent) as { id: string; ok: boolean }[]
+  expect(got.map(r => [r.id, r.ok])).toEqual([['t1', true]])
+})
