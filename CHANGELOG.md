@@ -32,6 +32,9 @@ are optional.
   - Free wording ("get kimi to build it and have gpt look it over") is read
     by Haiku, and confirmed on the card.
 - Several Helpers can be waited on together (`helper_wait` with `ids`).
+- `imperatorium provider qualify NAME --review` scores each model as a reviewer
+  on planted bugs. The pickers and the Relay's Plan Card show "found 3/3
+  planted bugs".
 - Helpers: a session can hand part of its work to another model and get the
   answer back. Ask for it in your own words: "have this plan reviewed by
   gpt-6.2 sol", "ask gemini why this fails". The other model is its own

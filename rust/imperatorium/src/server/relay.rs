@@ -165,8 +165,14 @@ impl Shared {
         if by_planner {
             plan["planner"] = json!(true);
         }
-        let found = |me: &Self, m: &str| me.relay_model(m, None).map(|c| json!({"asked": m, "model": c.model, "label": c.label,
-                                                       "provider": c.provider.clone().unwrap_or_else(|| "claude".into())}));
+        // Each model with what its qualification runs say (`provider qualify
+        // [--review]`): "found 3/3 planted bugs" is what picking a reviewer wants.
+        let found = |me: &Self, m: &str| me.relay_model(m, None).map(|c| {
+            let note = c.provider.as_deref()
+                .and_then(|p| crate::qualify::results(&me.state_dir(), p).get(&c.model).and_then(crate::qualify::note));
+            json!({"asked": m, "model": c.model, "label": c.label, "note": note,
+                   "provider": c.provider.clone().unwrap_or_else(|| "claude".into())})
+        });
         if let Some(m) = a.implement.clone() {
             match found(self, &m) {
                 Ok(v) => plan["implement"] = v,

@@ -5661,7 +5661,8 @@ const needsPlanner = t => !/^\//.test(t) && /\b(review\w*|look\w* (it )?over|che
 // Pure: the card for /api/relay/plan's answer `d`, for session `s`.
 function relayCard(d, s){
   const r = d.relay || {};
-  const who = (x, fallback) => x && x.label ? `<b>${esc(x.label)}</b>` : x && x.asked ? `<b>${esc(x.asked)}</b>` : fallback;
+  const who = (x, fallback) => (x && x.label ? `<b>${esc(x.label)}</b>` : x && x.asked ? `<b>${esc(x.asked)}</b>` : fallback) +
+    (x && x.note ? ` <span class=sbmute>(${esc(x.note)})</span>` : "");
   const body = [
     `<p><b>Task:</b> ${esc(r.task || "")}</p>`,
     r.planner ? `<p class=sbmute>Read by a model from your wording: check the task and the models before you start.</p>` : "",

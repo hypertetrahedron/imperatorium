@@ -1098,7 +1098,10 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
                 }
             }
             publish_prices(&info);
-            let models: Vec<String> = if rest.len() > 2 { rest[2..].to_vec() } else { p.models.clone() };
+            // --review: the models review planted-bug changes instead.
+            let review = rest.iter().any(|a| a == "--review");
+            let listed: Vec<String> = rest.iter().skip(2).filter(|a| *a != "--review").cloned().collect();
+            let models: Vec<String> = if listed.is_empty() { p.models.clone() } else { listed };
             if let Some(bad) = models.iter().find(|m| !valid_model(m)) {
                 eprintln!("not a model name: {bad}");
                 return 2;
@@ -1117,6 +1120,9 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
                     return 1;
                 }
             };
+            if review {
+                return crate::qualify::qualify_reviews(p, &settings, &models, &state, now());
+            }
             crate::qualify::qualify(p, &settings, &models, &state, now())
         }
         Some("check") => {

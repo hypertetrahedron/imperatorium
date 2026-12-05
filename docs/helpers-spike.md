@@ -71,3 +71,20 @@ Spend for phase 2: about $0.30.
 
 - **Outcome:** approved after 2 rounds, $0.19 for every step.
 - **Permission prompts:** seven (heredoc writes, `sed`, `python`, `git commit`) parked and were answered through the sandbox's `/api/decide`, as the window would.
+
+## Phase 5: reviewers scored on planted bugs (2026-12-05)
+
+`imperatorium provider qualify openrouter --review` ran on the six models listed in Settings, against four cases: an off-by-one, an SQL injection, a wrong boundary, and one correct refactor.
+
+| Model | Planted bugs found | False alarms | Cost |
+|---|---|---|---|
+| z-ai/glm-5.4 | 3/3 | 0 | $0.045 |
+| moonshotai/kimi-k2.7-code | 3/3 | 0 | $0.017 |
+| deepseek/deepseek-v4-pro-0813 | 3/3 | 0 | $0.018 |
+| moonshotai/kimi-k3.1-pro | 3/3 | 0 | $0.023 |
+| openai/gpt-6.2-sol | 3/3 | 0 | $0.058 |
+| deepseek/deepseek-v4.1-flash | 3/3 | 0 | $0.004 |
+
+- **The scoring works:** it reaches each model, gives the verdicts, grades them, and the pickers show "found 3/3 planted bugs".
+- **These cases do not tell the models apart.** Every model found every bug. Bugs in a larger change, with more code around them, would be needed for that: a bug two functions away from the edit, a concurrency mistake, a wrong unit.
+- The results are in the live `provider-openrouter-qualified.json`, under `review`.

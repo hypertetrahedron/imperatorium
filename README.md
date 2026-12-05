@@ -843,6 +843,16 @@ Code: `docs/openrouter-spike.md`.)
   repositories, headless and without your settings, hooks or mod. It spends
   the key's credit (about $0.05-0.30 a model) and runs only when asked; the
   pickers then say "tested 3/3" or what failed.
+- **Which models review well:** `imperatorium provider qualify openrouter
+  --review [MODEL...]` has each model review four small changes with the
+  Relay's own review brief:
+  - three changes plant a bug (an off-by-one, an SQL injection, a wrong
+    boundary), and one is correct;
+  - a bug counts as found when the verdict is CHANGES and the review names
+    the bug;
+  - asking for changes to the correct change is a false alarm.
+
+  The pickers and the Relay Plan Card then say "found 3/3 planted bugs".
 
 How it works: a profile is one settings file
 (`<state>/profiles/openrouter.settings.json`) that every launch path passes
