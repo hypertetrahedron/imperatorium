@@ -95,7 +95,7 @@ th { font-weight: 700; }
 .callout { border-left: 4px solid var(--accent); background: var(--panel); padding: 10px 16px; border-radius: 0 8px 8px 0; margin: 18px 0; }
 .dot { display: inline-block; width: 0.75em; height: 0.75em; border-radius: 50%; vertical-align: -0.05em; margin-right: 4px; }
 .dot.blue { background: var(--blue); } .dot.green { border: 2px solid var(--green); }
-.dot.violet { background: var(--violet); } .dot.amber { background: var(--amber); transform: rotate(45deg); border-radius: 2px; }
+.dot.double { border: 1.5px solid var(--muted); background: radial-gradient(circle, transparent 28%, var(--muted) 30% 52%, transparent 54%); } .dot.amber { background: var(--amber); transform: rotate(45deg); border-radius: 2px; }
 .dot.red { background: var(--red); }
 
 .pager { display: flex; justify-content: space-between; gap: 12px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--rule); flex-wrap: wrap; }
