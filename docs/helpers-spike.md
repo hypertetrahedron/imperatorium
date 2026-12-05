@@ -88,3 +88,18 @@ Spend for phase 2: about $0.30.
 - **The scoring works:** it reaches each model, gives the verdicts, grades them, and the pickers show "found 3/3 planted bugs".
 - **These cases do not tell the models apart.** Every model found every bug. Bugs in a larger change, with more code around them, would be needed for that: a bug two functions away from the edit, a concurrency mistake, a wrong unit.
 - The results are in the live `provider-openrouter-qualified.json`, under `review`.
+- **A second run with two harder cases** (a broken contract, where `store.get` stops raising `KeyError` that `app.py` relies on; and a unit mix-up, `timeout_ms=30` for "30 seconds"): every model found all 5 planted bugs, with no false alarm, for about $0.30 in all. Telling these models apart needs bigger, real changes; the cases are kept as a regression check that a model reviews at all.
+
+## The window in a real browser (persona Hana, 2026-12-05)
+
+`personas/scenarios/hana-helpers.mjs` drives the real window in headless Chrome against a sandbox dispatcher and a simulated session. All five steps passed:
+
+| Step | Result |
+|---|---|
+| A Relay sentence | The Plan Card appears in 0.1 s instead of the message being sent: Task / Builds: Opus (Claude) / Reviews: Haiku (Claude) / Rounds: up to 3, with Start Relay, Send as a message instead, Cancel. Cancel keeps the text. |
+| An ordinary message | Sent with no card. |
+| Stop All | The View menu's Stop All… asks first: Stop All, Cancel. |
+| A Helper | Its row is in the tile's task list: "help · Haiku · plan check · failed" under Recently completed. The persona stub has no print mode, so it fails at once. |
+| The Helper Block | An earlier run's screenshot shows the outcome delivered into the chat as a folded block: "HELPER Haiku (Claude) plan check failed h-39507e". |
+
+The Chrome extension could not drive the window at all: it times out on the page's open event stream. Headless Chrome through the persona harness can.

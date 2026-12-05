@@ -103,6 +103,28 @@ const REVIEWS: &[ReviewCase] = &[
         after: &[("rules.py", "\"\"\"Eligibility rules.\"\"\"\n\n\ndef can_vote(age):\n    \"\"\"People aged 18 or older may vote.\"\"\"\n    return age > 18\n")],
         bug: Some(&[">=", "18 or older", "exactly 18", "age 18", "aged 18", "boundary", "inclusive", "off-by-one", "off by one"]),
     },
+    // Harder: the bug is in what the diff does not show (2026-12-05: every
+    // model found the three above).
+    ReviewCase {
+        id: "contract",
+        task: "Simplify store.get in store.py.",
+        before: &[
+            ("store.py", "DATA = {\"a\": 1}\n\n\ndef get(key):\n    \"\"\"The value for key; KeyError when there is none.\"\"\"\n    if key not in DATA:\n        raise KeyError(key)\n    return DATA[key]\n"),
+            ("app.py", "import store\n\n\ndef value_or(key, default):\n    try:\n        return store.get(key)\n    except KeyError:\n        return default\n"),
+        ],
+        after: &[("store.py", "DATA = {\"a\": 1}\n\n\ndef get(key):\n    \"\"\"The value for key.\"\"\"\n    return DATA.get(key)\n")],
+        bug: Some(&["keyerror", "app.py", "value_or", "caller", "none instead", "returns none"]),
+    },
+    ReviewCase {
+        id: "units",
+        task: "Call fetch for the status endpoint from client.py, waiting up to 30 seconds.",
+        before: &[
+            ("net.py", "import socket\n\n\ndef fetch(host, timeout_ms=5000):\n    s = socket.create_connection((host, 80), timeout=timeout_ms / 1000)\n    return s\n"),
+            ("client.py", "import net\n"),
+        ],
+        after: &[("client.py", "import net\n\n\ndef status():\n    # wait up to 30 seconds\n    return net.fetch(\"status.local\", timeout_ms=30)\n")],
+        bug: Some(&["millisecond", "30000", "30 ms", "30ms", "0.03", "unit", "timeout_ms=30"]),
+    },
     ReviewCase {
         id: "clean",
         task: "Rename the helper total() to sum_prices() in cart.py and say what it does in its docstring.",
@@ -533,6 +555,8 @@ mod tests {
         assert_eq!(grade_review(by("offbyone"), "page(items, 1, 10) skips the first page: start = (n - 1) * size\nVERDICT: CHANGES"), Ok(()));
         assert_eq!(grade_review(by("clean"), "No issues.\nVERDICT: APPROVE"), Ok(()));
         assert!(grade_review(by("clean"), "nit\nVERDICT: CHANGES").unwrap_err().contains("false alarm"));
+        assert_eq!(grade_review(by("contract"), "app.py:7 value_or catches KeyError, which get no longer raises.\nVERDICT: CHANGES"), Ok(()));
+        assert_eq!(grade_review(by("units"), "timeout_ms=30 is 30 ms, not 30 seconds: use 30000.\nVERDICT: CHANGES"), Ok(()));
     }
 
     #[test]
