@@ -208,7 +208,17 @@ impl Shared {
             row.get("sessionId").and_then(Value::as_str).unwrap_or(session),
             now,
         );
+        // What Stop all stopped is shown as stopped: the transcript does not
+        // record a stop the mod made (stopall.rs).
+        let stopped = self.stopped_tasks_of(row.get("key").and_then(Value::as_str).unwrap_or(session));
         let with_helpers = |mut tasks: Vec<Value>| {
+            for t in tasks.iter_mut() {
+                if t["id"].as_str().is_some_and(|i| stopped.iter().any(|s| s == i)) && !truthy(t.get("done")) {
+                    t["done"] = json!(true);
+                    t["status"] = json!("stopped");
+                    t["ended"] = json!(now);
+                }
+            }
             tasks.extend(helpers.iter().cloned());
             tasks
         };

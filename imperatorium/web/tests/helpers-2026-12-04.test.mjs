@@ -115,3 +115,14 @@ describe("The Relay Plan Card", () => {
     assert.deepEqual(bad.buttons.map(b => b[0]), ["send", "cancel"], "nothing to start");
   });
 });
+
+describe("Stop All", () => {
+  const SAID = between(SCRIPT, "function stopAllSaid(r){", "\nasync function stopAll(){");
+  const runSaid = expr => evalJson(cat(SAID, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+  it("says what it stopped and what it could not", () => {
+    assert.equal(runSaid(`stopAllSaid({ok: true, turn: "stopped", helpers: ["h-1"], relays: [], tasks: [{id: "b1", ok: true}, {id: "a2", label: "review", ok: false, error: "no mod"}]})`),
+      "stopped the turn, 1 Helper, 1 of 2 background tasks - not stopped: review (no mod)");
+    assert.equal(runSaid(`stopAllSaid({ok: true, turn: "", helpers: [], relays: [], tasks: []})`), "no turn running, no background tasks");
+    assert.equal(runSaid(`stopAllSaid({ok: false, error: "no such session"})`), "no such session");
+  });
+});

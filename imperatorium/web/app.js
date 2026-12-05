@@ -531,6 +531,34 @@ function providerTip(s){
 // imperatorium-c9): Windows keeps the window from typing into it.
 const ADMIN_TIP = "runs as administrator: Imperatorium cannot type into its terminal, " +
   "so Stop and Close may not reach it - use its own window";
+// Stop All (2026-12-05, docs/research-stop-all.md): the turn, the session's
+// Helpers and Relays, and every background task, each with Claude Code's own
+// TaskStop through the session's mod. Asked once.
+// Pure: what the result says, in a line.
+function stopAllSaid(r){
+  if (!r || !r.ok) return (r && r.error) || "Stop All did not run";
+  const tasks = r.tasks || [], ok = tasks.filter(t => t.ok).length, bad = tasks.filter(t => !t.ok);
+  const parts = [r.turn === "stopped" ? "stopped the turn" : "no turn running"];
+  if ((r.helpers || []).length) parts.push(r.helpers.length + " Helper" + (r.helpers.length === 1 ? "" : "s"));
+  if ((r.relays || []).length) parts.push(r.relays.length + " Relay" + (r.relays.length === 1 ? "" : "s"));
+  parts.push(tasks.length ? ok + " of " + tasks.length + " background task" + (tasks.length === 1 ? "" : "s") : "no background tasks");
+  return parts.join(", ") + (bad.length ? " - not stopped: " + bad.map(t => (t.label || t.id) + " (" + t.error + ")").join("; ") : "");
+}
+async function stopAll(){
+  const s = current();
+  if (!s || s.remote) return;
+  const pick = await spawnDialog("Stop All", {body: `<p>Stop everything <b>${esc(nameOf(s))}</b> has going: its turn, the ` +
+    `Helpers and Relays it started, and every background shell, subagent, monitor and teammate.</p>` +
+    `<p class=sbmute>The session itself stays open. Background tasks are stopped with Claude Code's own TaskStop, through the session's mod.</p>`,
+    buttons: [["go", "Stop All", ""], ["cancel", "Cancel", "ghost"]], foot: ""});
+  if (pick !== "go") return;
+  const k = key(s);
+  say("stopping everything…", k);
+  let r;
+  try { r = await post("/api/stop_all", {session_id: k}); } catch (e) { r = {ok: false, error: "the dispatcher did not answer"}; }
+  say(stopAllSaid(r), k);
+  loadProcs();
+}
 // Pure: whether the window's Stop applies to row `s`: a session on this
 // machine in the middle of a turn.
 const canStop = s => !!s && !s.remote && (!!RUNNING[s.status] || s.state === "working");
@@ -2977,8 +3005,8 @@ function taskActions(t){
   if (t.kind === "helper" && t.text) out.push(`<button class="ghost sm" data-tvact="copy">Copy</button>`);
   const s = current();
   if (!t.done && (t.kind === "shell" || t.kind === "monitor" || t.kind === "agent") && s && s.dispatchable)
-    out.push(`<button class="ghost sm${tvArm === "stop" ? " danger" : ""}" data-tvact="stop" title="sends the session a prompt asking it to stop this task">${
-      tvArm === "stop" ? "Click again to ask" : "Ask Claude to stop it"}</button>`);
+    out.push(`<button class="ghost sm${tvArm === "stop" ? " danger" : ""}" data-tvact="stop" title="stops this task through the session's mod, as TaskStop would; a session without it is asked to stop it instead">${
+      tvArm === "stop" ? "Click again to stop" : "Stop"}</button>`);
   return out.join("");
 }
 function drawTaskView(){
@@ -3084,6 +3112,15 @@ $("#taskview").addEventListener("click", async e => {
     if (what === "stop"){
       if (tvArm !== "stop"){ tvArm = "stop"; $("#tvhead").dataset.sig = ""; return drawTaskView(); }
       tvArm = "";
+      // Straight through the session's mod (TaskStop, no turn) when it can;
+      // else the session is asked (2026-12-05).
+      let direct;
+      try { direct = await post("/api/task_stop", {session_id: taskView.k, task_id: t.id}); } catch (e) { direct = {ok: false}; }
+      if (direct.ok){
+        $("#say").textContent = "stopped it";
+        $("#tvhead").dataset.sig = ""; loadProcs();
+        return drawTaskView();
+      }
       const r = await post("/api/dispatch", {session_id: taskView.k, prompt:
         `Please stop the background task ${t.id} (${t.label || t.kind}) now, with TaskStop. ` +
         `I asked for this from the Imperatorium window.`});
@@ -6410,7 +6447,8 @@ $("#ncancel").onclick = () => openNew(false);
 $("#newbox").addEventListener("click", e => { if (e.target.id === "newbox") openNew(false); });
 
 $("#mic").onclick = dictate;
-$("#stop").onclick = () => { stopTurn(); };
+$("#stop").onclick = e => { if (e.shiftKey) stopAll(); else stopTurn(); };
+$("#stopallbtn").onclick = () => { $("#viewmenu").open = false; stopAll(); };
 let f9Held = false;
 document.addEventListener("keydown", e => {
   if (e.key !== "F9") return;

@@ -946,6 +946,18 @@ fits several models is refused with the candidates. Nothing is guessed.
 - **A Helper stops when the session that started it ends**, unless it was
   started with `outlive`. `/clear` does not count as ending.
 
+**Stop All.** The View menu's Stop All… (or shift+click on Stop) stops
+everything a session has going:
+- its turn;
+- the Helpers and Relays it started;
+- every background shell, subagent, monitor and teammate, each with Claude
+  Code's own TaskStop through the session's mod, with no model turn.
+
+It asks once. It says what it stopped and what it could not, and the task
+list marks each stopped task. The tile's per-task Stop uses the same path.
+A session whose mod predates this is asked to stop the task instead. See
+`docs/research-stop-all.md`.
+
 **In the window:**
 - A session's Helpers are rows of its tile's task list (mark "help"),
   running and recently ended. Each opens to its model, brief and answer,

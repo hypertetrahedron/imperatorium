@@ -1136,7 +1136,7 @@ impl Shared {
     }
 
     /// The live mod of a local session, when it runs ops.
-    fn ops_mod(&self, row: &Row) -> Option<&crate::modlink::ModLink> {
+    pub(super) fn ops_mod(&self, row: &Row) -> Option<&crate::modlink::ModLink> {
         if truthy(row.get("remote")) {
             return None;
         }

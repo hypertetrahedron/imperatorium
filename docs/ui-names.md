@@ -114,7 +114,9 @@ the Chat Matrix; everything else is filled in by the script).
       session on this machine), Copy Resume Button (`#copybtn`), Open Folder
       in Editor (`#editbtn`), Merge Worktree Back (`#mergebtn`, for a
       session in a worktree under `.claude/worktrees`), Current
-      Prompt Button (`#curbtn`), Display Shapes (`#shape`) with Group Tool
+      Prompt Button (`#curbtn`), Stop All Button (`#stopallbtn`, 2026-12-05:
+      the turn, Helpers, Relays and every background task, asked once in the
+      New Session Check box), Display Shapes (`#shape`) with Group Tool
       Calls (`[data-group]`, off by default) under the Tool results row,
       and under them Display Times (`[data-times]`, off by default: each
       block of the chat shows when it was written, as a Block Time `.bt`).

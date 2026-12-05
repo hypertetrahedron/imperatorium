@@ -67,7 +67,21 @@
 - Stop another session's work, or teammates that belong to another lead.
 - Treat a remote session as local: on a remote host, steps 1 and 3 go through that host's mod when it has one, and step 4 is skipped.
 
-## Built so far
+## Built (2026-12-05, overnight)
+
+Stop All is a separate action. Stop itself is unchanged.
+
+- **Where it is:** the View menu's **Stop All…**, or shift+click on Stop. It asks once.
+- **What it does:** `POST /api/stop_all` (window only) stops the turn, then the session's Relays and Helpers, then every background task still running, each with the mod's `task_stop`. It answers with what it stopped and what it could not, and why.
+- **The marks:** what it stopped is remembered and shows as `stopped` in the tile's task list.
+- **One task:** the tile's per-task **Stop** (in the task view) now goes through the mod too (`POST /api/task_stop`). A session whose mod is older is asked to stop it instead, as before.
+- **Live check in a sandbox:** a session had two background `sleep` shells and a running Helper.
+  - Stop All stopped the turn, the Helper, and both shells (2 of 2).
+  - The task list showed all three as stopped.
+  - No `sleep` process was left.
+- **Not built:** step 4 of the proposal (leftover processes beneath shells). `TaskStop` ended the shells' processes itself in both runs. Killing by process tree risks MCP servers started through a shell.
+
+## Before that
 
 - The mod's `task_stop` op (`mod/imperatorium/hooks/register.ts`, with a mod test) and its place in the dispatcher's op list (`/api/session/op`).
 - That much is enough for the window's existing task view to stop one background task directly, in place of today's "Ask Claude to stop it", which costs a model turn.

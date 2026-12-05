@@ -188,6 +188,8 @@ impl Shared {
             "/api/remote/key",
             "/api/open_path",
             "/api/stop",
+            "/api/stop_all",
+            "/api/task_stop",
             "/api/fleet/watch",
             "/api/fleet/action",
             "/api/ask",
@@ -353,6 +355,36 @@ impl Shared {
                     Ok(()) => json!({"ok": true}),
                     Err(e) => json!({"ok": false, "error": e}),
                 }))
+            }
+            "/api/task_stop" => {
+                // One background task, through the session's mod (stopall.rs).
+                if !from_window {
+                    return (403, Body::Json(json!({"ok": false, "error": "only the Imperatorium window"})));
+                }
+                let sid = p.get("session_id").and_then(Value::as_str).unwrap_or("");
+                let tid = p.get("task_id").and_then(Value::as_str).unwrap_or("");
+                let Some(row) = self.row(sid) else {
+                    return (200, Body::Json(json!({"ok": false, "error": "no such session"})));
+                };
+                if tid.is_empty() {
+                    return (200, Body::Json(json!({"ok": false, "error": "which task? (task_id)"})));
+                }
+                let got = self.stop_task(&row, tid);
+                self.invalidate();
+                (200, Body::Json(match got {
+                    Ok(()) => json!({"ok": true, "stopped": tid}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                }))
+            }
+            "/api/stop_all" => {
+                // Stop all (stopall.rs): only from the window, as Stop.
+                if !from_window {
+                    return (403, Body::Json(json!({"ok": false, "error": "only the Imperatorium window"})));
+                }
+                let Some(store) = &self.store else {
+                    return (200, Body::Json(json!({"ok": false, "error": "a read-only shadow changes nothing"})));
+                };
+                (200, Body::Json(self.stop_all(store, p)))
             }
             "/api/stop" => {
                 // Esc for the session: only from the window, which a page

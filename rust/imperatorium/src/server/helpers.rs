@@ -36,6 +36,8 @@ pub(super) struct Helpers {
     /// Relays (relay.rs): id -> record, the newest last.
     pub(super) relays: Mutex<indexmap::IndexMap<String, Map<String, Value>>>,
     pub(super) relays_loaded: std::sync::atomic::AtomicBool,
+    /// What Stop all stopped, per session key, by task id (stopall.rs).
+    pub(super) stopped_tasks: Mutex<HashMap<String, Vec<String>>>,
 }
 
 fn s<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {

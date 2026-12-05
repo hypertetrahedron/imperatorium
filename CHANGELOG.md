@@ -31,6 +31,10 @@ are optional.
     (`relay.recipes`).
   - Free wording ("get kimi to build it and have gpt look it over") is read
     by Haiku, and confirmed on the card.
+- Stop All (View menu, or shift+click Stop) stops a session's turn, its
+  Helpers and Relays, and every background task with Claude Code's own
+  TaskStop through the mod, with no model turn. A task's own Stop in the
+  tile goes the same way.
 - Several Helpers can be waited on together (`helper_wait` with `ids`).
 - `imperatorium provider qualify NAME --review` scores each model as a reviewer
   on planted bugs. The pickers and the Relay's Plan Card show "found 3/3

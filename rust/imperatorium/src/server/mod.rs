@@ -44,6 +44,7 @@ mod route;
 mod snapshot;
 mod spawn;
 mod spend;
+mod stopall;
 mod views;
 
 pub use self::conv::signature;
