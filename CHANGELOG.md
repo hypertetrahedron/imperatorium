@@ -229,6 +229,10 @@ are optional.
 
 ### Fixed
 
+- A model added in Settings > Providers was missing from New session and
+  /model for up to 10 minutes, and from Claude Code's own /model until the
+  next session on that provider started. Settings now tells the window to
+  ask again, and a save rewrites the provider's settings file at once.
 - A session restarted by Imperatorium could come back in a mode that asks
   for permission, and then sit waiting while nobody watched it. This
   affected a /model switch to another provider (OpenRouter or back), a
@@ -288,6 +292,8 @@ are optional.
 
 ### Security
 
+- serde_json 1.0.157, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (a
+  stack overflow parsing deeply nested untrusted JSON).
 - Auto-approval no longer lets a chained command through as read-only. A lone
   `&` and a carriage return now separate commands as `;` does, a leading
   `NAME=value` other than a short list of harmless variables (`CI`,

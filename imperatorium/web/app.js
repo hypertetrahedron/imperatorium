@@ -5146,6 +5146,10 @@ function outcome(r){
 // session's own commands, through its mod (/api/slash/commands).
 let claudeCatalog = null, catalogAt = 0;
 const slashLists = {};   // session key -> {at, commands}
+// Settings > Providers (another page on this origin) says when a profile's
+// models change: the next picker asks again instead of showing the list
+// kept for 10 minutes (a model added there was missing, 2026-12-06).
+try { addEventListener("storage", e => { if (e.key === "imperatorium.providers") catalogAt = 0; }); } catch (e) {}
 
 async function loadCatalog(force){
   if (!force && claudeCatalog && Date.now() - catalogAt < 600000) return claudeCatalog;

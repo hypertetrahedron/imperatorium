@@ -793,10 +793,16 @@ async function drawProviders(){
   provData = d;
   box.innerHTML = (d.providers || []).map(p => providerHtml(p, d.permission_modes)).join("");
 }
+// The main window's pickers keep the providers' models for 10 minutes;
+// this tells them to ask again (its "storage" listener, 2026-12-06).
+function providersChanged(){
+  try { localStorage.setItem("imperatorium.providers", String(Date.now())); } catch (e) {}
+}
 async function provSave(name, body){
   let d;
   try { d = await post("/api/providers/save", {name, ...body}); } catch (e) { d = {ok: false, error: "dispatcher not answering"}; }
   if (!d.ok) { say(d.error || "not saved", true); return; }
+  providersChanged();
   say("Saved.");
   drawProviders();
 }
@@ -832,12 +838,14 @@ function wireProviders(){
       let d;
       try { d = await post("/api/providers/key", {name, key}); } catch (x) { d = {ok: false, error: "dispatcher not answering"}; }
       if (!d.ok) { say(d.error || "not saved", true); return; }
+      providersChanged();
       say("Key saved (" + d.key_masked + "). Its models are in New session and /model.");
       drawProviders();
     } else if (t.closest("[data-pforget]")) {
       confirmIn(t.closest("[data-pforget]"), `Forget the ${p.label} key? Sessions on it stop working until a key is saved again.`,
         "Forget", async () => {
           try { await post("/api/providers/key", {name, forget: true}); } catch (x) {}
+          providersChanged();
           say("Key forgotten."); drawProviders();
         });
     } else if (t.closest("[data-pdrop]")) {
@@ -856,6 +864,7 @@ function wireProviders(){
       say("asking " + p.label + " for its models…");
       let d;
       try { d = await post("/api/providers/refresh", {name}); } catch (x) { d = {ok: false}; }
+      if (d.ok) providersChanged();
       say(d.ok ? "Model list refreshed." : "Could not refresh: " + Object.values(d.errors || {}).join("; "), !d.ok);
       drawProviders();
     }

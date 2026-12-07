@@ -166,6 +166,15 @@ fn a_session_starts_and_resumes_on_the_provider_it_was_given() {
     assert_eq!(cfg["providers"]["local"]["label"], "Local GW", "the rest is kept");
     let (_, cat) = d.get("/api/claude/catalog");
     assert_eq!(cat["providers"][0]["models"].as_array().unwrap().len(), 1);
+    // So does the settings file running sessions were given: Claude Code's
+    // own /model reads it (2026-12-06), not only the next launch.
+    let s: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(s["modelPicker"]["options"], json!([{"model": "acme/coder-2", "description": "Local GW"}]), "{s}");
+    assert!(s.get("permissions").is_none(), "{s}");
+    // A profile never launched gets no file from a save.
+    let (_, r) = d.post_window("/api/providers/save", &json!({"name": "openrouter", "models": ["a/b"]}), &token);
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(!settings.with_file_name("openrouter.settings.json").exists());
     let (_, r) = d.post_window("/api/providers/save", &json!({"name": "local", "models": ["--bad"]}), &token);
     assert_eq!(r["ok"], false);
 

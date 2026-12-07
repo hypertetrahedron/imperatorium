@@ -100,6 +100,24 @@ impl Shared {
         Ok(path.to_string_lossy().into_owned())
     }
 
+    /// A profile's settings file, rewritten after Settings changes the
+    /// profile, when one was written before: Claude Code's own `/model`
+    /// reads its `modelPicker`, and it was rewritten only at the next launch
+    /// (a model added in Settings was missing there, 2026-12-06).
+    fn refresh_profile_settings(&self, name: &str) {
+        let state = self.state_dir();
+        if !prov::settings_path(&state, name).exists() {
+            return;
+        }
+        let all = self.profiles();
+        let (Some(p), Ok(exe)) = (prov::find(&all, name), std::env::current_exe()) else {
+            return;
+        };
+        if let Err(e) = prov::write_settings(&state, p, &exe.to_string_lossy(), &self.key_home().to_string_lossy()) {
+            eprintln!("imperatorium: provider {name}: settings file not rewritten: {e}");
+        }
+    }
+
     /// A session's profile: as recorded (SessionStart or the launch), else
     /// read off the model its transcript last used. None: the login.
     pub(super) fn session_profile(&self, sid: &str) -> Option<String> {
@@ -538,6 +556,7 @@ impl Shared {
                 o.insert("providers".into(), cfg["providers"].clone());
             }
         }
+        self.refresh_profile_settings(&name);
         self.invalidate();
         self.api_providers()
     }
