@@ -292,6 +292,8 @@ are optional.
 
 ### Security
 
+- serde_json 1.0.157, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (a
+  stack overflow parsing deeply nested untrusted JSON).
 - Auto-approval no longer lets a chained command through as read-only. A lone
   `&` and a carriage return now separate commands as `;` does, a leading
   `NAME=value` other than a short list of harmless variables (`CI`,
