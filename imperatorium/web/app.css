@@ -210,15 +210,6 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 .s:not(.on) :is(.m,.stl,.x,.tk){display:none}
 .s:not(.on) .wt{display:none}
 .s.on .why{display:none}
-/* The MCP Line: the open tile's MCP servers, part of its summary (aligned
-   with the Meta Line, no row padding) and coloured apart from the tasks. */
-.s .mcpl{display:flex;align-items:baseline;gap:6px;font-size:12px;margin-top:2px;min-width:0;cursor:pointer}
-.s .mcpl:empty{display:none}
-.s .mcpl .mk{flex:none;font:600 12px var(--mono);letter-spacing:.04em;color:var(--mcp);
-  border:1px solid var(--mcp);border-radius:3px;padding:0 4px;line-height:15px}
-.s .mcpl .ml{flex:1;min-width:0;color:var(--mcp);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.s .mcpl:hover .ml{text-decoration:underline}
-.s:not(.on) .mcpl{display:none}
 /* What the session has going, folded at the foot of the open tile. */
 .s .tk{margin-top:5px;border-top:1px solid var(--line);padding-top:3px}
 /* The artifacts it watches, folded under the tasks; only while there are some. */
@@ -543,7 +534,23 @@ button:disabled{opacity:.45;cursor:default}
 #status{margin-top:8px;border-top:1px dashed var(--line);padding-top:5px;font-size:12px;
   color:var(--muted)}
 #status .hd{display:flex;justify-content:space-between;gap:10px;cursor:pointer;user-select:none}
-#status .hd .sum{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The folded line wraps between its parts, never inside one, so the mode
+   at its end is not cut off in a narrow window. */
+#status .hd .sum{min-width:0}
+#status .hd .si{white-space:nowrap}
+/* Context as a bar filling toward the model's window, amber from 80%. */
+#status .ctxb{font-variant-numeric:tabular-nums}
+#status .cbar{display:inline-block;width:48px;height:6px;border:1px solid var(--line);border-radius:3px;
+  vertical-align:0;background:linear-gradient(var(--ok),var(--ok)) no-repeat left/var(--fill,0%) 100%}
+#status .ctxb.hi{color:var(--warn)}
+#status .ctxb.hi .cbar{border-color:var(--warn);background-image:linear-gradient(var(--warn),var(--warn))}
+/* The MCP Chip: how many MCP servers; a click lists them (it was the open
+   tile's MCP Line, 2026-11-16 to 2026-12-07). */
+#status .mcpchip{display:inline-block;font:600 11px var(--mono);letter-spacing:.04em;color:var(--mcp);
+  border:1px solid var(--mcp);border-radius:4px;padding:0 5px;line-height:15px;cursor:pointer}
+#status .mcpchip:hover,#status .mcpchip:focus-visible{background:var(--sel)}
+#status .mcpchip:focus-visible{outline:2px solid var(--busy);outline-offset:1px}
+#status .c span.mcpn{color:var(--mcp)}
 #status.fold .bd{display:none}
 /* Open, it holds the timeline over the numbers: capped, so the chat keeps
    its room, and scrolled within. */
@@ -760,6 +767,9 @@ select.tiny{background:var(--panel);color:var(--muted);border:1px solid var(--li
 .badge.failing{color:var(--fail);border-color:var(--fail)}
 .badge.pending{color:var(--busy);border-color:var(--busy)}
 .badge.merged{color:#8a63d2;border-color:#8a63d2}
+/* A merged or closed PR is the branch's history, not its state now. */
+.badge.pr.ended{opacity:.6}
+.badge.pr[data-url]{cursor:pointer}
 .badge.q{color:var(--busy);border-color:var(--busy)}
 .badge.ctx-hi{color:var(--warn);border-color:var(--warn)}
 .work{font-variant-numeric:tabular-nums}
@@ -848,6 +858,8 @@ button.danger{background:var(--fail)}
 .hit .tt{font-weight:600}
 .hit .sn{color:var(--muted);font-size:12px;margin-top:2px}
 .hit .btns{margin-top:5px;display:flex;gap:6px}
+/* The result the keyboard is on (History's arrow keys). */
+.hit:focus-within{box-shadow:inset 3px 0 0 var(--busy);padding-left:8px}
 #hq{width:100%;background:var(--panel);color:var(--ink);border:1px solid var(--line);
   border-radius:6px;padding:7px 9px;font-size:14px;font-family:inherit;margin-bottom:10px}
 table.t{border-collapse:collapse;font-size:12.5px;margin:4px 0 12px}
@@ -1035,6 +1047,7 @@ label.sw{display:flex;gap:7px;align-items:center;font-size:13px;margin:4px 0}
 #slashpane .slsaid.fail{color:var(--fail)}
 #slashpane .slcmds tr{cursor:pointer}
 #slashpane .slcmds tr:hover td{background:var(--panel)}
+#slashpane .slcmds tr.on td{background:var(--sel)}
 #slashpane #slfilter{width:100%;margin-bottom:6px}
 #slashpane .sllist{margin:2px 0 6px;padding-left:18px;font-size:12.5px}
 #newbox .nbopts #neffort{flex:0 0 auto;width:auto}

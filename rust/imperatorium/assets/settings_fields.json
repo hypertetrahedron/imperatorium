@@ -908,7 +908,7 @@
   {
    "where": "Lists",
    "keys": "Up / Down, Enter, Esc",
-   "what": "session jump, project picker and quick phrases: choose, take, close"
+   "what": "menus, pop-ups (slash commands, History) and the session jump, project picker and quick phrases: choose (Up on the first goes to the last), take, close; Left / Right move between buttons and change a View display shape"
   },
   {
    "where": "Changes",

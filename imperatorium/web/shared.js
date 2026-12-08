@@ -72,6 +72,20 @@ function applyLook(l){
     if (/^#[0-9a-f]{6}$/i.test(v)) root.style.setProperty("--hl-" + k, v);
   head.textContent = "";   // the page's own style now says it all
 }
+// Pure: position `i` moved by `d` in a list of `n`, wrapping at either end:
+// Up on the first is the last, Down on the last the first (2026-12-07, user
+// request: the quick phrases near the bottom were the furthest away). From
+// -1 (nothing chosen yet) Down goes to the first, Up to the last.
+function wrapStep(i, d, n){
+  if (!n) return 0;
+  if (i < 0) return d > 0 ? 0 : n - 1;
+  return ((i + d) % n + n) % n;
+}
+// What the arrow keys move through in `root`: the `sel` matches that are
+// shown and not disabled.
+function arrowItems(root, sel){
+  return [...root.querySelectorAll(sel)].filter(el => !el.disabled && !el.closest("[hidden]") && el.getClientRects().length);
+}
 let bootChecking = false, bootOnNew = null;
 // Not asked while the page is hidden (nobody is looking, and a reload would
 // only be wasted): the question is asked the moment it shows again.

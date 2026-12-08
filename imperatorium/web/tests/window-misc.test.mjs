@@ -126,7 +126,7 @@ describe("TileTasks", () => {
       between(SCRIPT, "function taskRow(", "// -- hook errors"),
       "const l = taskList({status: 'idle', artifact_watches: [{id: 's7', url: 'https://claude.ai/artifact/abc'}]}, []);",
       "let watchesOpen = true;",
-      between(SCRIPT, "function watchesHtml(", "// Pure: the open tile's MCP Line"),
+      between(SCRIPT, "function watchesHtml(", "const taskShown"),
       "process.stdout.write(JSON.stringify([l.running.length, l.extra.length, l.watches.map(t => [t.kind, t.label]),",
       " taskSummary(l.running), taskItems(l, 100), watchesHtml(l.watches, 100), watchesHtml([], 100)]));"));
     const [running, extra, watches, summary, items, html, none] = got;
@@ -150,9 +150,8 @@ describe("TileTasks", () => {
       "const RUNNING = {busy: 1, shell: 1}; const age = () => '';\n",
       "const localStorage = {getItem: () => null, setItem() {}};\n",
       "const box = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
-      "const mcpl = {dataset: {}, innerHTML: ''};\n",
       "const wt = {open: null, classList: {toggle(c, on) { wt.open = on; }}, dataset: {}, innerHTML: ''};\n",
-      "const document = {querySelector: q => q.includes('mcpl') ? mcpl : q.includes('.wt') ? wt : box};\n",
+      "const document = {querySelector: q => q.includes('.wt') ? wt : box};\n",
       "let selected = 'a', procFor = 'a', procTasks = [];\n",
       "const current = () => ({status: 'idle', artifact_watches: ", j(watches), "});\n",
       between(SCRIPT, "let tasksOpen = false", "const taskShown"),
@@ -206,9 +205,8 @@ describe("TileTasks", () => {
       "const RUNNING = {busy: 1, shell: 1}; const age = () => '';\n",
       "const localStorage = {getItem: () => null, setItem() {}};\n",
       "const box = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
-      "const mcpl = {dataset: {}, innerHTML: ''};\n",
       "const wt = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
-      "const document = {querySelector: q => q.includes('mcpl') ? mcpl : q.includes('.wt') ? wt : box};\n",
+      "const document = {querySelector: q => q.includes('.wt') ? wt : box};\n",
       "let selected = 'a', procFor = 'a', procTasks = ", j(tasks), ";\n",
       "const current = () => ({status: 'idle'});\n",
       between(SCRIPT, "let tasksOpen = false", "const taskShown"),
@@ -240,18 +238,14 @@ describe("TileTasks", () => {
     assertIn("Tasks · 2 subagents", html);
   });
 
-  it("MCP servers are a line of the tile's own, not a task row", () => {
-    // 2026-11-16 (user request): they read as one of the tasks.
+  it("MCP servers are not a task row, nor a line of the tile", () => {
+    // 2026-11-16 (user request): they read as one of the tasks. 2026-12-07
+    // (user request): the tile's MCP Line became the status bar's MCP Chip.
     const mcp = { id: "mcp", kind: "mcp", label: "chrome, docs", servers: ["chrome", "docs"] };
     const html = drawn([...TEAM, mcp], false);
     assertNotIn('data-task="mcp"', html);
-    const line = evalJs(cat(ESC, "\n", between(SCRIPT, "function mcpLine(", "const taskShown"),
-      "\nprocess.stdout.write(mcpLine(", j(mcp), ") + '|' + mcpLine(null));"));
-    assertIn('<span class=mk data-task="mcp"', line);
-    assertIn(">chrome · docs</span>", line);
-    assert.ok(line.endsWith("|"), line);
-    assertIn(".s .mcpl .ml{flex:1;min-width:0;color:var(--mcp)", CSS);
-    assertIn('<div class="mcpl"></div><div class="tk"></div>', SCRIPT);
+    assertNotIn("mcpl", SCRIPT);
+    assertNotIn(".mcpl", CSS);
   });
 
   it("no idle agents, no Idle Agents row", () => {

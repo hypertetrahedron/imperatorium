@@ -89,6 +89,7 @@ function draw(d){
         `<span class="when ${f.applies === "live" ? "live" : ""}">${esc(WHEN[f.applies] || "")}</span>` +
         `<span class="err" hidden></span></div></div>`;
     }).join("") + (sec.id === "remote" ? hostsHtml(d.hosts) : "") +
+      (sec.id === "chat" ? timesHtml() : "") +
       (sec.id === "notify" ? notifyExtrasHtml(d) : "") +
       (sec.id === "voice" ? voiceFilesHtml() : "") +
       (sec.id === "updates" ? updatesHtml() + updateMoreHtml() : "") +
@@ -102,6 +103,7 @@ function draw(d){
   wireCats(cats, findWas);
   wireColors();
   wireDesk();
+  wireTimes();
   wireHosts();
   wireUpdates();
   wireUpdateMore();
@@ -207,13 +209,13 @@ function wireCats(cats, findWas){
     if ($("#find").value) { $("#find").value = ""; findSettings(""); }
     showCat(b.dataset.cat);
   };
-  // Up and Down move through the categories, as in a list.
+  // Up and Down move through the categories, as in a list, wrapping.
   list.onkeydown = e => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
     const bs = [...list.querySelectorAll("[data-cat]")];
     const i = bs.findIndex(b => b.dataset.cat === cat);
-    const next = bs[Math.max(0, Math.min(bs.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+    const next = bs[wrapStep(i, e.key === "ArrowDown" ? 1 : -1, bs.length)];
     showCat(next.dataset.cat); next.focus();
   };
   $("#find").oninput = () => findSettings($("#find").value);
@@ -249,6 +251,29 @@ function wireDesk(){
     }
     try { localStorage.setItem("imperatorium.desknotify", box.checked ? "1" : ""); } catch (x) {}
     say(box.checked ? "Desktop notifications on." : "Desktop notifications off.");
+  };
+}
+// Times shown in (2026-12-07, user request): the zone of the times View >
+// Display Times puts on the chat - local, UTC (models often say times in
+// UTC) or both. Kept in this browser beside Display Times itself, so it
+// applies at once; the main window redraws on the storage event.
+const TIME_ZONES = [["local", "Local"], ["utc", "UTC"], ["both", "Local + UTC"]];
+function timesHtml(){
+  let now = "local";
+  try { now = localStorage.getItem("imperatorium.timezone") || "local"; } catch (e) {}
+  return `<div class="f" data-find="chat.times time zone utc local clock display times"><label for="timezone">Times shown in</label>` +
+    `<div class="ctl"><select id="timezone">${TIME_ZONES.map(([v, label]) =>
+      `<option value="${v}"${v === now ? " selected" : ""}>${label}</option>`).join("")}</select>` +
+    `<span class="help">The times View &gt; Display Times puts on each part of the chat: your computer's clock, UTC, ` +
+    `or both side by side. This browser only.</span><span class="when live">applies at once</span></div></div>`;
+}
+function wireTimes(){
+  const box = document.getElementById("timezone");
+  if (!box) return;
+  box.onchange = e => {
+    e.stopPropagation();
+    try { localStorage.setItem("imperatorium.timezone", box.value); } catch (x) {}
+    say("Times shown in " + box.options[box.selectedIndex].text + ".");
   };
 }
 // Each host with how its last poll went (`/api/hosts`), a Test button that
