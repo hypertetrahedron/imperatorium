@@ -69,14 +69,19 @@ const STATE_ORDER = ["needs you", "complete", "working", "waiting on tasks", "qu
 const STATE_GROUP = {"d-attn": "needs you", "d-fail": "needs you", "d-comp": "complete",
                      "d-busy": "working", "d-idle": "waiting on tasks"};
 
+// A merged or closed PR is history (`ended`, dimmed): gh still answers with
+// it for the branch, but whatever was committed there after it is in no PR
+// (2026-12-07), so its tip says so rather than giving its checks.
 function prBadge(pr){
   if (!pr) return "";
-  const cls = pr.state === "merged" ? "merged" : pr.state === "closed" ? "" : pr.checks;
-  const mark = {passing:"✓", failing:"✗", pending:"…"}[pr.checks] || "";
+  const ended = pr.state === "merged" || pr.state === "closed";
+  const cls = pr.state === "merged" ? "merged ended" : pr.state === "closed" ? "ended" : pr.checks;
+  const mark = ended ? "" : {passing:"✓", failing:"✗", pending:"…"}[pr.checks] || "";
   const what = pr.state === "open" ? (pr.draft ? "draft" : "") : pr.state;
+  const tip = ended ? " · " + esc(pr.state) + " - anything committed to this branch since is in no PR"
+    : (pr.review ? " · review: " + esc(pr.review) : "") + " · checks: " + esc(pr.checks);
   return `<span class="badge pr ${esc(cls)}" data-url="${esc(pr.url)}"
-    title="${esc(pr.title)}${pr.review ? " · review: " + esc(pr.review) : ""}${
-    " · checks: " + esc(pr.checks)}">#${esc(pr.number)}${mark ? " " + mark : ""}${
+    title="${esc(pr.title)}${tip}">#${esc(pr.number)}${mark ? " " + mark : ""}${
     what ? " " + esc(what) : ""}</span>`;
 }
 
@@ -109,7 +114,9 @@ function workParts(w, now, all){
     title: `prompt cache expires in ${Math.ceil(left / 60)} min; a prompt after that re-sends the whole context`});
   return out;
 }
-const workHtml = (w, now, cls, all) => workParts(w, now, all).map(p =>
+// `skip`: a part's cls left out ("cache" on the open tile, whose countdown is
+// the status bar's).
+const workHtml = (w, now, cls, all, skip) => workParts(w, now, all).filter(p => p.cls !== skip).map(p =>
   `<span class="${cls} ${p.cls}${p.fill != null ? " drain" : ""}"${
     p.fill != null ? ` style="--fill:${Math.round(p.fill * 100)}%"` : ""} title="${esc(p.title)}">${esc(p.text)}</span>`).join("");
 
@@ -117,25 +124,22 @@ const workHtml = (w, now, cls, all) => workParts(w, now, all).map(p =>
 // "2h 5m"); seconds are more resolution than a wait needs.
 const idleSpan = sec => sec < 60 ? "<1m" : span(Math.floor(sec / 60) * 60);
 
-// Pure: what the open tile adds under its first two lines - how long it has
-// been idle (or working), its context size, what it has cost so far (from
-// the status panel's answer, `spend`), and what it still has running while
-// its process lives.
-function tileDetails(s, now, spend){
-  const out = [], w = s.work || {}, u = s.usage || {};
+// Pure: how long session `s` has been in its state, as the status bar says
+// it: "idle 12m" since its last turn ended, else "working 3m" or "active
+// 3m"; null when nothing says.
+function idleTime(s, now){
   const idle = s.status === "idle" && s.status_changed_at;
-  if (idle) out.push({text: "idle " + idleSpan(now - idle), title: "idle since its last turn ended"});
-  else {
-    const at = s.status_changed_at || s.last_event_at;
-    if (at) out.push({text: (stateOf(s)[0] === "d-busy" ? "working " : "active ") + span(now - at),
-      title: "in this state since"});
-  }
-  if (w.context_tokens || u.context_pct != null)
-    out.push({text: "ctx " + [w.context_tokens ? kfmt(w.context_tokens) : "",
-      u.context_pct != null ? "(" + Math.round(u.context_pct) + "%)" : ""].filter(Boolean).join(" "),
-      title: "context size", cls: u.context_pct >= CTX_HI ? "ctx-hi" : ""});
-  if (spend && spend.cost_usd != null)
-    out.push({text: "≈" + usd(spend.cost_usd), title: "the whole session so far, subagents included, at API list prices"});
+  if (idle) return {text: "idle " + idleSpan(now - idle), title: "idle since its last turn ended"};
+  const at = s.status_changed_at || s.last_event_at;
+  return at ? {text: (stateOf(s)[0] === "d-busy" ? "working " : "active ") + span(now - at),
+    title: "in this state since"} : null;
+}
+
+// Pure: what the open tile adds under its first two lines: what it still
+// has running while its process lives. Its idle time, context and cost
+// moved to the status bar by the prompt box (2026-12-07, user request).
+function tileDetails(s, now){
+  const out = [], w = s.work || {};
   if (w.alive){
     const n = (w.agents || 0) + (w.processes || 0);
     if (n) out.push({text: n + " running", cls: "busy",
@@ -152,7 +156,10 @@ const CTX_HI = 80;
 function tileSignals(s, now, open){
   const u = s.usage || {}, out = [];
   if (isUnread(s)) out.push(`<span class="badge new" title="finished a turn since you last looked at it">new</span>`);
-  out.push(workHtml(s.work, now, "badge work", open));
+  // The open tile's cache countdown moved to the status bar (2026-12-07,
+  // user request); a closed tile still warns in its last CACHE_SOON seconds,
+  // since the status bar speaks only for the selected session.
+  out.push(workHtml(s.work, now, "badge work", false, open ? "cache" : null));
   // No cold-cache badge: the chat says that, with the way out (2026-11-14).
   if (!open && u.context_pct >= CTX_HI)
     out.push(`<span class="badge ctx-hi" title="context used">ctx ${Math.round(u.context_pct)}%</span>`);
@@ -211,10 +218,8 @@ function tile(s, short, depth){
       s.attention_kind === "complete" ? "complete" : "waiting for you"}, so it reminds you to come back to it">↺</span>` : "";
   const acts = `${unrev}<span data-pin="${esc(pkey(s))}" title="${pinned?"unpin":"pin to top"}">${
       pinned ? "★" : "☆"}</span>${archived ? `<span data-arch="${esc(pkey(s))}" title="unarchive">↩</span>` : ""}${x}`;
-  const spend = open && statusFor === key(s) && statusData ? statusData.spend : null;
-  const details = `<div class="m"><span class="det">${tileDetails(s, now, spend).map(p =>
-    `<span class="${p.cls || ""}" title="${esc(p.title)}">${esc(p.text)}</span>`).join(" · ")}${
-    prBadge(s.pr)}</span></div>`;
+  const details = `<div class="m"><span class="det">${tileDetails(s, now).map(p =>
+    `<span class="${p.cls || ""}" title="${esc(p.title)}">${esc(p.text)}</span>`).join(" · ")}</span></div>`;
   return `<div class="s${open ? " on" : ""}${mark}${isUnread(s) ? " unread" : ""}${fd ? " fk" : ""}${
       asking(s) ? " asking" : ""}"${
       fd ? ` style="--fd:${fd}"` : ""} data-k="${esc(key(s))}">
@@ -231,7 +236,7 @@ function tile(s, short, depth){
       // Pin and close sit in the open tile's top right corner (2026-11-16);
       // a closed tile has none.
       open && !s.provisional ? `<span class="acts">${acts}</span>` : ""}</div><div class="stl st-${dot}" title="${esc(label)}">${
-      esc(label)}</div>${lines}${details}${open && !s.provisional ? `<div class="mcpl"></div><div class="tk"></div><div class="wt"></div>` : ""}
+      esc(label)}</div>${lines}${details}${open && !s.provisional ? `<div class="tk"></div><div class="wt"></div>` : ""}
   </div>`;
 }
 
@@ -510,12 +515,14 @@ function drawSessions(){
 // view (2026-11-16). The branch is the transcript's (gitBranch, via the
 // status panel's data), so it is there for remote ones. Not the window
 // title (2026-11-17): that is the prompt's gist, already on the tile and a
-// click away in Show Current Prompt.
+// click away in Show Current Prompt. The branch's PR Badge follows the
+// branch (2026-12-07; it was on the open tile's Meta Line).
 function headSub(s, branch){
   const parts = [];
   if (s.elevated) parts.push(`<span class="hadm" title="${esc(ADMIN_TIP)}">admin</span>`);
   if (s.provider) parts.push(`<span class="hprov" title="${esc(providerTip(s))}">${esc(s.provider_label || s.provider)}</span>`);
   if (branch) parts.push(`<span class="hbr" title="git branch">&#9095; ${esc(branch)}</span>`);
+  if (s.pr) parts.push(prBadge(s.pr));
   if (s.worktree) parts.push(`<span class="hwt" title="a worktree, not the main checkout">${WT_ICON} worktree ${esc(s.worktree)}</span>`);
   else if (branch) parts.push(`<span class="hwt main" title="the project's main checkout">main checkout</span>`);
   const rest = s.cwd ? esc(s.cwd) : "";
@@ -683,7 +690,7 @@ const MODES = ["full", "compact", "hidden"];
 const SUMMARY_NOTE = "earlier conversation, summarised";
 let shape = {};
 try { shape = JSON.parse(localStorage.getItem("imperatorium.shape") || "{}") || {}; } catch (e) { shape = {}; }
-function modeOf(cat){ return MODES.includes(shape[cat]) ? shape[cat] : "full"; }
+function shapeOf(cat){ return MODES.includes(shape[cat]) ? shape[cat] : "full"; }
 // View > Display Times: each block of the chat says when it was written, so
 // "done in 10 minutes" can be read against a clock. Off unless turned on.
 let showTimes = false;
@@ -694,20 +701,36 @@ try { showTimes = localStorage.getItem("imperatorium.times") === "1"; } catch (e
 let groupTools = false;
 try { groupTools = localStorage.getItem("imperatorium.group") === "1"; } catch (e) {}
 
-// Pure: the stamp for a block written at `at` (ISO), seen at `now` (ms):
-// "14:05" today, "Nov 14 14:05" before; null when there is no time.
-function blockTime(at, now){
+// Settings > Chat > Times shown in (2026-12-07, user request: models often
+// say times in UTC): "local", "utc" or "both". Kept in this browser, like
+// Display Times itself; a change in Settings redraws the chat at once.
+const TIME_ZONES = ["local", "utc", "both"];
+const zoneOf = v => TIME_ZONES.includes(v) ? v : "local";
+let timeZone = "local";
+try { timeZone = zoneOf(localStorage.getItem("imperatorium.timezone")); } catch (e) {}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Pure: the stamp for a block written at `at` (ISO), seen at `now` (ms), in
+// `zone` (TIME_ZONES): "14:05" today, "Nov 14 14:05" before - "today" as
+// that zone's calendar has it - with UTC said as "19:05 UTC" and both as
+// "14:05 · 19:05 UTC"; null when there is no time. The title has both.
+function blockTime(at, now, zone){
   const d = new Date(at || "");
   if (!at || isNaN(d)) return null;
   const p = n => String(n).padStart(2, "0");
-  const hm = p(d.getHours()) + ":" + p(d.getMinutes());
-  const today = d.toDateString() === new Date(now).toDateString();
-  const day = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()] +
-    " " + d.getDate() + " ";
-  return {text: (today ? "" : day) + hm, title: d.toLocaleString()};
+  const n = new Date(now);
+  const one = utc => {
+    const get = k => d[(utc ? "getUTC" : "get") + k]();
+    const day = utc ? n.getUTCFullYear() === get("FullYear") && n.getUTCMonth() === get("Month") && n.getUTCDate() === get("Date")
+      : d.toDateString() === n.toDateString();
+    return (day ? "" : MONTHS[get("Month")] + " " + get("Date") + " ") + p(get("Hours")) + ":" + p(get("Minutes"));
+  };
+  zone = zoneOf(zone);
+  const text = zone === "utc" ? one(true) + " UTC" : zone === "both" ? one(false) + " · " + one(true) + " UTC" : one(false);
+  return {text, title: d.toLocaleString() + " · " + d.toISOString().slice(0, 16).replace("T", " ") + " UTC"};
 }
 function stampHtml(b){
-  const t = showTimes && blockTime(b.at, Date.now());
+  const t = showTimes && blockTime(b.at, Date.now(), timeZone);
   return t ? `<span class=bt title="${esc(t.title)}">${esc(t.text)}</span>` : "";
 }
 
@@ -759,7 +782,7 @@ function groupHtml(bs, inner, k, open){
 // group is named "g" + its first block's.
 function shapeBlocks(it, i, opened){
   const one = (b, j) => {
-    const m = modeOf(categoryOf(it, b));
+    const m = shapeOf(categoryOf(it, b));
     if (m === "hidden") return "";
     const k = i + "." + j;
     return stampHtml(b) + (m === "compact" ? compactBlock(b, k, opened.has(k)) : renderBlock(b));
@@ -776,7 +799,7 @@ function shapeBlocks(it, i, opened){
   it.blocks.forEach((b, j) => {
     if (groupable(b)){ run.push([b, j]); return; }
     // Something hidden between two calls does not end the run.
-    if (modeOf(categoryOf(it, b)) === "hidden") return;
+    if (shapeOf(categoryOf(it, b)) === "hidden") return;
     flush();
     out += one(b, j);
   });
@@ -786,9 +809,9 @@ function shapeBlocks(it, i, opened){
 
 function drawShape(){
   // The View menu's button is lit while any kind of text is not shown in full.
-  $("#viewmenu>summary").classList.toggle("mod", groupTools || SHAPES.some(([cat]) => modeOf(cat) !== "full"));
+  $("#viewmenu>summary").classList.toggle("mod", groupTools || SHAPES.some(([cat]) => shapeOf(cat) !== "full"));
   $("#shape").innerHTML = SHAPES.map(([cat, label]) => {
-    const m = modeOf(cat);
+    const m = shapeOf(cat);
     return `<label>${label}<select class="tiny${m === "full" ? " full" : ""}" data-shape="${cat}">${
       MODES.map(x => `<option value="${x}"${x === m ? " selected" : ""}>${
         x[0].toUpperCase() + x.slice(1)}</option>`).join("")}</select></label>` + (cat !== "result" ? "" :
@@ -937,7 +960,7 @@ function drawLog(force){
     // it, folded away, since the real conversation is now shown in full.
     let html;
     if (it.note === SUMMARY_NOTE)
-      html = modeOf("system") === "hidden" ? "" : `<details class="compact"><summary>compacted here - show the summary it kept</summary>${
+      html = shapeOf("system") === "hidden" ? "" : `<details class="compact"><summary>compacted here - show the summary it kept</summary>${
         renderBlocks(it.blocks)}</details>`;
     else if (helperHead(it))
       html = helperTurnHtml(it, helperHead(it), shapeBlocks(it, i, opened), i, findSet.has(i));
@@ -1207,12 +1230,8 @@ async function loadStatus(force){
     try {
       const d = await get("/api/session_status?session=" + encodeURIComponent(want));
       if (want !== selected) return;
-      // The open tile says what the session has cost: redrawn when that moves.
-      const cost = s => s && s.spend ? s.spend.cost_usd : null;
-      const moved = cost(d) !== cost(statusFor === want ? statusData : null);
       statusData = d; statusFor = want;
       if (d.now) statusSkew = d.now - Date.now()/1000;
-      if (moved) drawSessions();
     } catch (e) {}
   }
   drawStatus();
@@ -1246,8 +1265,36 @@ function bypassChip(mode){
 function modeNote(was, now){
   return was && now && was !== now ? `now in ${modeWord(now)} (was ${modeWord(was)})` : "";
 }
-// Pure: the panel's HTML for row `s` and its /api/session_status answer `d`.
-function statusHtml(s, d, now, folded){
+// Pure: the folded line's context: a bar filling toward the model's window,
+// the share beside it, amber from CTX_HI; the tokens alone when the window
+// is not known; "" when nothing is.
+function ctxBar(s, st){
+  const u = s.usage || {}, tokens = st.context_tokens || (s.work || {}).context_tokens, size = u.context_size;
+  const pct = u.context_pct != null ? u.context_pct : tokens && size ? tokens / size * 100 : null;
+  if (pct == null) return tokens ? `<span class="ctxb" title="context size">ctx ${esc(kfmt(tokens))}</span>` : "";
+  const p = Math.max(0, Math.min(100, Math.round(pct)));
+  return `<span class="ctxb${pct >= CTX_HI ? " hi" : ""}" title="${esc(`context used: ${p}%` +
+    (tokens ? ` - ${kfmt(tokens)}${size ? " of " + kfmt(size) : ""} tokens` : ""))}">ctx <span class="cbar" role=meter ` +
+    `aria-label="context used" aria-valuemin=0 aria-valuemax=100 aria-valuenow=${p} style="--fill:${p}%"></span> ${p}%</span>`;
+}
+// Pure: the MCP servers connected to the session, as a list of names, from
+// its MCP task row (taskList's `mcp`).
+function mcpNames(t){
+  if (!t) return [];
+  return (t.servers && t.servers.length ? t.servers : String(t.label || "").split(", ")).filter(Boolean);
+}
+// Pure: the status bar's MCP Chip, "MCP ×5" (2026-12-07, user request: it
+// was the open tile's MCP Line, every name listed); a click opens the list,
+// as the line did. "" with none.
+function mcpChip(t){
+  const names = mcpNames(t);
+  if (!names.length) return "";
+  return `<span class="mcpchip" data-stact="mcp" data-task="${esc(t.id)}" role=button tabindex=0 title="${
+    esc("MCP servers connected to this session: " + names.join(", ") + " - click for the list")}">MCP ×${names.length}</span>`;
+}
+// Pure: the panel's HTML for row `s` and its /api/session_status answer `d`;
+// `mcp` is its MCP task row (taskList), or null.
+function statusHtml(s, d, now, folded, mcp){
   const st = d.stat || {}, u = s.usage || {}, have = !!d.stat;
   const [dot, label] = stateOf(s);
   const cells = [], sum = [`<span class="dot ${dot}"></span>${esc(label)}`];
@@ -1275,10 +1322,6 @@ function statusHtml(s, d, now, folded){
         "process - commands and monitors alike, read from the process tree",
         d.shell_processes ? "hot" : "");
   }
-  if (ag.length) sum.push(plural(ag.length, "subagent"));
-  if (sh.length) sum.push(plural(sh.length, "shell"));
-  if (mo.length) sum.push(plural(mo.length, "monitor"));
-  if (wk.length) sum.push(plural(wk.length, "wakeup"));
   const aw = s.artifact_watches || [];
   if (aw.length)
     cell("artifact watches", String(aw.length), "artifacts Claude Code watches for comments and republishes " +
@@ -1291,23 +1334,23 @@ function statusHtml(s, d, now, folded){
       `prompt cache: ${c.ttl >= 3600 ? "1 hour" : "5 minute"} lifetime from the last reply; ` +
       "a prompt after it expires re-sends the whole context at full price. " +
       "Hit is the share of the last request read from cache.", left > 0 ? "ok" : "warn");
-    // Negative, like the tile's: it is counting down to expiry.
-    sum.push(left > 0 ? `cache -${span(left)}` : "cache cold");
   }
   if (u.context_pct != null || st.context_tokens)
     cell("context", [u.context_pct != null ? Math.round(u.context_pct) + "%" : "",
       st.context_tokens ? kfmt(st.context_tokens) + (u.context_size ? " / " + kfmt(u.context_size) : "") : ""
     ].filter(Boolean).join(" · "), "", u.context_pct >= 80 ? "warn" : "");
   const sp = d.spend;
+  let costSaid = "";
   if (sp && sp.cost_usd != null){
-    cell("cost", "≈$" + sp.cost_usd.toFixed(2), s.provider
+    const why = s.provider
       ? "the whole session, subagents included, at " + (s.provider_label || s.provider) + "'s list prices"
       : "the whole session, subagents included, estimated at API list prices" +
-        (u.cost_usd != null ? `; Claude Code reports $${u.cost_usd.toFixed(2)} for its current run` : ""));
-    sum.push("≈$" + sp.cost_usd.toFixed(2));
+        (u.cost_usd != null ? `; Claude Code reports $${u.cost_usd.toFixed(2)} for its current run` : "");
+    cell("cost", "≈$" + sp.cost_usd.toFixed(2), why);
+    costSaid = `<span title="${esc(why)}">≈$${sp.cost_usd.toFixed(2)}</span>`;
   } else if (u.cost_usd != null){
     cell("cost", "$" + u.cost_usd.toFixed(2), "as Claude Code reports it to the statusline, for its current run");
-    sum.push("$" + u.cost_usd.toFixed(2));
+    costSaid = `<span title="as Claude Code reports it, for its current run">$${u.cost_usd.toFixed(2)}</span>`;
   }
   const t = (sp && sp.tokens) || st.tokens;
   if (t){
@@ -1325,7 +1368,32 @@ function statusHtml(s, d, now, folded){
   // Bypass permissions is the chip, in place of its words.
   const mode = modeOf(s, st), chip = bypassChip(mode);
   cell("mode", chip ? {html: chip} : mode, "permission mode - click to change it", UNATTENDED[mode] ? "warn" : "", "mode");
+  const names = mcpNames(mcp);
+  if (names.length) cells.push(`<div class="c act" title="${esc("MCP servers connected to this session: " +
+    names.join(", ") + " - click for the list")}" data-stact="mcp" data-task="${esc(mcp.id)}" role=button tabindex=0>` +
+    `<b>MCP servers</b><span class="mcpn">${esc(names.join(" · "))}</span></div>`);
+  // The folded line (2026-12-07, user request: the tile's idle time, context,
+  // cost and cache countdown moved here, and its MCP servers as a count):
+  // state, idle time, cost, model, context as a bar, cache countdown, MCP
+  // servers, permission mode - what is looked at most, by the prompt box.
+  // The panel under it says each in full.
+  const idle = idleTime(s, now);
+  // "working 3m", not "working · working 3m".
+  if (idle && idle.text.startsWith(label + " ")) sum[0] = `<span class="dot ${dot}"></span><span title="${esc(idle.title)}">${esc(idle.text)}</span>`;
+  else if (idle) sum.push(`<span title="${esc(idle.title)}">${esc(idle.text)}</span>`);
+  if (costSaid) sum.push(costSaid);
   if (model) sum.push(esc(model));
+  const cx = ctxBar(s, st);
+  if (cx) sum.push(cx);
+  // The cache countdown, after the context (2026-12-07, user request: moved
+  // from the open tile): whenever warm, draining as a bar of its lifetime.
+  // The row's figure first, else the transcript's.
+  const cw = s.work && s.work.cache_expires_at ? s.work
+    : c && c.expires_at ? {cache_expires_at: c.expires_at, cache_ttl: c.ttl} : null;
+  const cc = workHtml(cw, now, "badge work", true, "wake");
+  if (cc) sum.push(cc);
+  const mc = mcpChip(mcp);
+  if (mc) sum.push(mc);
   if (mode) sum.push(chip || esc(modeWord(mode)));
   if (st.prompts != null) cell("prompts", st.prompts + (st.turns ? ` · ${st.turns} turns` : ""));
   if (st.last_turn_ms) cell("last turn", span(st.last_turn_ms / 1000));
@@ -1350,7 +1418,7 @@ function statusHtml(s, d, now, folded){
     .map(([k, x]) => `<div class="ri"><span class="k">${k}${x.foreground ? " · now" : ""}</span>${
       esc(x.label || x.id)}${x.started ? " · " + age(x.started) : ""}${
       x.expires ? " · ends in " + span(x.expires - now) : ""}</div>`).join("");
-  return `<div class="hd"><span class="sum">${sum.join(" · ")}</span><span>${folded ? "&#9656;" : "&#9662;"}</span></div>` +
+  return `<div class="hd"><span class="sum">${sum.map(x => `<span class="si">${x}</span>`).join(" · ")}</span><span>${folded ? "&#9656;" : "&#9662;"}</span></div>` +
     `<div class="bd"><div class="grid">${cells.join("")}</div>${run ? `<div class="run">${run}</div>` : ""}</div>`;
 }
 
@@ -1361,7 +1429,8 @@ function drawStatus(){
   if (held("#status", drawStatus)) return;
   const d = statusFor === selected && statusData ? statusData : {};
   box.classList.toggle("fold", statusFolded);
-  const html = statusHtml(s, d, Date.now() / 1000 + statusSkew, statusFolded);
+  const mcp = taskList(s, procFor === selected ? procTasks : []).mcp;
+  const html = statusHtml(s, d, Date.now() / 1000 + statusSkew, statusFolded, mcp);
   if (box.dataset.sig !== html){
     if (!box.querySelector(":scope > .bd > .bdx")){
       box.innerHTML = '<div class="hd"></div><div class="bd"><div class="bdx"></div></div>';
@@ -2638,6 +2707,7 @@ async function loadProcs(){
 function drawProcs(){
   drawTileTasks();
   drawTaskView();
+  drawStatus();
 }
 
 // -- the session's tasks, in its tile ------------------------------------------
@@ -2916,11 +2986,6 @@ function drawTileTasks(){
     wbox.classList.toggle("open", watchesOpen);
     if (wbox.dataset.sig !== w){ wbox.innerHTML = w; wbox.dataset.sig = w; }
   }
-  const line = document.querySelector("#sessions .s.on .mcpl");
-  if (line){
-    const m = mcpLine(l.mcp);
-    if (line.dataset.sig !== m){ line.innerHTML = m; line.dataset.sig = m; }
-  }
 }
 // Pure: the open tile's Watches line, folded like Tasks: the artifacts Claude
 // Code watches for this session (comments and republishes reach it). "" when
@@ -2932,16 +2997,6 @@ function watchesHtml(watches, now){
     esc("artifacts Claude Code watches for comments and republishes; nothing waits on them")
   }"><span class=ar>&#9656;</span>Watches · ${watches.length}</button><div class=tkl>${
     watches.map(t => taskRow(t, now)).join("")}</div>`;
-}
-// Pure: the open tile's MCP Line - its MCP servers, under the Meta Line and
-// aligned with it, in a colour of its own so it does not read as one of the
-// tasks (2026-11-16). A click opens the list, as the task row did.
-function mcpLine(t){
-  if (!t) return "";
-  const names = (t.servers && t.servers.length ? t.servers : String(t.label || "").split(", ")).filter(Boolean);
-  if (!names.length) return "";
-  return `<span class=mk data-task="${esc(t.id)}" title="MCP servers connected to this session: ${
-    esc(names.join(", "))}">MCP</span><span class=ml data-task="${esc(t.id)}">${esc(names.join(" · "))}</span>`;
 }
 const taskShown = () => !!taskView && taskView.k === selected && view === "session" && tab === "log";
 function openTask(id){
@@ -3245,6 +3300,12 @@ let attnBefore = null, deskNotify = false;
 try { deskNotify = localStorage.getItem("imperatorium.desknotify") === "1"; } catch (e) {}
 // The switch lives in the Settings window, another page on this origin.
 try { addEventListener("storage", e => { if (e.key === "imperatorium.desknotify") deskNotify = e.newValue === "1"; }); } catch (e) {}
+// Settings > Chat > Times shown in, changed in the Settings window.
+try { addEventListener("storage", e => {
+  if (e.key !== "imperatorium.timezone") return;
+  timeZone = zoneOf(e.newValue);
+  if (showTimes) drawLog();
+}); } catch (e) {}
 
 // Pure: sessions that started waiting for you since the last list (none on
 // the first, so opening the window does not announce what already waits).
@@ -3537,7 +3598,7 @@ function findHits(items, q, filter, shown){
   });
   return out;
 }
-const blockShown = (it, b) => modeOf(it.note === SUMMARY_NOTE ? "system" : categoryOf(it, b)) !== "hidden";
+const blockShown = (it, b) => shapeOf(it.note === SUMMARY_NOTE ? "system" : categoryOf(it, b)) !== "hidden";
 
 function runFind(){
   finds.q = $("#cfind").value.trim();
@@ -3911,7 +3972,7 @@ function wireQuestion(card){
       if (!opts.length) return;
       e.preventDefault();
       const i = opts.indexOf(document.activeElement);
-      opts[Math.max(0, Math.min(opts.length - 1, i < 0 ? 0 : i + (e.key === "ArrowDown" ? 1 : -1)))].focus();
+      opts[wrapStep(i, e.key === "ArrowDown" ? 1 : -1, opts.length)].focus();
     }
   });
   qqs.forEach(qq => {
@@ -4705,7 +4766,15 @@ function spawnDialog(title, ask){
       if (b) finish(b.dataset.sb);
       else if (e.target === box || e.target.closest("[data-sbclose]")) finish("cancel");
     };
-    box.onkeydown = e => { if (e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); finish("cancel"); } };
+    box.onkeydown = e => {
+      if (e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); finish("cancel"); return; }
+      // The arrow keys move between its buttons (2026-12-07), wrapping.
+      if (/^Arrow(Left|Right|Up|Down)$/.test(e.key) && e.target.closest("#sbbar")){
+        const bs = arrowItems($("#sbbar"), "button");
+        e.preventDefault();
+        bs[wrapStep(bs.indexOf(e.target), e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1, bs.length)].focus();
+      }
+    };
     box.hidden = false;
     const first = $("#sbbar button");
     if (first) first.focus();
@@ -5069,6 +5138,26 @@ async function search(){
   document.querySelectorAll("[data-cp]").forEach(b => b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.cp); b.textContent = "copied"; } catch (e) { b.textContent = b.dataset.cp; } });
 }
+
+// History from the keyboard (2026-12-07, user request): Down in the search
+// box goes to the first result's first button; Up and Down move from result
+// to result, wrapping through the search box; Left and Right move between
+// one result's buttons; Enter presses.
+$("#histbox").addEventListener("keydown", e => {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  const t = e.target, inHit = t.tagName === "BUTTON" && t.closest(".hit .btns");
+  const first = h => h.querySelector(".btns button");
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (t.id === "hq" || inHit)){
+    const stops = [$("#hq"), ...arrowItems($("#hits"), ".hit").map(first).filter(Boolean)];
+    const at = t.id === "hq" ? 0 : stops.indexOf(first(t.closest(".hit")));
+    e.preventDefault();
+    stops[wrapStep(at, e.key === "ArrowDown" ? 1 : -1, stops.length)].focus();
+  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && inHit){
+    const bs = arrowItems(t.closest(".btns"), "button");
+    e.preventDefault();
+    bs[wrapStep(bs.indexOf(t), e.key === "ArrowRight" ? 1 : -1, bs.length)].focus();
+  }
+});
 
 // Pure: a past conversation, read-only, for History's preview: what you
 // asked and what Claude said, tool calls counted, the latest last. (A past
@@ -5635,20 +5724,55 @@ async function openCommandList(s, what){
   let list = await loadSlashList(key(s));
   if (what === "skills") list = list.filter(c => c.source && c.source !== "builtin");
   $("#slsub").textContent = list.length + (what === "skills" ? " from plugins, skills and MCP" : " commands") +
-    " - click one to put it in the prompt box";
+    " - click one, or choose with Up and Down and press Enter, to put it in the prompt box";
   $("#slashpane").innerHTML = `<input id=slfilter placeholder="filter…" autocomplete=off><table class="t slcmds">${list.map(c =>
     `<tr data-slcmd="${esc(c.name)}"><td><code>/${esc(c.name)}</code>${c.argumentHint ? ` <small>${esc(c.argumentHint)}</small>` : ""}</td>` +
     `<td>${esc(c.description || "")}</td><td><span class="sltag ${esc(c.how)}">${esc(howTag(c))}</span></td></tr>`).join("")}</table>`;
   $("#slfilter").addEventListener("input", () => {
     const q = $("#slfilter").value.toLowerCase();
     $("#slashpane").querySelectorAll("[data-slcmd]").forEach(tr => tr.hidden = q && !tr.textContent.toLowerCase().includes(q));
+    slcSel = 0; drawSlcSel();
   });
   $("#slashpane").querySelectorAll("[data-slcmd]").forEach(tr => tr.onclick = () => {
     openPopup("slash", false);
     $("#prompt").value = "/" + tr.dataset.slcmd + " "; $("#prompt").focus(); noteDraft();
   });
+  slcSel = 0; drawSlcSel();
   $("#slfilter").focus();
 }
+// The chosen row of /help and /skills: Up and Down in the filter box move
+// it, wrapping, and Enter takes it (2026-12-07).
+let slcSel = 0;
+function drawSlcSel(){
+  const rows = arrowItems($("#slashpane"), "tr[data-slcmd]");
+  slcSel = rows.length ? Math.min(slcSel, rows.length - 1) : 0;
+  rows.forEach((r, i) => r.classList.toggle("on", i === slcSel));
+  if (rows[slcSel]) rows[slcSel].scrollIntoView({block: "nearest"});
+}
+// The sheet the pickers and views draw in, from the keyboard (2026-12-07,
+// user request): Up and Down move through its choices, fields and buttons,
+// wrapping; Left and Right between buttons; a select keeps its own arrows.
+$("#slashbox").addEventListener("keydown", e => {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  const t = e.target, pane = $("#slashpane");
+  if (!pane.contains(t)) return;
+  const v = e.key === "ArrowDown" || e.key === "ArrowUp", h = e.key === "ArrowLeft" || e.key === "ArrowRight";
+  if (t.id === "slfilter"){
+    if (!v && e.key !== "Enter") return;
+    e.preventDefault();
+    const rows = arrowItems(pane, "tr[data-slcmd]");
+    if (e.key === "Enter"){ if (rows[slcSel]) rows[slcSel].click(); return; }
+    slcSel = wrapStep(slcSel, e.key === "ArrowDown" ? 1 : -1, rows.length);
+    drawSlcSel();
+    return;
+  }
+  if (!v && !h) return;
+  if (t.tagName === "SELECT" || t.tagName === "TEXTAREA" || (h && t.tagName !== "BUTTON")) return;
+  const items = arrowItems(pane, "button, input:not([type=hidden]), select");
+  if (!items.length) return;
+  e.preventDefault();
+  items[wrapStep(items.indexOf(t), e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1, items.length)].focus();
+});
 
 // -- the prompt box's list ----
 // Typing a slash at the start of the box lists the session's commands that
@@ -6405,6 +6529,11 @@ async function loadHosts(){
   el.hidden = !html;
 }
 $("#hostline").addEventListener("click", e => { if (e.target.closest("[data-retry]")) retryHosts(); });
+// The Session Subtitle's PR Badge opens the PR, as the tile's does.
+$("#sub").addEventListener("click", e => {
+  const el = e.target.closest(".badge.pr");
+  if (el && el.dataset.url) window.open(el.dataset.url, "_blank");
+});
 whileVisible(15000, () => { if (sessions.some(s => s.remote) || $("#hostline").innerHTML) loadHosts(); });
 loadHosts();
 // The update badge (gap J3): while the native binary's last check saw a
@@ -6434,8 +6563,8 @@ $("#newbox").addEventListener("keydown", e => {
   // The task box is for writing: Enter there starts only with ctrl.
   if (e.target.id === "ntask" && !(e.key === "Enter" && (e.ctrlKey || e.metaKey))) return;
   const hit = projectHits(projects, $("#find").value);
-  if (e.key === "ArrowDown"){ e.preventDefault(); psel = Math.min(psel+1, hit.length-1); drawProjects(); }
-  else if (e.key === "ArrowUp"){ e.preventDefault(); psel = Math.max(psel-1, 0); drawProjects(); }
+  if (e.key === "ArrowDown"){ e.preventDefault(); psel = wrapStep(psel, 1, hit.length); drawProjects(); }
+  else if (e.key === "ArrowUp"){ e.preventDefault(); psel = wrapStep(psel, -1, hit.length); drawProjects(); }
   else if (e.key === "Enter"){ e.preventDefault(); startProject(hit[psel]); }
 });
 $("#projects").addEventListener("click", e => {
@@ -6560,6 +6689,34 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && document.querySelector("details.menu[open]")){ closeMenus(); e.preventDefault(); }
 });
+// The menus from the keyboard (2026-12-07, user request): Down or Up on a
+// menu's button opens it at its first or last item; in an open menu Up and
+// Down move through its items, wrapping, Home and End go to either end, and
+// Left and Right change a choice (View's display shapes). Enter or Space
+// presses; Esc closes and goes back to the menu's button.
+const MENU_ITEMS = ".pop button, .pop select, .pop input";
+document.addEventListener("keydown", e => {
+  const menu = e.target.closest && e.target.closest("details.menu");
+  if (!menu || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  const onButton = e.target.tagName === "SUMMARY";
+  if (e.key === "Escape"){ menu.open = false; menu.querySelector("summary").focus(); return; }
+  if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)){
+    if (onButton && (e.key === "Home" || e.key === "End") && !menu.open) return;
+    e.preventDefault();
+    if (!menu.open) menu.open = true;
+    const items = arrowItems(menu, MENU_ITEMS);
+    if (!items.length) return;
+    const i = onButton ? -1 : items.indexOf(e.target);
+    items[e.key === "Home" ? 0 : e.key === "End" ? items.length - 1
+      : wrapStep(i, e.key === "ArrowDown" ? 1 : -1, items.length)].focus();
+  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && e.target.tagName === "SELECT"){
+    const sel = e.target, n = sel.selectedIndex + (e.key === "ArrowRight" ? 1 : -1);
+    e.preventDefault();
+    if (n < 0 || n >= sel.options.length) return;
+    sel.selectedIndex = n;
+    sel.dispatchEvent(new Event("change", {bubbles: true}));
+  }
+});
 $("#curhd").onclick = () => { currentFolded = !currentFolded; drawCurrent(); };
 $("#jprev").onclick = () => jump(-1);
 $("#status").addEventListener("keydown", e => {
@@ -6569,6 +6726,7 @@ $("#status").addEventListener("keydown", e => {
 $("#status").addEventListener("click", e => {
   const a = e.target.closest("[data-stact]");
   if (a && a.dataset.stact === "mode" && current()) return openPicker(current(), "mode");
+  if (a && a.dataset.stact === "mcp" && current()) return openTask(a.dataset.task);
   if (!e.target.closest(".hd")) return;
   statusFolded = !statusFolded;
   try { localStorage.setItem("imperatorium.statusFolded", statusFolded ? "1" : ""); } catch (e) {}
@@ -6577,6 +6735,13 @@ $("#status").addEventListener("click", e => {
 });
 $("#jnext").onclick = () => jump(1);
 drawShape();
+// The shapes are drawn anew on a change: the control that changed keeps the
+// focus, so the keyboard can go on from it.
+$("#shape").addEventListener("change", e => {
+  const all = () => [...$("#shape").querySelectorAll("select, input")];
+  const at = all().indexOf(e.target);
+  setTimeout(() => { const el = all()[at]; if (at >= 0 && el && el !== document.activeElement) el.focus(); });
+}, true);
 $("#shape").addEventListener("change", e => {
   if (e.target.matches("[data-times]")){
     showTimes = e.target.checked;
@@ -6813,8 +6978,10 @@ function takeQuick(i){
 $("#qq").addEventListener("input", () => { qsel = 0; drawQuick(); });
 $("#qq").addEventListener("keydown", e => {
   const hit = quickHits();
-  if (e.key === "ArrowDown"){ e.preventDefault(); qsel = Math.min(qsel + 1, hit.length - 1); drawQuick(); }
-  else if (e.key === "ArrowUp"){ e.preventDefault(); qsel = Math.max(qsel - 1, 0); drawQuick(); }
+  // Up on the first phrase is the last (2026-12-07, user request), and Down
+  // on the last the first.
+  if (e.key === "ArrowDown"){ e.preventDefault(); qsel = wrapStep(qsel, 1, hit.length); drawQuick(); }
+  else if (e.key === "ArrowUp"){ e.preventDefault(); qsel = wrapStep(qsel, -1, hit.length); drawQuick(); }
   else if (e.key === "Enter"){ e.preventDefault(); if (hit[qsel]) takeQuick(hit[qsel].i); }
   else if (e.key === "Escape" || comboOf(e) === quick.key){ e.preventDefault(); openQuick(false); }
   // A digit picks by number until something has been typed to filter with.
@@ -6832,8 +6999,8 @@ loadQuick();
 $("#jq").addEventListener("input", () => { jsel = 0; drawJump(); });
 $("#jq").addEventListener("keydown", e => {
   const hit = jumpHits();
-  if (e.key === "ArrowDown"){ e.preventDefault(); jsel = Math.min(jsel + 1, hit.length - 1); drawJump(); }
-  else if (e.key === "ArrowUp"){ e.preventDefault(); jsel = Math.max(jsel - 1, 0); drawJump(); }
+  if (e.key === "ArrowDown"){ e.preventDefault(); jsel = wrapStep(jsel, 1, hit.length); drawJump(); }
+  else if (e.key === "ArrowUp"){ e.preventDefault(); jsel = wrapStep(jsel, -1, hit.length); drawJump(); }
   else if (e.key === "Enter"){ e.preventDefault(); const s = hit[jsel]; openJump(false); if (s) pick(key(s)); }
   else if (e.key === "Escape"){ e.preventDefault(); openJump(false); }
 });

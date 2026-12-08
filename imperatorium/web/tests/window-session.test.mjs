@@ -362,6 +362,31 @@ describe("DisplayTimes", () => {
       " blockTime('nonsense', 0), blockTime(null, 0)]));"));
     assert.deepEqual(got, ["12:05", null, null]);
   });
+
+  it("Settings' Times shown in: local, UTC or both (2026-12-07)", () => {
+    // 19:05 UTC on Nov 15, seen later that UTC day; local as this machine has it.
+    const AT = "2026-11-15T19:05:00.000Z", LATER = Date.parse("2026-11-15T22:00:00Z");
+    const d = new Date(AT), p = (n) => String(n).padStart(2, "0");
+    const local = (d.toDateString() === new Date(LATER).toDateString() ? ""
+      : ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()] + " " + d.getDate() + " ") +
+      p(d.getHours()) + ":" + p(d.getMinutes());
+    const got = run(true, cat(
+      "process.stdout.write(JSON.stringify([",
+      ["local", "utc", "both", "nonsense", undefined].map((z) => `blockTime(${j(AT)}, ${LATER}, ${j(z ?? null)}).text`).join(","),
+      `, blockTime(${j(AT)}, ${Date.parse("2026-11-16T03:00:00Z")}, "utc").text, blockTime(${j(AT)}, ${LATER}, "utc").title, timeZone]));`));
+    assert.deepEqual(got.slice(0, 5), [local, "19:05 UTC", local + " · 19:05 UTC", local, local]);
+    // Another UTC day: the date, as UTC's calendar has it.
+    assert.equal(got[5], "Nov 15 19:05 UTC");
+    assertIn("2026-11-15 19:05 UTC", got[6]);
+    // Nothing stored (the stub's '{}' is not a zone): local.
+    assert.equal(got[7], "local");
+  });
+
+  it("the stamps follow Settings, which keeps the zone in this browser", () => {
+    assertIn('getItem("imperatorium.timezone")', SCRIPT);
+    assertIn('e.key !== "imperatorium.timezone"', SCRIPT);
+    assertIn('blockTime(b.at, Date.now(), timeZone)', SCRIPT);
+  });
 });
 
 describe("WorkAtAGlance", () => {
@@ -419,23 +444,26 @@ describe("WorkAtAGlance", () => {
   });
 
   it("the four counts are gone from the tile and status line", () => {
-    assertIn('workHtml(s.work, now, "badge work", open)', SCRIPT);
+    assertIn('workHtml(s.work, now, "badge work", false, open ? "cache" : null)', SCRIPT);
     assertNotIn('n.join("/")', SCRIPT);
   });
 
-  it("the open tile says idle time context cost and whats running", () => {
+  const idleOf = (row, now = 10000) => runTileJs(`(idleTime(${j(row)}, ${now}) || {}).text || null`);
+
+  it("the open tile says only what is running (2026-12-07)", () => {
+    // Its idle time, context and cost moved to the status bar (user request).
     const got = details({ status: "idle", status_changed_at: 10000 - 720,
                           usage: { context_pct: 45.2 },
                           work: { context_tokens: 230000, alive: true,
                                   agents: 1, shells: 2, monitors: 1, processes: 2 } },
-                        10000, { cost_usd: 4.1 });
-    assert.deepEqual(got, ["idle 12m", "ctx 230k (45%)", "≈$4.10", "3 running"]);
-    const waiting = details({ status: "idle", attention: true, status_changed_at: 10000 - 720 });
-    assert.deepEqual(waiting, ["idle 12m"]);
+                        10000);
+    assert.deepEqual(got, ["3 running"]);
+    assert.deepEqual(details({ status: "idle", attention: true, status_changed_at: 10000 - 720 }), []);
+    assertNotIn("statusData.spend : null", SCRIPT);
   });
 
   it("idle time is whole minutes, under one is <1m", () => {
-    const idle = (secs) => details({ status: "idle", status_changed_at: 10000 - secs })[0];
+    const idle = (secs) => idleOf({ status: "idle", status_changed_at: 10000 - secs });
     assert.equal(idle(0), "idle <1m");
     assert.equal(idle(59), "idle <1m");
     assert.equal(idle(60), "idle 1m");
@@ -444,9 +472,10 @@ describe("WorkAtAGlance", () => {
   });
 
   it("a working session says how long and nothing running is left out", () => {
-    const got = details({ status: "busy", status_changed_at: 10000 - 180,
-                          work: { alive: true, agents: 0, processes: 0 } });
-    assert.deepEqual(got, ["working 3m"]);
+    assert.equal(idleOf({ status: "busy", status_changed_at: 10000 - 180 }), "working 3m");
+    assert.equal(idleOf({ status: "busy" }), null);
+    assert.deepEqual(details({ status: "busy", status_changed_at: 10000 - 180,
+                               work: { alive: true, agents: 0, processes: 0 } }), []);
   });
 
   it("closed signals appear only when out of the ordinary", () => {
@@ -492,19 +521,28 @@ describe("WorkAtAGlance", () => {
                           pr: { state: "open", checks: "failing" } }, 1000, true);
     assertNotIn("ctx", got);
     assertNotIn("[PR]", got);
-    assertIn(">cache 34m<", got);
+  });
+
+  it("the open tile's cache countdown is the status bar's (2026-12-07)", () => {
+    // User request: moved to the status bar. A closed tile still warns in
+    // its last ten minutes; a scheduled wakeup still shows on the open tile.
+    const w = { cache_expires_at: 1000 + 4 * 60 - 10, alive: true, wakes_at: 1000 + 20 * 60 };
+    const open = signals({ work: w }, 1000, true);
+    assertNotIn("cache", open);
+    assertIn(">wakes 20m<", open);
+    assertIn(">cache 4m<", signals({ work: w }, 1000, false));
   });
 });
 
 describe("StatusPanel", () => {
   /** The panel under the send buttons, rendered from a row and its status. */
-  const runJs = (row, status, folded = false) => {
+  const runJs = (row, status, folded = false, mcp = null) => {
     const body = between(SCRIPT, "function kfmt(", "function drawStatus");
     const work = between(SCRIPT, "const CACHE_SOON", "function tile(");
     return evalJs(cat(
       ESC, "\nconst age = t => 'AGE';\nDate.now = () => 1000 * 1000;\n",
-      "const stateOf = s => ['d-busy', s.label];\n", between(SCRIPT, "const SHORT_MODEL", "const TLX"), work, body,
-      "\nprocess.stdout.write(statusHtml(", j(row), ", ", j(status), ", 1000, ", j(folded), "));"));
+      "const stateOf = s => [s.status === 'busy' ? 'd-busy' : 'd-idle', s.label];\n", between(SCRIPT, "const SHORT_MODEL", "const TLX"), work, body,
+      "\nprocess.stdout.write(statusHtml(", j(row), ", ", j(status), ", 1000, ", j(folded), ", ", j(mcp), "));"));
   };
 
   const ROW = { label: "waiting on a background task", queued: 2,
@@ -517,22 +555,75 @@ describe("StatusPanel", () => {
     cache: { ttl: 3600, expires_at: 1300, warm: true, hit: 0.97 },
     context_tokens: 174000, prompts: 7, turns: 6, permission_mode: "auto",
     compactions: 2, branch: "main", version: "2.1.296" } };
+  const MCP = { id: "mcp", kind: "mcp", label: "chrome, docs", servers: ["chrome", "docs", "a<b"] };
   const head = (html) => html.slice(0, html.indexOf('<div class="bd">'));
+  /** The folded line's parts, as text, in order. */
+  const parts = (h) => h.slice(h.indexOf('<span class="sum">') + 18, h.lastIndexOf("</span><span>"))
+    .split(" · <span").map((x) => x.replace(/<[^>]+>/g, "").replace(/^[^>]*>/, "").replace(/\s+/g, " ").trim());
 
-  it("summary line", () => {
-    const h = head(runJs(ROW, STATUS));
-    for (const want of ["waiting on a background task", "1 shell", "1 monitor", "cache -5m", "$3.46"]) {
-      assertIn(want, h);
-    }
-    assertNotIn("subagent", h);
+  it("the folded line: state, idle time, cost, model, context, MCP, mode (2026-12-07)", () => {
+    const row = { ...ROW, status: "idle", status_changed_at: 1000 - 720 };
+    const h = head(runJs(row, STATUS, true, MCP));
+    assert.deepEqual(parts(h), ["waiting on a background task", "idle 12m", "$3.46", "Opus 5.5",
+                                "ctx 17%", "cache 5m", "MCP ×3", "auto mode"]);
+    // What it said before and the panel still says: not on the folded line.
+    for (const gone of ["1 shell", "1 monitor", "cache -5m", "subagent"]) assertNotIn(gone, h);
+  });
+
+  it("the cache countdown drains after the context, from the row or the transcript", () => {
+    const row = { ...ROW, work: { cache_expires_at: 1000 + 1800, cache_ttl: 3600, alive: true, wakes_at: 1600 } };
+    const h = head(runJs(row, STATUS, true));
+    assertIn('<span class="badge work cache drain" style="--fill:50%" title="prompt cache expires in 30 min', h);
+    // A wakeup is the tile's, not the status bar's.
+    assertNotIn("wakes", h);
+    // No figure on the row: the transcript's (5 min left of an hour).
+    assertIn('style="--fill:8%"', head(runJs(ROW, STATUS, true)));
+    // Expired: nothing (the Cache Bar says it).
+    const cold = JSON.parse(JSON.stringify(STATUS));
+    cold.stat.cache.expires_at = 400;
+    assertNotIn("cache", head(runJs(ROW, cold, true)));
+  });
+
+  it("the context is a bar of the window, amber from 80%", () => {
+    const h = head(runJs(ROW, STATUS, true));
+    assertIn('class="cbar" role=meter aria-label="context used" aria-valuemin=0 aria-valuemax=100 aria-valuenow=17 style="--fill:17%"', h);
+    assertIn('title="context used: 17% - 174k of 1.0M tokens"', h);
+    const full = head(runJs({ ...ROW, usage: { ...ROW.usage, context_pct: 91 } }, STATUS, true));
+    assertIn('<span class="ctxb hi"', full);
+    // No share known: worked out from the tokens and the window, else the tokens alone.
+    const worked = head(runJs({ ...ROW, usage: { context_size: 200000 } }, STATUS, true));
+    assertIn("aria-valuenow=87", worked);
+    const bare = head(runJs({ label: "x", usage: {} }, { ok: true, stat: { context_tokens: 5000 } }, true));
+    assertIn(">ctx 5.0k</span>", bare);
+    assertNotIn("cbar", bare);
+    assertIn("#status .cbar{", CSS);
+  });
+
+  it("the MCP Chip counts the servers and opens their list", () => {
+    const html = runJs(ROW, STATUS, false, MCP);
+    assertIn('<span class="mcpchip" data-stact="mcp" data-task="mcp" role=button tabindex=0 title="MCP servers connected to this session: chrome, docs, a&lt;b - click for the list">MCP ×3</span>', head(html));
+    // The panel lists them, and its cell opens the same list.
+    assertIn('data-stact="mcp" data-task="mcp" role=button tabindex=0><b>MCP servers</b><span class="mcpn">chrome · docs · a&lt;b</span>', html);
+    assertNotIn("mcpchip", runJs(ROW, STATUS, false, null));
+    assertNotIn("mcpchip", runJs(ROW, STATUS, false, { id: "mcp", kind: "mcp", label: "" }));
+    assertIn('a.dataset.stact === "mcp" && current()) return openTask(a.dataset.task)', SCRIPT);
+    // The status bar reads the session's task list too.
+    assertIn("taskList(s, procFor === selected ? procTasks : []).mcp", SCRIPT);
+  });
+
+  it("a working session says working once", () => {
+    const h = head(runJs({ ...ROW, label: "working", status: "busy", status_changed_at: 1000 - 180 }, STATUS, true));
+    assert.deepEqual(parts(h).slice(0, 2), ["working 3m", "$3.46"]);
   });
 
   it("the folded line names the model and the permission mode", () => {
     const row = { ...ROW, usage: { ...ROW.usage, model: "claude-opus-5-5" } };
     const st = { ...STATUS, stat: { ...STATUS.stat, permission_mode: "bypassPermissions" } };
-    // Bypass permissions is the chip, in place of its words (2026-12-03).
-    assertIn('opus-5-5 · <span class="mchip" title="permission mode: bypass permissions - it never stops to ask you">bypass</span></span>',
+    // Bypass permissions is the chip, in place of its words (2026-12-03),
+    // and the mode closes the line.
+    assertIn('<span class="si"><span class="mchip" title="permission mode: bypass permissions - it never stops to ask you">bypass</span></span></span>',
              head(runJs(row, st, true)));
+    assertIn("opus-5-5", head(runJs(row, st, true)));
     assertNotIn("bypass permissions</span>", head(runJs(row, st, true)));
     const bare = head(runJs({ label: "idle" }, { ok: true }, true));
     assertNotIn("mode", bare);
@@ -545,7 +636,7 @@ describe("StatusPanel", () => {
     const row = { ...ROW, work: { cache_expires_at: 1000 + 300, alive: true,
                                   agents: 1, shells: 2, monitors: 1, processes: 0 } };
     const h = head(runJs(row, STATUS));
-    assertIn("cache -5m · $3.46 · Opus 5.5 · auto mode</span>", h);
+    assertIn("auto mode</span></span>", h);
     assertNotIn("1/2/1/0", h);
   });
 

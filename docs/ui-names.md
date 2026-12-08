@@ -79,11 +79,9 @@ the Chat Matrix; everything else is filled in by the script).
       session's machine is not answering, with Retry Now
     - Window Title Line `.w`
     - Doing Line `.d`
-    - Meta Line `.m`: State Dot, State Label, Age, Host, PR Badge,
-      Context Badge, Queued Badge, Cold Badge
-    - **MCP Line** `.mcpl` (open tile only): MCP Mark `.mk` and the server
-      names `.ml`, aligned with the Meta Line in its own colour (`--mcp`),
-      above the Task List so it is not read as a task
+    - Meta Line `.m` (open tile only): what it has running; its idle time,
+      context and cost moved to the Status Line, its PR Badge to the Session
+      Subtitle (2026-12-07)
     - **Task List** `.tk`: Tasks Header `.tkh`, Task Rows `.tki` (Kind Mark
       `.k`, plain text; Fresh-Output Dot `.live`, pulses). A Helper Row
       (kind `helper`, mark "help", 2026-12-04) is one of the session's
@@ -105,9 +103,10 @@ the Chat Matrix; everything else is filled in by the script).
 - **Session Header** `#head`: one row, the title on the left and the
   Header Controls on the right
   - Session Title `#title`
-  - Session Subtitle `#sub`: Branch Badge (`.hbr`), Worktree Tag (`.hwt`,
-    or "main checkout"), then the folder (not the window title, which the
-    tile shows)
+  - Session Subtitle `#sub`: Branch Badge (`.hbr`), the branch's PR Badge
+    (`.badge.pr`, opens the PR; dimmed `.ended` once merged or closed),
+    Worktree Tag (`.hwt`, or "main checkout"), then the folder (not the
+    window title, which the tile shows)
   - **Header Controls** `#headctl`, left to right:
     - Tab Picker `#tabpick`: Conversation, Changes, Activity, Worktrees
     - **View Menu** `#viewmenu`: Show Window (`#showbtn`, for a running
@@ -119,7 +118,9 @@ the Chat Matrix; everything else is filled in by the script).
       New Session Check box), Display Shapes (`#shape`) with Group Tool
       Calls (`[data-group]`, off by default) under the Tool results row,
       and under them Display Times (`[data-times]`, off by default: each
-      block of the chat shows when it was written, as a Block Time `.bt`).
+      block of the chat shows when it was written, as a Block Time `.bt`,
+      in the zone Settings > Chat > Times shown in picks: Local, UTC or
+      Local + UTC, kept in the browser).
       Its button is lit while any kind of text is not shown in full or tool
       calls are grouped
     - Find `#findbar` (below): the Find Button, shown on the Conversation tab only
@@ -214,12 +215,18 @@ the Chat Matrix; everything else is filled in by the script).
     - Say Line `#say`
   - **Heavy Warning** `#heavy`
   - **Status Panel** `#status`
-    - Status Line `.hd`: the line that stays when the panel is folded
+    - Status Line `.hd`: the line that stays when the panel is folded, in
+      this order (2026-12-07): state, idle time, cost, model, Context Bar
+      (`.ctxb`, a `.cbar` meter, amber from 80%), Cache Countdown (`.badge.work.cache`, moved from the open tile 2026-12-07; a closed tile still shows it in its last ten minutes), MCP Chip (`.mcpchip`,
+      "MCP ×5": it opens the MCP servers' list, as the tile's MCP Line did
+      until 2026-12-07), permission mode; each part a `.si`, wrapping
+      between parts in a narrow window
     - Status Grid `.grid` of Status Cells (`.c`); the Mode Cell
       (`.c.act[data-stact=mode]`) opens the Mode Picker (the Slash Sheet's
       `permission mode` picker, also Change mode in `/permissions`); in
       bypass permissions it and the Status Line show the Bypass Chip
-      (`.mchip`) in place of the mode's words
+      (`.mchip`) in place of the mode's words; the MCP Cell
+      (`[data-stact=mcp]`) lists the MCP servers and opens the same list
     - Run List `.run`
   - **Queue List** `#queued`: Queued Items (`.qi`), numbered in the order
     they are sent, each with Earlier / Later (`[data-qmv]`) and Cancel
