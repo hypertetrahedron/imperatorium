@@ -335,7 +335,10 @@ mod tests {
         let s = seen(json!({"projects": {"C:/w": {"hasTrustDialogAccepted": true},
                                          "D:/x": {"hasTrustDialogAccepted": false}}}));
         assert!(check("C:/w", None, &s).is_empty());
-        assert!(check("C:\\W\\proj\\sub", None, &s).is_empty(), "a parent's trust covers a plain folder");
+        assert!(check("C:\\w\\proj\\sub", None, &s).is_empty(), "a parent's trust covers a plain folder");
+        if cfg!(windows) {
+            assert!(check("C:\\W\\proj\\sub", None, &s).is_empty(), "case is folded on Windows");
+        }
         // Not a git repository below it: only the repository's own folders count.
         let mut r = seen(json!({"projects": {"C:/w": {"hasTrustDialogAccepted": true}}}));
         r.repo_root = Some(folded("C:/w/repo"));
