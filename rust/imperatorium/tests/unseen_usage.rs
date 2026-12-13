@@ -2,6 +2,9 @@
 //! against the real dispatcher: the account's usage answer comes from a
 //! local stand-in whose weekly window climbs with nothing running here, and
 //! the window's meters (GET /api/usage) name it. Nothing real is asked.
+//! The account poll needs feature `tls` (account_spend::enabled); a build
+//! without it (Linux CI, remote hosts) never asks.
+#![cfg(feature = "tls")]
 
 mod common;
 use common::*;
