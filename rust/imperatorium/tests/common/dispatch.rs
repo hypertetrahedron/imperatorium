@@ -235,6 +235,7 @@ impl Rig {
         };
         std::fs::write(ssh.join("probe.out"), format!("x86_64\n{hash}  imperatorium\n")).unwrap();
         let port = super::free_port();
+        std::fs::write(ssh.join("hookport.txt"), port.to_string()).unwrap();
         let mut cfg = json!({"remote": {"enabled": true, "hosts": [
             {"name": "pi", "claude": "c", "label": "pi",
              "tunnel": {"local_port": port, "remote_port": 8792}}]}});
@@ -367,7 +368,43 @@ fn main() {
     };
     append("stub.log", &joined);
     let file = |name: &str, default: &str| std::fs::read_to_string(here.join(name)).unwrap_or_else(|_| default.to_string());
-    if args.first().map(String::as_str) == Some("agents") {
+    if args.iter().any(|a| a == "-R") {
+        // The tunnel: held until the dispatcher closes stdin, or a test
+        // drops it (drop-tunnel), as a lost connection would.
+        std::thread::spawn(|| { let mut sink = Vec::new(); let _ = std::io::stdin().read_to_end(&mut sink); std::process::exit(0); });
+        loop {
+            if std::fs::remove_file(here.join("drop-tunnel")).is_ok() { std::process::exit(255); }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    } else if joined.contains("tunnel-check") {
+        // The host's end of the tunnel asked: reach.out when a test says
+        // what it does, else really asked, at the hook-only listener.
+        if here.join("reach.out").exists() {
+            print!("{}", file("reach.out", ""));
+        } else {
+            let port: u16 = file("hookport.txt", "0").trim().parse().unwrap_or(0);
+            let mut body = String::new();
+            if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+                let _ = s.write_all(b"GET /tunnel HTTP/1.0\r\n\r\n");
+                let _ = s.read_to_string(&mut body);
+            }
+            match body.split_once("\r\n\r\n") {
+                Some((_, b)) => println!("reach answer {}", b.trim()),
+                None => println!("reach refused nothing at {}", port),
+            }
+        }
+    } else if joined.contains("imperatorium/tunnels") && joined.contains("kill") {
+        // Ending the recorded sessions frees the port: the stale holder
+        // (reach.out) is gone after.
+        append("free.log", &joined);
+        print!("{}", file("free.out", ""));
+        let _ = std::fs::remove_file(here.join("reach.out"));
+    } else if joined.contains("/projects/*/") {
+        // A remote session's transcript, read for a fork or its plan.
+        print!("{}", file("transcript.jsonl", ""));
+    } else if joined.contains("/plans/") {
+        print!("{}", file("plan.out", ""));
+    } else if args.first().map(String::as_str) == Some("agents") {
         let text = file("agents.json", "[]");
         print!("{}", if text.trim().is_empty() { "[]" } else { &text });
     } else if joined.contains("imperatorium session files") {
@@ -388,6 +425,26 @@ fn main() {
         let _ = std::io::stdin().read_to_string(&mut stdin);
         append("install.log", &format!("{}
 {}", joined, stdin));
+    } else if joined.contains("host-tools") {
+        let mut stdin = String::new();
+        let _ = std::io::stdin().read_to_string(&mut stdin);
+        append("hosttools.log", &stdin);
+        println!("{{\"ok\": true, \"mcp\": \"added\"}}");
+    } else if joined.contains("helpers/") && joined.contains(" -p ") {
+        // A Helper's run on the host: its brief on stdin, a print-mode result.
+        let mut stdin = String::new();
+        let _ = std::io::stdin().read_to_string(&mut stdin);
+        append("helper.log", &format!("{}\n{}", joined, stdin));
+        let first = stdin.lines().next().unwrap_or("").replace('"', "'");
+        println!("{{\"type\": \"result\", \"subtype\": \"success\", \"is_error\": false, \"result\": \"remote answer to: {}\", \"session_id\": \"x\", \"num_turns\": 1, \"total_cost_usd\": 0.0, \"permission_denials\": []}}", first);
+    } else if joined.contains("git worktree list") {
+        println!("/home/les/src/die-reader/.claude/worktrees/helper-1");
+        println!("worktree-helper-1");
+        println!("main");
+        println!("main");
+        println!("/home/les/src/die-reader");
+    } else if joined.contains("cat -- ") {
+        print!("remote file text");
     } else if joined.contains("--bg") {
         println!("Background session started: b1abcde1");
     }

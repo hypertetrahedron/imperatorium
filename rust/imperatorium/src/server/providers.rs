@@ -55,7 +55,7 @@ fn with_note(desc: String, tested: Option<&Value>) -> String {
 
 /// Pure: two secrets equal, compared without stopping at the first
 /// difference.
-fn same_secret(a: &str, b: &str) -> bool {
+pub(super) fn same_secret(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
@@ -121,7 +121,7 @@ impl Shared {
     /// A session's profile: as recorded (SessionStart or the launch), else
     /// read off the model its transcript last used. None: the login.
     pub(super) fn session_profile(&self, sid: &str) -> Option<String> {
-        if let Some(rec) = self.store.as_ref().and_then(|s| s.profile(sid)) {
+        if let Some(rec) = self.store.profile(sid) {
             return Some(rec).filter(|r| !r.is_empty());
         }
         let path = crate::sessionstat::transcript_path(sid)?;
@@ -217,10 +217,9 @@ impl Shared {
             live.host_tokens.as_ref().and_then(|t| t.get(host)).and_then(Value::as_str).map(str::to_string)
         };
         if !known.as_deref().is_some_and(|k| same_secret(k, given)) {
-            if let Some(store) = &self.store {
-                store.add_event_json(json!({"kind": "provider_key_refused", "host": host,
-                                            "summary": format!("{host} asked for the {name} key with a wrong token")}));
-            }
+            let store = &self.store;
+            store.add_event_json(json!({"kind": "provider_key_refused", "host": host,
+                                        "summary": format!("{host} asked for the {name} key with a wrong token")}));
             return json!({"error": "wrong token for this host"});
         }
         let all = self.profiles();
@@ -654,7 +653,7 @@ impl Shared {
         // for running and starts a copy - which then failed (2026-12-02).
         if let Some(pid) = pid {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-            while crate::procs::process_table().iter().any(|p| p.0 == pid) && std::time::Instant::now() < until {
+            while crate::proc::pid_alive(pid) && std::time::Instant::now() < until {
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
             if where_ == "background" {
@@ -702,13 +701,15 @@ impl Shared {
         match copy {
             Some(id) => self.record_background(Some(id), target.as_deref()),
             None => {
-                if let Some(store) = &self.store {
-                    store.set_profile_always(&sid, target.as_deref());
-                }
+                let store = &self.store;
+                store.set_profile_always(&sid, target.as_deref());
             }
         }
+        // A restart can stop at a dialog in its terminal: the new mode's
+        // opt-in, or (unpredictable) the resume menu (preflight.rs).
+        let expect = crate::preflight::hints_json(&crate::preflight::for_start(&cwd, mode.as_deref()));
         json!({"ok": true, "session_id": sid, "where": where_, "provider": target, "provider_label": label,
-               "model": model, "permission_mode": mode, "was_mode": was,
+               "model": model, "permission_mode": mode, "was_mode": was, "expect": expect,
                "command": got.get("command").cloned().unwrap_or(Value::Null),
                "bg_id": got.get("id").cloned().unwrap_or(Value::Null), "copy": copy, "renamed_tool_ids": renamed})
     }
@@ -753,7 +754,7 @@ impl Shared {
     /// copy under a new id, whose SessionStart does not report in under it
     /// (2026-12-02), so its tile showed no provider.
     pub(super) fn record_background(&self, bg_id: Option<&str>, profile: Option<&str>) {
-        let Some(store) = &self.store else { return };
+        let store = &self.store;
         let sid = bg_settled(bg_id).and_then(|a| a.get("sessionId").and_then(Value::as_str).map(str::to_string));
         if let Some(sid) = sid {
             store.set_profile_always(&sid, profile);

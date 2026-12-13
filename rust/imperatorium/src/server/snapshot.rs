@@ -35,7 +35,8 @@ impl Shared {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|e| (e["sessionId"].as_str().unwrap_or("").to_string(), e.clone()))
+            // By the row's key: two hosts' sessions can share an id.
+            .map(|e| (e["key"].as_str().or(e["sessionId"].as_str()).unwrap_or("").to_string(), e.clone()))
             .collect();
         let mut tiles: Vec<Map<String, Value>> = Vec::new();
         for row in &rows {
@@ -50,6 +51,9 @@ impl Shared {
                 "sessionId",
                 "name",
                 "cwd",
+                // Decided once (registry): the tile's dot and its project.
+                "category",
+                "project",
                 "status",
                 "state",
                 "attention",
@@ -67,7 +71,8 @@ impl Shared {
             ] {
                 tile.insert(k.into(), row.get(k).cloned().unwrap_or(Value::Null));
             }
-            let mine = per.get(&sid).cloned().unwrap_or(json!({}));
+            let key = row.get("key").and_then(Value::as_str).unwrap_or(&sid);
+            let mine = per.get(key).cloned().unwrap_or(json!({}));
             tile.insert(
                 "cost_usd".into(),
                 mine.get("cost_usd").cloned().unwrap_or(Value::Null),
@@ -107,6 +112,7 @@ impl Shared {
         }
         let mut spend = crate::matrix::spend(&tiles, &limits);
         spend.insert("plan".into(), account["plan"].clone());
+        spend.insert("unseen".into(), self.unseen_now());
         // The usage tile's meters show each provider key beside Claude's.
         spend.insert("providers".into(), self.provider_meters());
         spend.insert("global".into(), spent["global"].clone());
@@ -167,8 +173,18 @@ impl Shared {
         if let Some(s) = fresh(max_age) {
             return s;
         }
+        let asked = Self::now();
         let _building = self.snap_build.lk();
         if let Some(s) = fresh(max_age) {
+            return s;
+        }
+        // One whose build finished while this waited for it: as fresh as
+        // this could have had. Its `at` is when its build began, so a build
+        // longer than `max_age` read as stale - and every waiter began
+        // another, one after another (2026-12-12 review, P1).
+        // Never one begun before a change since: a reader after its own
+        // invalidate() must see that change.
+        if let Some(s) = self.snap_last.lk().clone().filter(|s| s.done >= asked && s.generation == self.generation()) {
             return s;
         }
         let generation = self.generation();
@@ -176,11 +192,13 @@ impl Shared {
         let rows = Arc::new(self.build_snapshot());
         let s = Arc::new(Snap {
             at: now,
+            done: Self::now(),
             generation,
             rows,
             public: std::sync::OnceLock::new(),
         });
         *self.snap.lk() = Some(Arc::clone(&s));
+        *self.snap_last.lk() = Some(Arc::clone(&s));
         s
     }
 
@@ -201,7 +219,12 @@ impl Shared {
     }
 
     fn build_snapshot(&self) -> Vec<Row> {
-        let st = self.state();
+        // Before the state: a raise while this builds (it can take seconds)
+        // then shows as a newer revision, and is not cleared as stale.
+        let revs = self.store.attention_revs();
+        let rev = |k: &str| revs.get(k).copied().unwrap_or(0);
+        // What the rows are built from; the events and the rest stay put.
+        let st = self.store.parts(&["tokens", "sessions", "queue", "dismissed"]);
         let creds = registry::credentials(&st);
         let mut rows = registry::merge(
             &registry::agents(std::time::Duration::from_secs(20)),
@@ -239,9 +262,7 @@ impl Shared {
                 None
             };
             if overlay(row, extra, past) {
-                if let Some(store) = &self.store {
-                    store.clear_attention(&sid);
-                }
+                self.store.clear_attention_seen(&sid, rev(&sid));
             }
             titled.push(i);
         }
@@ -267,7 +288,7 @@ impl Shared {
                 );
             }
         }
-        rows.extend(self.remote_with_hooks(known, &creds));
+        rows.extend(self.remote_with_hooks(known, &creds, &revs));
         let queue = st
             .get("queue")
             .and_then(Value::as_object)
@@ -286,8 +307,12 @@ impl Shared {
         let mut resumed = Vec::new();
         rows.retain(|r| {
             let key = r.get("key").and_then(Value::as_str).unwrap_or("");
-            if !dismissed.contains_key(key) {
+            let Some(mark) = dismissed.get(key) else {
                 return true;
+            };
+            // Removed anyway while this very process ran: still off.
+            if still_dismissed(mark, r.get("pid")) {
+                return false;
             }
             if truthy(r.get("pid")) {
                 resumed.push(key.to_string());
@@ -295,10 +320,9 @@ impl Shared {
             }
             false
         });
-        if let Some(store) = &self.store {
-            for key in &resumed {
-                store.undismiss(key);
-            }
+        let store = &self.store;
+        for key in &resumed {
+            store.undismiss(key);
         }
         let hours = get(&self.config(), "list.hide_finished_hours")
             .filter(|v| v.is_number())
@@ -316,8 +340,13 @@ impl Shared {
             let busy = registry::in_progress(r);
             r.insert("in_progress".into(), json!(busy));
         }
-        if let Some(store) = &self.store {
-            registry::apply_reviewed(&mut rows, &store.reviewed());
+        let store = &self.store;
+        registry::apply_reviewed(&mut rows, &store.reviewed());
+        // The state each is in, decided here once (registry::category): the
+        // window, Fleet, the Task Map and waits all read it.
+        for r in rows.iter_mut() {
+            let c = registry::category(r);
+            r.insert("category".into(), json!(c));
         }
         rows
     }
@@ -329,6 +358,7 @@ impl Shared {
         &self,
         known: &Map<String, Value>,
         creds: &HashMap<String, (Value, Value)>,
+        revs: &HashMap<String, u64>,
     ) -> Vec<Row> {
         let Some(fleet) = &self.fleet else {
             return vec![];
@@ -360,9 +390,7 @@ impl Shared {
             let d = truthy(row.get("socket")) && truthy(row.get("token"));
             row.insert("dispatchable".into(), json!(d));
             if !extra.is_empty() && overlay(&mut row, &extra, None) {
-                if let Some(store) = &self.store {
-                    store.clear_attention(&key);
-                }
+                self.store.clear_attention_seen(&key, revs.get(&key).copied().unwrap_or(0));
             }
             out.push(row);
         }
@@ -391,7 +419,7 @@ impl Shared {
         }
         // The provider profile it runs on (providers.rs), for its badge and
         // the model picker; none on the login.
-        if let Some(name) = self.store.as_ref().and_then(|s| s.profile(&key)).filter(|n| !n.is_empty()) {
+        if let Some(name) = self.store.profile(&key).filter(|n| !n.is_empty()) {
             row.insert("provider_label".into(), json!(self.profile_label(&name)));
             row.insert("provider".into(), json!(name));
         }
@@ -419,9 +447,22 @@ impl Shared {
         // How it runs: its permission mode (a badge for one that asks
         // nobody) and effort, which a switch or restart carries over.
         let seen = self.seen(&key);
-        for (k, v) in [("permission_mode", seen.mode), ("effort", seen.effort)] {
+        // The model it started on, for the status bar until a reply or
+        // usage report names it (2026-12-08).
+        for (k, v) in [("permission_mode", seen.mode), ("effort", seen.effort), ("start_model", seen.model)] {
             if let Some(v) = v {
                 row.insert(k.into(), json!(v));
+            }
+        }
+        // Started, but not one hook since: Claude Code is most likely asking
+        // something in its terminal first (trust, MCP servers, a resume
+        // choice...), which the window cannot see (2026-12-08).
+        if !remote {
+            if let Some(since) = terminal_wait_since(row, Self::now()) {
+                let cwd = row.get("cwd").and_then(Value::as_str).unwrap_or("").to_string();
+                let mode = row.get("permission_mode").and_then(Value::as_str).map(str::to_string);
+                let hints = crate::preflight::for_start_cached(&cwd, mode.as_deref());
+                row.insert("terminal_wait".into(), json!({"since": since, "hints": crate::preflight::hints_json(&hints)}));
             }
         }
         let mut gateway_window: Option<u64> = None;
@@ -460,9 +501,9 @@ impl Shared {
                 row.insert("queued".into(), json!(q.len()));
             }
         }
-        if !truthy(row.get("remote")) {
+        {
             if let Some(link) = &self.modlink {
-                if let Some(m) = link.state(&sid, Self::now()) {
+                if let Some(m) = link.state(&key, Self::now()) {
                     // The mod reaches the session without its socket, and
                     // knows the moment a turn starts or ends.
                     let pick = |k: &str| m.get(k).cloned().unwrap_or(Value::Null);
@@ -480,7 +521,7 @@ impl Shared {
                         row.insert("status".into(), json!(if busy { "busy" } else { "idle" }));
                     }
                 }
-                let n = link.pending(&sid).len();
+                let n = link.pending(&key).len();
                 if n > 0 {
                     row.insert("mod_pending".into(), json!(n));
                 }
@@ -716,6 +757,22 @@ impl Shared {
         }
     }
 
+    /// `api_matrix`, worked out once per interval for every open Matrix
+    /// window: each stream used to read every session's transcript (and each
+    /// host's over ssh) on its own (2026-12-12 review, P5). Held while it is
+    /// worked out, so streams that ask together wait for the one answer.
+    fn matrix_shared(&self) -> Value {
+        let mut cache = self.matrix_cache.lk();
+        if let Some((at, v)) = cache.as_ref() {
+            if Self::now() - at < matrix_every() * 0.9 {
+                return v.clone();
+            }
+        }
+        let v = self.api_matrix();
+        *cache = Some((Self::now(), v.clone()));
+        v
+    }
+
     /// The matrix's stream: what its page would have polled for every
     /// MATRIX_EVERY seconds, sent only when it differs from the last send
     /// (`now` aside, which the page does not read). The same work as the
@@ -724,7 +781,7 @@ impl Shared {
     fn stream_matrix(&self, out: &mut dyn std::io::Write) {
         let (mut last, mut quiet) = (String::new(), Self::now());
         loop {
-            let mut body = self.api_matrix();
+            let mut body = self.matrix_shared();
             if let Some(o) = body.as_object_mut() {
                 o.remove("now");
             }
@@ -747,12 +804,58 @@ impl Shared {
     }
 
     /// Control._row(id): the row whose sessionId or key is `id`.
+    /// The row a session is named by: its key (an id here, host/id on a
+    /// host) first; a bare id only when one row has it - two hosts' sessions
+    /// can share an id, and a guess would act on the wrong one (D5).
     pub(super) fn row(&self, id: &str) -> Option<Row> {
-        let hit = |r: &Row| {
-            r.get("sessionId").and_then(Value::as_str) == Some(id)
-                || r.get("key").and_then(Value::as_str) == Some(id)
-        };
-        self.sessions(2.0).iter().find(|r| hit(r)).cloned()
+        find_row(&self.sessions(2.0), id)
+    }
+
+    /// `row` for a view (a chat, a status panel): a snapshot up to 15 s old
+    /// will do, and a fresh one is asked only when the session is not in it
+    /// (convcache._row's LOOKUP_AGE). The one lookup the views share (D16).
+    pub(super) fn lookup_row(&self, id: &str) -> Option<Row> {
+        find_row(&self.sessions(15.0), id).or_else(|| self.row(id))
+    }
+}
+
+/// How long a session may run before its first hook and still be just
+/// starting; past a day it is not waiting on a dialog but has no hooks.
+const TERMINAL_WAIT_AFTER: f64 = 15.0;
+const TERMINAL_WAIT_LIMIT: f64 = 86400.0;
+
+/// When a local terminal session's process started, if it has run past
+/// TERMINAL_WAIT_AFTER with no hook since (its SessionStart comes only once
+/// a startup dialog is answered); None otherwise.
+pub(super) fn terminal_wait_since(row: &Row, now: f64) -> Option<f64> {
+    if !truthy(row.get("pid")) || row.get("kind").and_then(Value::as_str) != Some("interactive") {
+        return None;
+    }
+    if truthy(row.get("desktop_app")) || truthy(row.get("ide")) || truthy(row.get("helper")) {
+        return None;
+    }
+    if row.get("status").and_then(Value::as_str) == Some("busy") {
+        return None;
+    }
+    let started = row.get("startedAt").and_then(Value::as_f64)? / 1000.0;
+    let age = now - started;
+    if !(TERMINAL_WAIT_AFTER..TERMINAL_WAIT_LIMIT).contains(&age) {
+        return None;
+    }
+    // A hook since it started (a second's slack for the two clocks).
+    if row.get("last_event_at").and_then(Value::as_f64).is_some_and(|t| t >= started - 1.0) {
+        return None;
+    }
+    Some(started)
+}
+
+/// Whether a row with process `pid` stays off the list under its dismissed
+/// mark: only a mark taken while that same process ran (the tile's "Remove
+/// anyway") holds one with a process; any other process is a resume.
+pub(super) fn still_dismissed(mark: &Value, pid: Option<&Value>) -> bool {
+    match (mark.get("pid"), pid.filter(|p| truthy(Some(p)))) {
+        (Some(m), Some(p)) => crate::pyish::py_str(m) == crate::pyish::py_str(p),
+        _ => false,
     }
 }
 
@@ -766,6 +869,8 @@ pub(super) fn remote_key(host: &str, sid: &str) -> String {
 /// many streams and polls send it.
 pub(super) struct Snap {
     at: f64,
+    /// When its build finished.
+    done: f64,
     generation: u64,
     rows: Arc<Vec<Row>>,
     public: std::sync::OnceLock<Arc<PublicSnap>>,
@@ -1026,5 +1131,62 @@ mod overlay_tests {
         assert_eq!(moved_past(&json!({"last_prompt_at": 5.0, "last_reply_at": 9.0})), Some(9.0));
         assert_eq!(moved_past(&json!({"last_prompt_at": 5.0})), Some(5.0));
         assert_eq!(moved_past(&json!({})), None);
+    }
+}
+
+#[cfg(test)]
+mod dismissed_tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_session_with_no_hook_since_it_started_is_waiting_there() {
+        let now = 10_000.0;
+        let row = |extra: Value| {
+            let mut r = json!({"pid": 7, "kind": "interactive", "status": "idle", "startedAt": (now - 60.0) * 1000.0})
+                .as_object().unwrap().clone();
+            for (k, v) in extra.as_object().unwrap() {
+                r.insert(k.clone(), v.clone());
+            }
+            r
+        };
+        assert_eq!(terminal_wait_since(&row(json!({})), now), Some(now - 60.0));
+        // An old hook (from before a resume) does not count.
+        assert_eq!(terminal_wait_since(&row(json!({"last_event_at": now - 600.0})), now), Some(now - 60.0));
+        // A hook since it started, a busy one, a young one, a background,
+        // IDE or desktop session, or one with no process: not waiting.
+        assert_eq!(terminal_wait_since(&row(json!({"last_event_at": now - 50.0})), now), None);
+        assert_eq!(terminal_wait_since(&row(json!({"status": "busy"})), now), None);
+        assert_eq!(terminal_wait_since(&row(json!({"startedAt": (now - 5.0) * 1000.0})), now), None);
+        assert_eq!(terminal_wait_since(&row(json!({"kind": "background"})), now), None);
+        assert_eq!(terminal_wait_since(&row(json!({"ide": "vscode"})), now), None);
+        assert_eq!(terminal_wait_since(&row(json!({"desktop_app": true})), now), None);
+        assert_eq!(terminal_wait_since(&row(json!({"pid": null})), now), None);
+        // A day on with no hook at all is a session without hooks.
+        assert_eq!(terminal_wait_since(&row(json!({"startedAt": (now - 90_000.0) * 1000.0})), 100_000.0), None);
+    }
+
+    #[test]
+    fn a_removed_anyway_mark_holds_only_for_its_own_process() {
+        let mark = json!({"at": 1.0, "pid": 4242});
+        assert!(still_dismissed(&mark, Some(&json!(4242))));
+        assert!(!still_dismissed(&mark, Some(&json!(5151))), "another process is a resume");
+        assert!(!still_dismissed(&mark, None), "no process: the plain dismissal rule decides");
+        // A plain dismissal (a timestamp) never holds a row with a process.
+        assert!(!still_dismissed(&json!(1.0), Some(&json!(4242))));
+    }
+}
+
+/// The row named `id`: by its key first (an id here, host/id on a host),
+/// then by a bare id (or `id`) only one row has.
+fn find_row(rows: &[Row], id: &str) -> Option<Row> {
+    if let Some(r) = rows.iter().find(|r| r.get("key").and_then(Value::as_str) == Some(id)) {
+        return Some(r.clone());
+    }
+    let mut by_id = rows.iter().filter(|r| {
+        r.get("sessionId").and_then(Value::as_str) == Some(id) || r.get("id").and_then(Value::as_str) == Some(id)
+    });
+    match (by_id.next(), by_id.next()) {
+        (Some(r), None) => Some(r.clone()),
+        _ => None,
     }
 }

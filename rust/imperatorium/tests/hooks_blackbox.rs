@@ -114,3 +114,51 @@ fn hooks_behave_as_the_python_hooks_did() {
     }
     f.finish("hooks_blackbox");
 }
+
+/// The Network area (2026-12-12): a PreToolUse hook reads the hosts the
+/// call names from the whole call, on the session's machine, and sends them
+/// as `net` - hosts and ports only; its PostToolUse sends none.
+#[test]
+fn a_pre_tool_hook_names_the_hosts_its_call_reaches() {
+    let fake = FakeServer::start();
+    let state = TempDir::new("hook-net");
+    let send = |stdin: Value| -> Value {
+        let mut cmd = Command::new(bin());
+        cmd.arg("hook").current_dir(repo());
+        clean_env(&mut cmd, None);
+        cmd.env("IMPERATORIUM_ENDPOINT", fake.url("/hook"))
+            .env("IMPERATORIUM_PARK_ENDPOINT", fake.url("/permission/park"))
+            .env("LOCALAPPDATA", &state.path)
+            .env("APPDATA", state.join("roaming"))
+            .env("CLAUDE_CONFIG_DIR", state.join("claude"));
+        fake.take();
+        let (code, _, stderr) = run(&mut cmd, stdin.to_string().as_bytes());
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&stderr));
+        let seen = fake.take();
+        assert_eq!(seen.len(), 1);
+        serde_json::from_slice(&seen[0].3).unwrap()
+    };
+    let long = format!("echo {} && ssh -p 2222 deploy@build01.example uptime", "x".repeat(400));
+    let body = send(json!({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": state.path.to_string_lossy(),
+                           "tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": long}}));
+    assert_eq!(body["net"], json!([{"kind": "ssh", "host": "build01.example", "port": 2222, "via": "ssh"}]),
+               "read from the whole command, past the 300 characters the activity view keeps: {body}");
+    let web = send(json!({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": "", "tool_name": "WebFetch",
+                          "tool_use_id": "t2", "tool_input": {"url": "https://docs.example.com/a?token=secret", "prompt": "p"}}));
+    assert_eq!(web["net"], json!([{"kind": "web", "host": "docs.example.com", "via": "WebFetch"}]));
+    assert!(!web["net"].to_string().contains("secret"), "never a URL's path or query");
+    let post = send(json!({"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": "", "tool_name": "WebFetch",
+                           "tool_use_id": "t2", "tool_input": {"url": "https://docs.example.com/a"}}));
+    assert!(post.get("net").is_none(), "{post}");
+    let plain = send(json!({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": "", "tool_name": "Read",
+                            "tool_use_id": "t3", "tool_input": {"file_path": "a.txt"}}));
+    assert!(plain.get("net").is_none(), "nothing named, nothing sent: {plain}");
+    // The sessions a call started (launches.rs): from its command and the
+    // id `claude --bg` printed, read before the output is dropped.
+    let out = "  claude attach b27d9c75    open in this terminal\n  claude stop b27d9c75      stop this session\n";
+    let started = send(json!({"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": "", "tool_name": "Bash", "tool_use_id": "t4",
+                              "tool_input": {"command": "ssh devhost 'cd x && claude --bg -n probe \"hi\"'"},
+                              "tool_response": {"stdout": out, "stderr": "", "interrupted": false}}));
+    assert_eq!(started["started"], json!([{"mode": "bg", "host": "devhost", "id": "b27d9c75", "name": "probe"}]), "{started}");
+    assert!(started.get("tool_response").is_none(), "the output itself is not sent");
+}

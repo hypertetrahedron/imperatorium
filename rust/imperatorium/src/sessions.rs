@@ -62,14 +62,25 @@ use crate::transcript::folders as dirents;
 // -- chain --------------------------------------------------------------------
 
 /// `_read_session_file(id, None)`: the first non-empty file of that name in
-/// any project folder. Err for a file that is not UTF-8 (Python raises).
+/// any project folder (the conversation cache stamps the same file:
+/// conv.rs transcript_stamp). A last line cut mid-character (Claude Code is
+/// appending as this reads) is left off; Err only for a file that is not
+/// UTF-8 before that (Python raises).
 fn read_session_file(session_id: &str) -> Result<Option<String>, String> {
     let Some((path, bytes)) = crate::transcript::read_first(&crate::paths::projects_dir(), session_id) else {
         return Ok(None);
     };
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|e| format!("{}: not UTF-8: {e}", path.display()))
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) => {
+            let bytes = e.into_bytes();
+            let whole = bytes.iter().rposition(|b| *b == b'\n').map(|i| &bytes[..=i]);
+            match whole.map(std::str::from_utf8) {
+                Some(Ok(text)) if !bytes.ends_with(b"\n") => Ok(Some(text.to_string())),
+                _ => Err(format!("{}: not UTF-8", path.display())),
+            }
+        }
+    }
 }
 
 /// `_parse_transcript_entries`: transcript-type records with a string uuid.
@@ -503,68 +514,10 @@ pub fn iso_seconds(ts: &str) -> Option<f64> {
 /// As `iso_seconds`, but with `naive_utc` a timestamp without an offset is
 /// read as UTC (costs._when: "naive means UTC here").
 pub fn iso_seconds_as(ts: &str, naive_utc: bool) -> Option<f64> {
-    let has_offset = {
-        let t = ts.strip_suffix('Z').unwrap_or(ts);
-        ts.ends_with('Z')
-            || t.split_once(['T', ' '])
-                .is_some_and(|(_, rest)| rest.contains(['+', '-']))
-    };
-    if !has_offset && naive_utc {
-        return iso_seconds_as(&format!("{ts}+00:00"), false);
-    }
-    iso_parse(ts)
-}
-
-fn iso_parse(ts: &str) -> Option<f64> {
-    let ts = ts
-        .strip_suffix('Z')
-        .map(|t| format!("{t}+00:00"))
-        .unwrap_or_else(|| ts.to_string());
-    let (date, rest) = ts.split_once(['T', ' '])?;
-    let mut d = date.split('-');
-    let (y, mo, da): (i64, i64, i64) = (
-        d.next()?.parse().ok()?,
-        d.next()?.parse().ok()?,
-        d.next()?.parse().ok()?,
-    );
-    if d.next().is_some() || date.len() != 10 {
-        return None;
-    }
     // A naive timestamp would be local time in Python; Claude Code never
-    // writes one, so it gives no created_at here.
-    let at = rest.rfind(['+', '-'])?;
-    let (time, off) = rest.split_at(at);
-    let sign = if off.starts_with('-') { -1 } else { 1 };
-    let mut parts = off[1..].split(':');
-    let h: i64 = parts.next()?.parse().ok()?;
-    let m: i64 = parts.next().unwrap_or("0").parse().ok()?;
-    let offset_min = sign * (h * 60 + m);
-    let (hms, frac) = time.split_once('.').unwrap_or((time, ""));
-    let mut t = hms.split(':');
-    let (h, mi): (i64, i64) = (t.next()?.parse().ok()?, t.next()?.parse().ok()?);
-    let s: i64 = t.next().unwrap_or("0").parse().ok()?;
-    if frac.len() > 6 || !frac.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let us: i64 = if frac.is_empty() {
-        0
-    } else {
-        format!("{frac:0<6}").parse().ok()?
-    };
-    // Days from the civil date (Howard Hinnant's algorithm).
-    let (yy, mm) = if mo <= 2 {
-        (y - 1, mo + 9)
-    } else {
-        (y, mo - 3)
-    };
-    let era = yy.div_euclid(400);
-    let yoe = yy - era * 400;
-    let doy = (153 * mm + 2) / 5 + da - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    let total_us = ((days * 86_400 + h * 3600 + mi * 60 + s - offset_min * 60) * 1_000_000) + us;
-    // timedelta.total_seconds() is int / 10**6 (correctly rounded), then * 1000.
-    Some(total_us as f64 / 1e6)
+    // writes one, so without `naive_utc` it gives no time here.
+    let naive = if naive_utc { crate::paths::Naive::Utc } else { crate::paths::Naive::Reject };
+    crate::paths::iso_seconds(ts, naive)
 }
 
 /// `_parse_session_info_from_lite`, as JSON (SDKSessionInfo's fields).
@@ -636,8 +589,7 @@ pub fn titles_json(ids: &[String]) -> Value {
         let mut title = String::new();
         if valid_uuid(id) {
             let name = format!("{id}.jsonl");
-            for dir in &dirs {
-                let path = dir.join(&name);
+            for path in dirs.iter().map(|d| d.join(&name)) {
                 let Ok(meta) = fs::metadata(&path) else {
                     continue;
                 };

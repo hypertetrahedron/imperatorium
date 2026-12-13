@@ -36,7 +36,15 @@ pub fn parse_hotkey(spec: &str) -> Result<(u32, u32), String> {
         "escape" => 0x1B,
         "backquote" | "`" => 0xC0,
         k if k.chars().count() == 1 => k.to_uppercase().chars().next().unwrap() as u32,
-        k if k.starts_with('f') && k[1..].parse::<u32>().is_ok() => 0x6F + k[1..].parse::<u32>().unwrap(),
+        // F1..F24 (VK_F1 is 0x70); anything else is no key, and a huge
+        // number must not overflow.
+        k if k.starts_with('f') && k[1..].parse::<u32>().is_ok() => {
+            let n = k[1..].parse::<u32>().unwrap_or(0);
+            match 0x6Fu32.checked_add(n).filter(|_| (1..=24).contains(&n)) {
+                Some(vk) => vk,
+                None => return Err(format!("unrecognised key {k:?}")),
+            }
+        }
         k => return Err(format!("unrecognised key {k:?}")),
     };
     Ok((mods, vk))
@@ -150,6 +158,9 @@ mod tests {
         assert_eq!(parse_hotkey("Win+K"), Ok((MOD_WIN, 'K' as u32)));
         assert!(parse_hotkey("ctrl+alt").is_err());
         assert!(parse_hotkey("ctrl+pagedown").is_err());
+        assert!(parse_hotkey("ctrl+f4294967295").is_err());
+        assert!(parse_hotkey("ctrl+f0").is_err());
+        assert!(parse_hotkey("ctrl+f25").is_err());
     }
 
     #[test]

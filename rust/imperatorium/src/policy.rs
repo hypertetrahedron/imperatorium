@@ -22,7 +22,9 @@
 //! - a leading `NAME=value` is stripped only for ASCII names (bash accepts no
 //!   others), where Python's `\w` would also strip Unicode letters;
 //! - a `safe_bash` pattern Python's `re` accepts but the `regex` crate does
-//!   not (lookaround, backreferences) is an error, so `ask`.
+//!   not (lookaround, backreferences) is an error, so `ask`;
+//! - since 2026-12-12, the dispatcher's own `config.json`, `state.json` and
+//!   installed mod folder are self-protected, as `policy.json` is.
 //!
 //! And one that changes only which `ask` reason is given: `\b` follows
 //! Unicode's word characters (letters, digits, marks, connectors) where
@@ -102,6 +104,13 @@ fn self_protect_src() -> Vec<String> {
         format!(r"{EDGE}imperatorium[\\/]src[\\/]policy\.rs{END}"),
         format!(r"{EDGE}Programs[\\/]imperatorium[\\/]"),
         format!(r"{EDGE}\.local[\\/]bin[\\/]imperatorium"),
+        // Since 2026-12-12 (review, docs/review-2026-12-12.md item 10): the
+        // dispatcher's config (host commands are spliced into remote shell
+        // lines), its state (the hook tokens) and the installed mod (loaded
+        // into every session) - each in the folder named imperatorium.
+        format!(r"{EDGE}imperatorium[\\/]config\.json{END}"),
+        format!(r"{EDGE}imperatorium[\\/]state\.json{END}"),
+        format!(r"{EDGE}imperatorium[\\/]mod[\\/]imperatorium[\\/]"),
         r"--dangerously-skip-permissions".into(),
         r"\bcrossSessionInbound\b".into(),
     ]
@@ -756,6 +765,21 @@ mod tests {
             &ON(),
         );
         assert_eq!(r.verdict, DENY);
+    }
+
+    #[test]
+    fn the_dispatchers_config_state_and_installed_mod_are_self_protected() {
+        for path in [
+            "C:/Users/me/AppData/Roaming/imperatorium/config.json",
+            "C:/Users/me/AppData/Local/imperatorium/state.json",
+            "C:/Users/me/AppData/Local/imperatorium/mod/imperatorium/hooks/register.ts",
+        ] {
+            let r = decide(&json!({"tool_name": "Write", "tool_input": {"file_path": path}}), &ON());
+            assert_eq!((r.verdict, r.tier), (DENY, "self"), "{path}");
+        }
+        // Another project's config.json is anyone's.
+        let r = decide(&json!({"tool_name": "Edit", "tool_input": {"file_path": "C:/work/app/config.json"}}), &ON());
+        assert_ne!(r.verdict, DENY);
     }
 
     #[test]

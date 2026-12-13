@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 fn close(rig: &Rig) -> Value {
-    rig.post("/api/close", &json!({"session_id": SID})).1
+    rig.post_as_window("/api/close", &json!({"session_id": SID})).1
 }
 
 /// What the fake console was typed: ("key", "ctrl-c") and ("line", text).
@@ -71,14 +71,19 @@ fn one_already_gone_is_not_touched() {
 }
 
 #[test]
-fn no_pid_is_an_error() {
+fn no_pid_takes_the_tile_away() {
+    // 2026-12-08: the ✕ means "make this tile go", so nothing left to end
+    // is not an error.
     let rig = Rig::start();
     rig.live(SID, "idle", json!({"pid": null}));
-    assert_eq!(close(&rig)["ok"], json!(false));
-    // And a session nobody has heard of.
-    let (_, unknown) = rig.post("/api/close", &json!({"session_id": "nobody"}));
-    assert_eq!(unknown["ok"], json!(false));
-    assert_eq!(rig.post("/api/close", &json!({})).1["ok"], json!(false));
+    assert_eq!(close(&rig), json!({"ok": true, "how": "gone"}));
+    // A session nobody has heard of is already gone.
+    let (_, unknown) = rig.post_as_window("/api/close", &json!({"session_id": "nobody"}));
+    assert_eq!(unknown, json!({"ok": true, "how": "gone"}));
+    // Naming no session at all still is one.
+    assert_eq!(rig.post_as_window("/api/close", &json!({})).1["ok"], json!(false));
+    // Only the window closes a session (2026-12-12 review).
+    assert_eq!(rig.post_raw("/api/close", &json!({"session_id": SID})).0, 403);
 }
 
 #[test]

@@ -16,18 +16,11 @@ impl Shared {
             }
         }
         let crossing = &crossing;
-        // Pushed and spoken only by a dispatcher with a store of its own:
-        // the read-only shadow must never buzz a phone.
-        let channels = if self.store.is_some() {
-            self.notify_enabled()
-        } else {
-            vec![]
-        };
+        let channels = self.notify_enabled();
         let text = self.notifier.budget(&channels, crossing);
-        if let Some(store) = &self.store {
-            let e = json!({"kind": "budget", "summary": text, "window": window, "used": crossing["used"]});
-            store.add_event_json(e);
-        }
+        let store = &self.store;
+        let e = json!({"kind": "budget", "summary": text, "window": window, "used": crossing["used"]});
+        store.add_event_json(e);
     }
 
     /// One look at the account's monthly spend limit (`account_spend`): the
@@ -37,22 +30,24 @@ impl Shared {
     pub(super) fn poll_account_spend(&self, failures: &mut u32) -> f64 {
         use crate::account_spend as acct;
         let now = Self::now();
-        let wait = |n: u32| (acct::EVERY * 2f64.powi(n.min(8) as i32)).min(acct::BACKOFF_MAX);
+        let wait = |n: u32| (acct::every() * 2f64.powi(n.min(8) as i32)).min(acct::BACKOFF_MAX);
         let Some(token) = acct::token(now) else {
             // Not logged in on disk, or the token is waiting to be renewed.
-            return acct::EVERY;
+            return acct::every();
         };
         match acct::fetch(&token, std::time::Duration::from_secs(15)) {
             Ok(body) => {
                 *failures = 0;
-                if let Some(limits) = acct::spend_limit(&body, now) {
+                let limits = acct::account_windows(&body, now);
+                if !limits.is_empty() {
                     if let Some(crossing) = self.usage.ingest_account(&limits, now) {
                         self.budget_crossed(&crossing);
                     }
                 }
-                acct::EVERY
+                self.check_unseen(&body, now);
+                acct::every()
             }
-            Err(acct::Failure::Auth) => acct::EVERY * 2.0,
+            Err(acct::Failure::Auth) => acct::every() * 2.0,
             Err(acct::Failure::Other(why)) => {
                 *failures += 1;
                 if *failures == 1 {
@@ -61,6 +56,57 @@ impl Shared {
                 wait(*failures)
             }
         }
+    }
+
+    /// One reading of the plan's windows set beside the spending Imperatorium
+    /// sees (unseen.rs): this machine's transcripts (Claude models only - a
+    /// provider's are not the plan's), and what host sessions and Claude
+    /// Helpers on hosts added. A finding is pushed, spoken and logged.
+    pub(super) fn check_unseen(&self, body: &Value, now: f64) {
+        let windows = crate::unseen::windows_of(body);
+        if windows.is_empty() {
+            return;
+        }
+        let mut remote = self.usage.remote_costs();
+        remote.extend(self.helper_book().recs.iter().filter_map(|(id, r)| {
+            let on_host = r.get("host").and_then(Value::as_str).is_some_and(|h| !h.is_empty());
+            let plan = r.get("provider").is_none_or(|p| p.is_null() || p.as_str() == Some(""));
+            (on_host && plan).then(|| Some((id.clone(), r.get("cost")?.as_f64()?))).flatten()
+        }));
+        let said = {
+            let mut u = self.unseen.lk();
+            u.remote_costs(&remote);
+            u.reading(now, windows, &mut |from, to| {
+                let got = self.cost_history.lk().totals(from, Some(to), now, 2.0);
+                got["models"].as_object().into_iter().flatten()
+                    .filter(|(m, _)| m.starts_with("claude"))
+                    .filter_map(|(_, v)| v["cost_usd"].as_f64())
+                    .sum()
+            })
+        };
+        for f in said {
+            let text = f["text"].as_str().unwrap_or("").to_string();
+            let channels = self.notify_enabled();
+            self.notifier.unseen(&channels, &text);
+            let store = &self.store;
+            store.add_event_json(json!({"kind": "unseen_usage", "summary": text, "window": f["window"],
+                                        "used": f["used"], "risen": f["risen"], "seen_usd": f["seen_usd"]}));
+        }
+        self.invalidate();
+    }
+
+    /// What the window shows of usage from outside Imperatorium's view: each
+    /// current finding, with its line.
+    pub(super) fn unseen_now(&self) -> Value {
+        let u = self.unseen.lk();
+        let mut out: Vec<Value> = u.findings().iter().map(|(name, f)| {
+            let mut f = f.clone();
+            f["window"] = json!(name);
+            f["text"] = json!(crate::unseen::Unseen::words(name, &f));
+            f
+        }).collect();
+        out.sort_by(|a, b| a["window"].as_str().cmp(&b["window"].as_str()));
+        json!(out)
     }
 
     /// Control._global_windows: [(name, since, resets_at)] the global
@@ -143,11 +189,14 @@ impl Shared {
             } else {
                 per.get(sid)
             };
+            // Usage is kept under the row's key (host/id for a host's
+            // session): a bare id could be another host's, or miss.
+            let key = row.get("key").and_then(Value::as_str).unwrap_or(sid);
             let usd = match got {
                 Some(g) => g["cost_usd"].clone(),
                 None => self
                     .usage
-                    .session(sid)
+                    .session(key)
                     .and_then(|u| u.get("cost_usd").cloned())
                     .unwrap_or(Value::Null),
             };
@@ -195,6 +244,7 @@ impl Shared {
         let mut out = self.usage.summary(now);
         let limits = out["limits"].clone();
         out["spend"] = self.spend(now, 1.0, &limits);
+        out["unseen"] = self.unseen_now();
         // Each provider key's usage beside Claude's windows, so the meters
         // show where there is room left (2026-12-03).
         out["providers"] = self.provider_meters();
@@ -244,9 +294,13 @@ impl Shared {
                         continue;
                     };
                     let t = activity::tally(&activity::timeline(&merged));
-                    self.tallies
-                        .lk()
-                        .insert(sid.clone(), (size, t.clone()));
+                    let mut kept = self.tallies.lk();
+                    // Bounded: History lists whichever sessions are recent,
+                    // and the map only ever grew.
+                    if kept.len() >= 1000 {
+                        kept.clear();
+                    }
+                    kept.insert(sid.clone(), (size, t.clone()));
                     t
                 }
             };
@@ -255,18 +309,7 @@ impl Shared {
                 .filter(|v| truthy(Some(v)))
                 .map(crate::pyish::py_str)
                 .unwrap_or_else(|| "?".into());
-            let cwd = cwd.replace('\\', "/");
-            let name = cwd
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .unwrap_or("")
-                .to_string();
-            let name = if name.is_empty() {
-                "?".to_string()
-            } else {
-                name
-            };
+            let name = crate::registry::project_name(&cwd).unwrap_or_else(|| "?".to_string());
             let p = per_project.entry(name).or_insert((0, 0, 0));
             p.0 += t["calls"].as_i64().unwrap_or(0);
             p.1 += t["errors"].as_i64().unwrap_or(0);

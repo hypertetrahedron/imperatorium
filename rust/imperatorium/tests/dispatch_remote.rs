@@ -497,3 +497,48 @@ fn only_the_window_starts_a_hosts_session_on_a_provider() {
     let bg = started(&rig);
     assert!(!bg[0].contains("--settings") && !bg[0].contains("acme/coder-1"), "{}", bg[0]);
 }
+
+// ------------------------------------------------------- Network area
+
+/// The Network area (2026-12-12): a host's session's hooks name the hosts
+/// its calls reach (read on the host); they come through the tunnel and are
+/// drawn from that session's node, under its host-qualified key - and a
+/// host's hook can only ever speak for its own sessions.
+#[test]
+fn a_remote_sessions_named_hosts_are_drawn_from_its_node() {
+    let rig = Rig::remote(json!({}));
+    remote_live(&rig, "busy", RSOCK);
+    remote_hook(&rig, "SessionStart", json!({}));
+    remote_hook(&rig, "PreToolUse", json!({"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "ssh db1"},
+                                            "net": [{"kind": "ssh", "host": "db1", "port": 22, "via": "ssh"}]}));
+    let (code, m) = rig.get("/api/map");
+    assert_eq!(code, 200);
+    let links = m["network"]["links"].as_array().cloned().unwrap_or_default();
+    let key = format!("pi/{RSID}");
+    let l = links.iter().find(|l| l["to"] == "net:db1").unwrap_or_else(|| panic!("{}", m["network"]));
+    assert_eq!(l["from"], json!(key), "from the host's session's node");
+    assert_eq!(l["live"], true, "its call runs");
+    assert!(!links.iter().any(|l| l["from"] == json!(RSID)), "never under a bare id, which could be a local session's");
+}
+
+/// Sessions a session's command started (2026-12-12; launches.rs): a local
+/// session's `ssh pi 'claude --bg ...'` reports the id `claude --bg`
+/// printed; the host's session with that id hangs from it on the Map - and
+/// the match is kept in the store.
+#[test]
+fn a_session_started_by_a_command_hangs_from_the_session_that_ran_it() {
+    let rig = Rig::remote(json!({}));
+    remote_live(&rig, "busy", RSOCK);
+    let (code, _) = rig.post("/hook", &json!({"hook_event_name": "PostToolUse", "session_id": SID, "cwd": "C:\\w",
+        "tool_name": "Bash", "tool_use_id": "t9",
+        "started": [{"mode": "bg", "host": "pi", "id": &RSID[..8], "name": "die-1"}, {"mode": "evil"}]}));
+    assert_eq!(code, 200);
+    let (code, m) = rig.get("/api/map");
+    assert_eq!(code, 200);
+    let key = format!("pi/{RSID}");
+    let n = m["nodes"].as_array().unwrap().iter().find(|n| n["id"] == json!(key)).cloned().unwrap_or_else(|| panic!("{m}"));
+    assert_eq!(n["parent"], json!(SID), "{n}");
+    assert_eq!(n["parent_via"], "command");
+    assert_eq!(n["parent_probable"], false, "matched by its id");
+    assert_eq!(rig.state_json()["launched"][&key]["parent"], json!(SID), "kept");
+}

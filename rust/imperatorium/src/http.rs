@@ -69,15 +69,32 @@ pub fn env_timeout(name: &str, default: f64) -> Duration {
 /// One request to the dispatcher API (the CLI's `urlopen`): the status and
 /// body of any answer, an error status included; `Err` only when nothing
 /// answered (refused, timed out). `body` is sent as JSON, which makes it a POST.
+/// A header every `call` from this process sends: a host's `imperatorium
+/// mcp` names its host token this way, through the tunnel (2026-12-08).
+static DEFAULT_HEADER: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+pub fn set_default_header(name: &str, value: &str) {
+    let _ = DEFAULT_HEADER.set((name.to_string(), value.to_string()));
+}
+
 pub fn call(url: &str, body: Option<&str>, timeout: Duration) -> Result<(u16, String), String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(timeout)
         .timeout_read(timeout)
         .timeout_write(timeout)
         .build();
+    let req = match body {
+        Some(_) => agent.post(url),
+        None => agent.get(url),
+    }
+    .set("Content-Type", "application/json");
+    let req = match DEFAULT_HEADER.get() {
+        Some((k, v)) => req.set(k, v),
+        None => req,
+    };
     let got = match body {
-        Some(b) => agent.post(url).set("Content-Type", "application/json").send_string(b),
-        None => agent.get(url).set("Content-Type", "application/json").call(),
+        Some(b) => req.send_string(b),
+        None => req.call(),
     };
     match got {
         Ok(r) => {

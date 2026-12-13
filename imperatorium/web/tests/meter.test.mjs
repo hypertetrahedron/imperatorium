@@ -114,7 +114,7 @@ describe("SpendShown", () => {
       cost_usd: 27.76, costed: 2, sessions: 2, total_tokens: 52600000,
       tokens: {}, each: [], limits: {}, global: SPEND.global }) + ")));");
     assertLess(html.indexOf("Current sessions"), html.indexOf("<h2>Global</h2>"));
-    for (const needle of ["each over its whole life", "5-hour window", "7-day window", "$189.56"]) {
+    for (const needle of ["each over its whole life", "5-hour window", "7-day window", "$190"]) {   // the shared money form: whole dollars from $100 (was $189.56 in this panel only, 2026-12-12)
       assertIn(needle, html);
     }
   });
@@ -276,5 +276,31 @@ describe("ProviderMeters", () => {
 
   it("is in the matrix's usage tile too", () => {
     assertIn("meterHtml({limits: sp.limits, plan: sp.plan, providers: sp.providers,", MATRIX_SCRIPT);
+  });
+});
+
+describe("UsageFromElsewhere", () => {
+  /** 2026-12-10: a plan window rising faster than the sessions seen explain. */
+  const runJs = (u) => evalJs(SHARED + `\nprocess.stdout.write(meterHtml(${j(u)}));`);
+  const F = { window: "seven_day", risen: 15.2, minutes: 20, per_hour: 33.4, seen_usd: 1.68, explained: 4.2,
+              learned: false, text: "weekly limit up 15.2% in 20 min; ... something else is using this login" };
+
+  it("names it under the meters, folded or not, with what was seen in the tip", () => {
+    const got = runJs({ limits: { seven_day: { used: 78, resets_at: null } }, unseen: [F] });
+    assertIn('class="pace bad unseen"', got);
+    assertNotIn("unseen extra", got);
+    assertIn("7d: +15.2% in 20 min from outside Imperatorium (~33%/h)", got);
+    assertIn("Seen here: ", got);
+    assertIn("generous rate", got);
+    assertLess(got.indexOf('class="row"'), got.indexOf("unseen"));
+  });
+
+  it("shows even with no meter rows, and nothing when there is none", () => {
+    assertIn("from outside Imperatorium", runJs({ limits: {}, unseen: [F] }));
+    assertNotIn("unseen", runJs({ limits: { seven_day: { used: 7, resets_at: null } }, unseen: [] }));
+  });
+
+  it("is in the matrix's usage tile too", () => {
+    assertIn("unseen: sp.unseen", MATRIX_SCRIPT);
   });
 });

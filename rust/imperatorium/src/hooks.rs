@@ -10,8 +10,7 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
@@ -29,13 +28,6 @@ fn read_stdin() -> Option<String> {
     let mut buf = Vec::new();
     std::io::stdin().read_to_end(&mut buf).ok()?;
     Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
 }
 
 fn env_value(name: &str) -> Value {
@@ -85,8 +77,9 @@ pub fn trim_tool_payload(payload: &Map<String, Value>) -> Map<String, Value> {
         keep.insert(k.into(), payload.get(k).cloned().unwrap_or(Value::Null));
     }
     // How the session runs (live.rs `note_mode`): the window shows it, and
-    // a restart passes it on.
-    for k in ["permission_mode", "effort"] {
+    // a restart passes it on. `net`: the hosts the call names (network.rs),
+    // read from the whole call before it was trimmed.
+    for k in ["permission_mode", "effort", "net", "started"] {
         if let Some(v) = payload.get(k) {
             keep.insert(k.into(), v.clone());
         }
@@ -124,6 +117,27 @@ pub fn hook_main() -> i32 {
         .and_then(Value::as_str)
         .map(str::to_owned);
     if event.as_deref().is_some_and(|e| TOOL_EVENTS.contains(&e)) {
+        // The hosts the call names, read here - on the session's machine, in
+        // its folder (its git remotes, its MCP servers) - from the command
+        // whole, before it is cut to what the activity view shows. Host and
+        // port only (the Network area, 2026-12-12).
+        if event.as_deref() == Some("PreToolUse") {
+            let net = crate::network::intents_of_payload(&payload);
+            if !net.is_empty() {
+                payload.insert("net".into(), Value::Array(net));
+            }
+        }
+        // The sessions the call started (launches.rs): its command, and the
+        // id `claude --bg` printed, read before the output is dropped.
+        if event.as_deref() == Some("PostToolUse") {
+            let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or("");
+            let empty = Map::new();
+            let input = payload.get("tool_input").and_then(Value::as_object).unwrap_or(&empty);
+            let started = crate::launches::from_call(tool, input, payload.get("tool_response"));
+            if !started.is_empty() {
+                payload.insert("started".into(), Value::Array(started));
+            }
+        }
         payload = trim_tool_payload(&payload);
     }
     for (key, var) in [
@@ -211,7 +225,7 @@ pub fn statusline_main() -> i32 {
 
 // -- cc_permission.py ---------------------------------------------------------
 
-const AUDIT_MAX_BYTES: u64 = 2 * 1024 * 1024;
+const AUDIT_MAX_BYTES: u64 = paths::LOG_MAX_BYTES;
 const QUESTION_TOOL: &str = "AskUserQuestion";
 const QUESTION_WAIT: f64 = 120.0;
 
@@ -225,22 +239,8 @@ fn load_policy(home: Option<&str>) -> Value {
 }
 
 fn audit(record: Value) {
-    let dir = paths::state_dir();
-    let path = dir.join("decisions.jsonl");
-    if fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    if fs::metadata(&path)
-        .map(|m| m.len() > AUDIT_MAX_BYTES)
-        .unwrap_or(false)
-    {
-        let mut rotated = path.clone().into_os_string();
-        rotated.push(".1");
-        let _ = fs::rename(&path, Path::new(&rotated));
-    }
-    if let Ok(mut fh) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(fh, "{}", json_dumps(&record, false));
-    }
+    let path = paths::state_dir().join("decisions.jsonl");
+    paths::append_line_capped(&path, &json_dumps(&record, false), AUDIT_MAX_BYTES);
 }
 
 /// Offer the decision to the window; its reply, or an empty object.
@@ -384,7 +384,7 @@ pub fn permission_main(home: Option<&str>, park_only: bool) -> i32 {
     let field = |k: &str| request.get(k).cloned().unwrap_or(Value::Null);
 
     audit(json!({
-        "at": now(), "verdict": verdict, "reason": reason, "tier": tier,
+        "at": crate::timing::now(), "verdict": verdict, "reason": reason, "tier": tier,
         "tool": field("tool_name"), "detail": detail, "cwd": field("cwd"),
         "session_id": field("session_id"),
     }));
@@ -417,7 +417,7 @@ pub fn permission_main(home: Option<&str>, park_only: bool) -> i32 {
         match parked.as_deref() {
             Some(p @ ("allow" | "deny")) => {
                 audit(json!({
-                    "at": now(), "verdict": p, "reason": "answered in the window", "tier": tier,
+                    "at": crate::timing::now(), "verdict": p, "reason": "answered in the window", "tier": tier,
                     "tool": field("tool_name"), "detail": detail, "cwd": field("cwd"),
                     "session_id": field("session_id"),
                 }));
@@ -449,6 +449,10 @@ mod tests {
             "tool_use_id": "t", "tool_input": {"file_path": "a.py", "content": "x".repeat(100_000)},
             "permission_mode": "bypassPermissions", "effort": {"level": "high"}})));
         assert_eq!(out["tool_input"], json!({"file_path": "a.py"}));
+        let with_net = trim_tool_payload(&obj(json!({
+            "hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash",
+            "tool_input": {"command": "ssh build01"}, "net": [{"kind": "ssh", "host": "build01", "via": "ssh"}]})));
+        assert_eq!(with_net["net"][0]["host"], "build01", "the hosts named survive the trim");
         assert_eq!((&out["permission_mode"], &out["effort"]), (&json!("bypassPermissions"), &json!({"level": "high"})));
         assert!(json_dumps(&Value::Object(out), true).len() < 1000);
     }

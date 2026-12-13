@@ -277,7 +277,11 @@ shows as working ("waiting on a background task"), not idle. The 5h and 7d
 usage bars carry a tick showing how far through each window the clock is, and
 a reset that is not today names its weekday. When a window resets, its bar
 drops to 0% and waits there (the tip says so) until a session's status line
-reports the new window. Only a claude.ai Pro or Max plan
+reports the new window. Each session's status line carries the figure from its
+own last response, so a session that has sat idle is behind the others: within
+a window the bars only climb on a session's report, and the account's own
+figure (asked of Anthropic every five minutes, as below) is the one that can
+set them right. Only a claude.ai Pro or Max plan
 has those windows (and a Claude apps gateway its spend limit); a session on
 AWS Bedrock, Google Vertex AI, Microsoft Foundry, an API key or a gateway, or a
 Team or Enterprise login, has none, so the space names the plan instead -
@@ -291,11 +295,32 @@ statusline carries, so the dispatcher asks Anthropic for it every five minutes
 (`GET /api/oauth/usage`, the call Claude Code's `/usage` and the desktop app
 make) with the login's token from `~/.claude/.credentials.json`, and shows it
 as the **spend** meter - "$558 of $1000 left (monthly)" - with the usual
-80%/95% budget alerts. The token is only read, never refreshed (Claude Code
+80%/95% budget alerts. A Pro or Max login is asked too, and its 5h and 7d
+figures from the same answer go to the bars. The token is only read, never refreshed (Claude Code
 owns it); an expired one waits for Claude Code to renew it, and on macOS,
 where the login is in the keychain, there is no meter. The endpoint is
 undocumented: an answer this does not recognise shows nothing rather than a
 wrong number. `IMPERATORIUM_ACCOUNT_SPEND=off` turns it off.
+
+**Usage from elsewhere.** The plan's windows count every use of the login,
+wherever it runs: a benchmark in Docker on a host, a script given the login's
+token, another machine, claude.ai. A Pro or Max login is asked for its windows
+the same way every five minutes, whether or not a session here is running, and
+each reading is set beside the spending Imperatorium can see: this machine's
+transcripts (Claude models only), plus what host sessions and Claude Helpers
+on hosts added. When a window rises much faster than that explains, a red
+line under the meters says so - "7d: +15.2% in 20 min from outside
+Imperatorium (~33%/h)" - and the same goes to the phone and the voice once
+every three hours while it lasts, and into the event log (`unseen_usage`).
+The `spend` MCP tool reports it as `unseen`. A window is judged over the
+readings of the last hour, at least 20 minutes of them. How far a dollar moves
+each window is learned from stretches where everything was seen (a low
+quantile, kept in `unseen.json` beside the state, so a stretch that had
+something unseen in it does not teach a rate that hides the next); until
+enough are learned, a generous stand-in (the smallest plan's) is used, so
+only a rise no session here could explain is named. It cannot say what the
+other use is, only that the login is being used somewhere Imperatorium does
+not see.
 
 A project with more than one session open gathers them under a node named
 for the project, its tiles indented beneath it and named without the
@@ -349,17 +374,20 @@ is refused.
 
 ![The Quick phrases section of the Settings window: the shortcut and one phrase per line](docs/images/settings.png)
 
-Next to it, the grid icon opens the **Chat Matrix**, a window of
-its own (click again to close it) with a tile for every running session.
-The grid is whichever one makes 1-by-1.5 tiles biggest for the window's
-size; the tiles then stretch to fill the window. Each holds only Claude's
+Next to it, the grid icon shows the **Chat Matrix** where the chat goes
+(click again to go back to the chat), with a tile for every running session.
+**Pop out**, at the top right while it shows, moves it to a window of its own
+that can sit on another screen; the icon then stays lit and brings that window
+forward, and the window's *Back to main window* puts it back in the chat's place.
+The grid is whichever one makes 1-by-1.5 tiles biggest for the space it has;
+the tiles then stretch to fill it. Each holds only Claude's
 replies, newest at the bottom with a dashed rule between turns (older
 replies run off the top; the mouse wheel scrolls back to them, with no scroll
 bar, and a tile left at its end keeps following), and under them the one step in
 flight: a tool call while it runs, or a thought while it lasts. A working
 session with neither says what it is waiting on instead, such as
 `waiting on 1 background shell · 1 process`.
-Double-click a tile to show that session in the main window. Prompts, tool results and finished
+Double-click a tile to open that session's conversation in the main window. Prompts, tool results and finished
 steps are left out. Each tile is outlined in its state's colour: blue while
 working, green while waiting on tasks, and a doubled outline for the states
 that want you - white when complete, amber when it needs you, red when it
@@ -536,6 +564,29 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 
 ## HTTP surface
 
+Every POST route has a gate, listed in one table (`ROUTES` in
+`rust/imperatorium/src/server/route.rs`); a path missing from it is 404, so
+a route cannot be added without choosing one:
+
+- **window** - only the window's own request (its Origin and the page's
+  token): Settings (`/api/settings`, providers, remote hosts, service,
+  updates), Stop and Stop All, Send As Typed, `/api/spawn`, `/api/close`,
+  `/api/worktree`, `/api/open_path`, `/api/kill_process`, `/api/ask`,
+  `/api/session/op`.
+- **person** - the window, or a process that is not inside a Claude Code
+  session or Helper (the CLI at a terminal, the Stream Deck):
+  `/api/decide`, `/api/new`, `/api/resume`. Read off the connection's
+  owning process and its ancestors (a `claude` process, a pid a session file
+  names, a running Helper's), never from the body; on Windows a caller whose
+  process cannot be read is refused.
+- **any** - the handler decides: dispatch, the queue, Helpers, Relays,
+  requests between sessions, watches and proposals, focus, prefs.
+- **mod** - the mod's token: `/api/mod/beat`, `/api/mod/check`.
+
+As before, the window's token keeps scripts and sessions from doing the
+window's things by accident; it is not a wall against a process on this
+machine set on forging it.
+
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/` | the window |
@@ -576,7 +627,8 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 | GET | `/api/worktrees` | `?project=` - linked worktrees, ahead/behind/dirty |
 | GET | `/api/worktree_diff` | `?project=&path=` - what a worktree's branch would bring |
 | POST | `/api/worktree` | `{project, path, action: merge\|pr\|discard, force}` |
-| POST | `/api/spawn` | `{kind: new\|fork\|resume, where: window\|background, session_id, cwd, prompt, plan, worktree, copy, model, provider}` - only from the window: start another session where the worktree rules put it; with `plan`, only say where. A `model` only a provider profile serves (or `provider` by name) starts it on that profile; a resume or fork stays on its parent's, in its parent's permission mode and effort (Settings > Background's mode and a provider's starting mode are for new sessions); the answer names the `permission_mode` it started in |
+| POST | `/api/spawn` | `{kind: new\|fork\|resume, where: window\|background, session_id, cwd, prompt, plan, worktree, copy, model, provider}` - only from the window: start another session where the worktree rules put it; with `plan`, only say where. A `model` only a provider profile serves (or `provider` by name) starts it on that profile; a resume or fork stays on its parent's, in its parent's permission mode and effort (Settings > Background's mode and a provider's starting mode are for new sessions); the answer names the `permission_mode` it started in, and `expect`: the dialogs Claude Code will show in its terminal first (folder trust, new project MCP servers, CLAUDE.md imports from outside, the bypass or auto mode warning), which the window cannot answer |
+| GET | `/api/preflight` | `?cwd=&mode=` - those dialogs for a session started in `cwd` in `mode`. A running session that has not sent a hook since its process started carries `terminal_wait` `{since, hints}` in `/api/sessions`: most likely waiting at one |
 | GET | `/api/providers` | each provider profile: on, key set (masked), its models with context and prices, the key's credit, what failed |
 | GET | `/api/providers/catalog` | `?name=&q=` - the provider's whole model list (those that take tools), searched |
 | POST | `/api/providers/key` | `{name, key}` (checked with OpenRouter first) or `{name, forget: true}` (Settings window only) |
@@ -586,18 +638,25 @@ imperatorium send -p "gem trip" --dry-run "fix it"   # what would it match
 | GET | `/api/history` | `?q=&folder=&sort=modified\|created\|oldest\|title\|size&days=` - search past sessions; also lists every folder with its count |
 | POST | `/api/resume` | `{session_id, where: window\|background, fork, prompt}` |
 | POST | `/api/new` | `{session_id, cwd, close}` - a fresh session in that project, in a new tab; answers its `session_id`. With `close`, the old session is then ended (typed `/exit`, killed if it stays) |
-| POST | `/api/close` | `{session_id}` - end a running local session and its terminal tab |
-| POST | `/api/dismiss` | `{session_id}` - take a local session with no process off the list until it starts again |
+| POST | `/api/close` | `{session_id}` - end a running local session and its terminal tab; one no longer running is taken off the list (`how: "gone"`) |
+| POST | `/api/dismiss` | `{session_id, force?}` - take a local session with no process off the list until it starts again; `force` (Remove anyway) takes one off whose process still runs, or a host's that is not answering, ending nothing |
+| POST | `/api/x/send` | `{to, text, attach?, wait?, key?, follow?}` - a request to a session or Helper; the receipt, with the reply when it ended within `wait`. The caller is read off the connection (Requests between sessions) |
+| POST | `/api/x/start` | `{model, brief, attach?, access?, where?, fork?, name?, serve?, keep?, fresh?, budget?, wait?}` - a Helper, its brief its first request |
+| POST | `/api/x/control` | `{target or request, action: stop_turn\|stop_all\|end\|compact\|cancel, expected_turn?}` - runs, or is proposed, per trust |
+| POST | `/api/x/wait` | `{conditions: [{request}\|{relay}\|{session, state, after?}], mode: any\|all, seconds}` |
+| POST | `/api/x/detach` | `{request, stop_if_own?}` - the caller stops waiting (its tool call was cancelled) |
+| GET | `/api/x/sessions`, `/api/x/inspect?id=&turns=&cursor=`, `/api/x/models` | every session and Helper; one handle; the models start can name |
 | POST | `/api/reviewed` | `{session_id}` - you have looked at a session waiting for you: it stops being flagged until it next needs you |
 | POST | `/api/unreviewed` | `{session_id}` - undoes `/api/reviewed`: the session is flagged again as it was; `{unreviewed}` says whether it had been reviewed |
 | GET/POST | `/api/queue`, `/api/unqueue` | prompts held until a session's turn ends |
 | POST | `/api/queue/move` | `{session, id, by: -1\|1}` - send a queued prompt earlier or later |
-| GET | `/matrix` | the Chat Matrix window |
+| GET | `/matrix` | the Chat Matrix, popped out of the main window |
+| GET | `/map` | the Map, popped out of the main window |
 | GET | `/settings` | the Settings window |
 | GET | `/api/quick` | the quick-phrase shortcut and phrases, for the prompt box |
 | GET/POST | `/api/settings` | the settings form; POST `{changes: {key: value}}` checks them all, writes `config.json` (old copy in `.bak`) and applies what it can at once |
 | GET | `/api/matrix` | every running session's replies and current step, plus total spend |
-| GET | `/api/usage` | rate-limit windows and their pace (needs the statusline; the last reading survives a restart), plus `spend`: global and current-session tokens and estimated cost, and `providers`: each enabled provider key's last credit reading (dollars used, limit, left, share used) |
+| GET | `/api/usage` | rate-limit windows and their pace (needs the statusline; the last reading survives a restart), plus `spend`: global and current-session tokens and estimated cost, `providers`: each enabled provider key's last credit reading (dollars used, limit, left, share used), and `unseen`: each window rising faster than the sessions Imperatorium sees explain (window, risen, minutes, seen_usd, explained, per_hour, learned, text) |
 | GET | `/api/errors` | `?days=` - tool failures by cause, tool and project |
 | GET | `/api/costs` | `?days=` - estimated cost by day, project and model, from transcripts |
 | GET/POST | `/api/prefs` | pinned, archived, grouping |
@@ -772,17 +831,108 @@ how many proposals wait and how many watches are on.
   proposals live in `fleet.json` beside the state.
 
 **`imperatorium mcp`** makes any Claude Code session the "super agent": a
-stdio MCP server over the same API, with `fleet_status`, `session_detail`,
-`conversation_tail`, `recent_events`, `spend`, `project_changes`,
-`list_watches`, and `propose_watch` / `propose_action`, which only propose.
-Text that comes from a session's transcript is handed back marked as data,
-not instructions. The Imperatorium mod brings it to every session (as
-`plugin:imperatorium:imperatorium`, with the Helper tools below). Without
+stdio MCP server over the same API, with 13 tools (2026-12-08):
+`sessions`, `inspect`, `models` (reading), `start`, `send`, `control`,
+`wait`, `relay` (acting, below), and `recent_events`, `spend`,
+`project_changes`, `list_watches`, `propose_watch`. Text that comes from a
+session's transcript or a reply is handed back marked as data, not
+instructions. The Imperatorium mod brings it to every session (as
+`plugin:imperatorium:imperatorium`). Without
 the mod, register it once, for every project:
 
 ```
 claude mcp add --scope user imperatorium -- "%LOCALAPPDATA%\Programs\imperatorium\imperatorium.exe" mcp
 ```
+
+## Map: how the agents on a task are arranged
+
+When a session starts Helpers, a Relay or a fork, or sessions send each
+other requests, a task can have many agents on it. **Map** draws them
+(2026-12-11). Its button, beside the Chat Matrix's in the sidebar header
+(2026-12-12; amber while something on it needs you), shows it in the chat's
+place, and **Pop out** moves it to a window of its own, as the Chat Matrix's
+does:
+
+- **Each session you started is a row, its work a tree to the right**: a
+  solid line from a session to each Helper, Relay or fork it started.
+  More than five children fold into a *+N more* card until you open it.
+- **Requests are dashed lines** from the session that asked to the one
+  asked, blue while open, grey once they end (the last hour; *Finished
+  requests* hides those). A session that only sent or got a request still
+  gets its own row.
+- **Shared Helpers** (a named evaluator other sessions send to) sit in the
+  row of the session that started them; a fresh evaluator's forks, one per
+  request, fold under it.
+- **A Relay is one card** with its steps (implement › check › review ›
+  fix), the one it is on highlighted, and its round.
+- **Overlaps:** a card whose worktree changes the same files as another
+  card's says so in red - the same reading as Project changes, a minute old
+  at most.
+- **Started by a command** (2026-12-12): a session another session started
+  with a command - `claude --bg` there, or through `ssh <host> '... claude
+  --bg ...'` - hangs from it on a dash-dot line. The id `claude --bg`
+  prints matches it exactly; failing that, its `-n` name on that host
+  within minutes of the command (drawn fainter: probably). Finished
+  sessions are faded and leave the map after an hour.
+- **Idle shared Helpers** fold into the Map Bar's *N idle shared Helpers*
+  button while nothing is asked of them, they do no work and reach no host.
+- **States** use the session list's marks; whatever needs you pulses
+  amber. *Focus: needs you* fades everything else except what it hangs from
+  and who it is waiting on. *All sessions* adds the sessions working on
+  their own.
+- **Click a card** for its details: model, where it works, who started it
+  and when, cost, what it is doing, its requests, and Open conversation,
+  Stop turn, Compact and End (Stop Relay for a Relay). **Double-click** opens
+  its conversation.
+- **The timeline** under the map has a row per card: working, waiting on
+  background work, needing you, the Relay's check and review, from the
+  dispatcher's own sample every few seconds over the last two hours (kept
+  in memory, so it starts again when the dispatcher restarts).
+
+- **Laid out by depth** (2026-12-13): each session you started is a row,
+  oldest active first, with everything it started to its right, a column
+  per level - a shared Helper sits in the row of the session that started
+  it. Helpers and Relays whose starter is not on the map have a row of
+  their own at the top, *No starter on the map*. Every line leaves the card
+  that started or asked on its right side and enters the card started or
+  asked on its left; lines run on their own tracks through the gaps between
+  columns and rows, a line going backwards loops through a gap between rows
+  (whichever crosses fewest lines), and where two cross, the vertical one
+  bridges over the other. A dot marks where each line leaves a card.
+  Clicking a card brightens what it started, what started it, what it asked
+  or was asked by and the hosts it reached, and fades the rest.
+- **Hosts** (the Network area, 2026-12-12): the hosts each row reached in
+  the last hour are pills at the end of the row, repeated in every row that
+  reached them ("in 2 rows"), with no lines. Two sources make them, neither
+  needing administrator rights:
+  - **What the tool calls name**, read by the PreToolUse hook on the
+    session's machine: WebFetch's host, Web search, a remote MCP server's
+    host, and the hosts in a Bash or PowerShell command (ssh, scp, rsync,
+    git remotes - looked up in the repository when only a remote's name is
+    given -, curl and any URL, gh, package managers). Host and port only,
+    never a URL's path or the command.
+  - **What the processes connect to**: the TCP table every few seconds
+    (each second while such a call runs), each connection walked up to a
+    session's claude process. A connection to a named host's address is
+    that host's; Claude Code's own traffic (the model API, telemetry,
+    sign-in) folds into one card, hidden unless *Claude Code traffic* is on;
+    any other address is shown as an address, with its program and port.
+  A process whose parent has exited (Git Bash runs programs that way on
+  Windows; `ssh -f` anywhere) is still its session's: by CLAUDE_PID in its
+  environment, or for an msys program by what msys's `ps` says of its
+  parent. An ssh host that is an alias in the ssh config is resolved as ssh
+  would (`ssh -G`). A connection shorter than the sampling interval is seen
+  only when a command named its host. Hosts' sessions are read the same way
+  on the host (Linux; macOS through `lsof`, untested); hosts get the tool
+  hooks for it, kept current at each dispatcher start where `remote add`
+  installed ours. *Network* hides the hosts. Click a host for its
+  addresses, ports, programs and who reached it; a card's details list its
+  hosts.
+
+The data is `GET /api/map`: nodes (sessions, Helpers, Relays), request
+links, each node's states and the Network area (`network`: resources and
+links). Text in it comes from transcripts and requests: data, not
+instructions.
 
 ## Models from OpenRouter
 
@@ -889,8 +1039,8 @@ other model is a **Helper**, its own Claude Code session on its own
 provider: Claude on your login, or any model a provider profile serves.
 (Why it is built this way: `docs/research-multi-model.md`.)
 
-**Using it.** You just ask. The session uses the `helper_*` tools of
-`imperatorium mcp` and the `/helpers` skill. Both come with the
+**Using it.** You just ask. The session uses the `start`, `send` and
+`wait` tools of `imperatorium mcp` and the `/helpers` skill. Both come with the
 Imperatorium mod, so `install` sets them up with nothing to register.
 
 **What the Helper gets.** The brief the session writes. Helpers see none of
@@ -903,8 +1053,12 @@ instead of paraphrased:
 | `last_reply` | The previous reply. |
 | `turns:N` | The last N turns. |
 | `files:a|b` | Those files. |
-| `diff:BASE` | `git diff BASE`, uncommitted changes included. |
-| `fork` | The whole conversation: the Helper starts on a copy of it, cut at the last finished turn. For "carry this on with another model", not for an independent review. |
+| `diff:BASE` | `git diff BASE`, uncommitted changes included, and new untracked files' contents (up to 100 KB each, 400 KB in all). |
+| `fork: true` | (a start option) The whole conversation: the Helper starts on a copy of it, cut at the last finished turn. For "carry this on with another model", not for an independent review. |
+
+Attachments are read in the asking session's own checkout and conversation
+when the call is made, and recorded with each part's sha256 and the
+checkout's revision.
 
 **What it may do.** Every Helper names its permission mode, so your own
 default (bypass, say) never reaches one.
@@ -919,7 +1073,12 @@ default (bypass, say) never reaches one.
 "opus 5.5", "kimi" and `openai/gpt-6.2-sol` all work. The name is matched
 against Claude Code's own list and each provider's whole catalog. A Claude
 model runs on your login, not a provider's copy, unless asked. A name that
-fits several models is refused with the candidates. Nothing is guessed.
+fits several models is refused with the candidates; one that fits none
+lists the nearest. Nothing is guessed. `latest`/`newest` picks the newest of
+the rest of the words ("the latest Astra": by the provider's release date,
+else the version in the id; two equally new are refused as several). Your
+own names go in config.json `helpers.aliases` (`{"cheap": "kimi k2.7
+code"}`). The `models` tool lists everything with prices and dates.
 
 **The answer.**
 - A session waits up to 25 minutes for it; Claude Code moves a long wait to
@@ -927,12 +1086,10 @@ fits several models is refused with the candidates. Nothing is guessed.
 - If the Helper takes longer, its answer is queued into the session that
   asked and starts a turn there by itself, framed as a Helper's answer,
   never as you.
-- A follow-up (`helper_send`) continues the Helper's own conversation.
-- **Several Helpers can be waited on together**: `helper_wait` with `ids`
-  returns when the first finishes, or with `all` when every one has. This is
-  for asking several models the same thing and comparing, or for letting
-  two attempt a task. `GET /api/helper/wait?ids=a,b&wait=S&all=1` is the
-  same over HTTP.
+- A follow-up (`send` to the Helper) continues its own conversation.
+- **Several can be waited on together**: `wait` on their requests with
+  `mode: all`, or `any` for the first. This is for asking several models
+  the same thing and comparing, or for letting two attempt a task.
 - While a writing Helper waits for you on a permission prompt, the session
   waiting for it is told so, and can tell you.
 
@@ -942,9 +1099,142 @@ fits several models is refused with the candidates. Nothing is guessed.
 - **A Helper in the background keeps running and reports back**, as
   background subagents do. That is one the session started without waiting,
   or one whose wait Claude Code moved to the background after two minutes.
-  Stop it from its row in the tile (Stop) or with `helper_stop`.
+  Stop it from its row in the tile (Stop) or with `control`.
 - **A Helper stops when the session that started it ends**, unless it was
-  started with `outlive`. `/clear` does not count as ending.
+  started with `keep`; a finished one it shared (`serve`) stops serving.
+  `/clear` does not count as ending.
+
+**On a remote host.** A session on a host with a tunnel uses the same
+tools, and its Helpers run on that host, in its own checkout:
+- When the tunnel comes up, the dispatcher gives the host its token (on
+  stdin, kept 0600 at `~/.claude/imperatorium/provider-token`),
+  registers `imperatorium mcp` in the host's Claude Code (user scope,
+  pointed at the tunnel) and installs the mod there (below). Nothing to set
+  up by hand.
+- The host's MCP server calls through the tunnel with that token. Only the
+  tool paths answer (`start`, `send`, `control`, `wait`, `sessions`,
+  `inspect`, `models`, recent events, spend, project changes); everything
+  else there is refused. A wrong or missing token is refused and logged.
+- The caller must be one of that host's own sessions: by the session id it
+  gives, or by its `claude` process among the MCP server's ancestors (a
+  background session's MCP server is not told its id). A session the
+  dispatcher has not polled yet counts once its SessionStart came through
+  that tunnel. A host cannot act as a session on this machine or another
+  host.
+- The Helper is `claude -p` on the host over ssh, in the caller's folder,
+  with the host's provider profile when the model needs one; a writing
+  Helper gets a worktree there. Attachments are read on the host. Stop and
+  Esc end it there (its pid is kept on the host while it runs), and its
+  cost is read from its transcript there.
+- `fork` and `last_plan` work as here (2026-12-09): the conversation is on
+  the host already, beside where the Helper runs, so `--resume
+  --fork-session` there finds it; it is read over ssh only for the cut (a
+  turn still running is left out) and the plan (the host's
+  `~/.claude/plans/<slug>.md`, else the plan in the conversation). A
+  resumed conversation gets a new slug, so `last_plan` also tries the plan
+  files its history names (here as well as on a host).
+- **Requests to a session on a host** (2026-12-09) go through the mod, as
+  here. `host-tools` puts the mod's files in
+  `~/.claude/imperatorium/mod/imperatorium` on the host, adds that folder
+  to `CLAUDE_CODE_PLUGIN_DIRS` in the host's `~/.claude/settings.json`
+  (backed up first), and writes the host's token and the tunnel's address
+  where the mod looks (`~/.local/state/imperatorium/mod-token`,
+  `mod-endpoint`). It skips a host whose Claude Code is older than the mod
+  needs, or one that runs a dispatcher of its own. Sessions load the mod
+  when they next start; until a session's mod beats, it takes no requests.
+  Its beats come through the tunnel with that token and are taken as
+  `host/sid`, so a host's mod speaks only for that host's sessions. Stop
+  (and `control` `stop_turn`, and cancelling a running request) reaches a
+  remote session through its mod, as do slash commands (`control`
+  `compact`, the window's commands) and the session reads; the mod's
+  permission check answers "ask" there (auto-approval is this machine's
+  policy).
+
+## Requests between sessions
+
+(2026-12-08, `docs/research-cross-session.md`.) A session can send a
+**request** - plain text - to any other session or Helper and get its
+reply: "ask the evaluator", "tell the ledger session to rebase onto main".
+
+- **The reply is exact.** It is the final message of the turn that request
+  started. The text carries a marker with the request's id; the target's
+  mod (0.6+) reports which turn started from it and the answer that turn
+  ended with. A turn of yours in between never lends its text. If the turn
+  cannot be told apart, the request ends `outcome_unknown` rather than
+  return the wrong reply. Only sessions with the mod take requests
+  (`sessions` says), on remote hosts too once their mod beats through the
+  tunnel; others are refused up front, never typed into a terminal.
+- **It arrives as from another session, never as you**, so a target in
+  auto mode does not take it as your consent.
+- **Every call returns a receipt**: state (`proposed`, `queued`, `running`,
+  `completed`, `completed_empty`, `interrupted`, `failed`, `rejected`,
+  `expired`, `cancelled`, `outcome_unknown`), caller, target, timestamps,
+  attachments' hashes. A `key` makes a retried call the same request. A
+  long reply comes back as its first 20,000 characters, the rest paged
+  with `inspect`. A reply nobody waited for is delivered into the asking
+  session once, framed as data.
+- **Never retargeted.** A request whose session ends or `/clear`s before it
+  answers expires (or, with `follow`, goes on to the cleared session's new
+  id).
+- **Who asks is read off the connection**, not taken from what the caller
+  says: the dispatcher reads the process that owns the request's TCP
+  connection (Windows) and walks up its parents to a session's or Helper's
+  claude process. A Bash command a session runs counts as that session.
+  Helper and Relay starts take their parent the same way.
+
+**Trust.** Settings > Helpers sets, for each kind of act on a session the
+caller did not start, `off`, `propose` (it waits for you in Fleet, as
+before) or `direct` (it runs at once and is logged):
+
+| Setting | Default | Covers |
+|---|---|---|
+| `cross_session.read` | direct | reading another session's conversation and replies |
+| `cross_session.message` | propose | sending it a request |
+| `cross_session.command` | propose | `/compact` |
+| `cross_session.stop_turn` | propose | stopping its turn |
+| `cross_session.stop_all` | propose | Stop All on it |
+| `cross_session.end` | propose | ending it |
+
+- **Overrides** per project (`cross_session.projects.<path>`) and per
+  session (`cross_session.targets.<key or name>`) in config.json.
+- **View > Accepts Requests** on a session lets requests reach it directly
+  whatever `message` says.
+- **A session's own Helpers are always direct.** On a shared Helper, its
+  owner may not cancel others' requests.
+- **Only the window grants trust.** `/api/settings` takes no change at
+  all from anything but the window, and `/api/prefs` no Accepts Requests
+  change. Nothing approves a permission request or answers a question for
+  another session: `/api/decide` refuses a session or Helper.
+
+**Guards** (Settings > Helpers, applied at once; config.json `cross_session.limits`). Raise them for an exceptionally deep or wide pipeline:
+- a chain of requests at most 4 deep (`depth`);
+- 8 open under one root request (`per_root`);
+- 10 waiting for one target (`per_target`);
+- 60 minutes to be delivered (`queue_minutes`).
+
+A wait that would wait on itself (A waits on B, which waits on A) is refused
+at once: send without waiting instead.
+
+**Shared evaluators.** Start a Helper with `name`, `serve`, `keep` and
+`fresh`:
+
+```
+start {model: "gpt-6.2 sol", name: "evaluator", fresh: true, keep: true, brief: "You review diffs ... VERDICT: ..."}
+```
+
+Any session then sends `send {to: "evaluator", text, attach: ["diff:main"]}`.
+
+- **With `fresh`**, each request runs as a print-mode fork of the evaluator's
+  primed brief: requests do not see each other and run in parallel, and the
+  primed session is never changed. Forks isolate history, not files, so a
+  fresh evaluator answers from its brief and attachments (`access: none`)
+  unless started with `access: "read"`; it never writes.
+- **Without `fresh`**, requests queue and the Helper keeps one conversation.
+- **Cost, measured 2026-12-08 on Haiku:** a fork read about 20,900 cached
+  tokens and re-wrote about 5,400; a fresh session with the brief plus the
+  request read about 20,400. Claude Code's own system prompt dominates the
+  cache either way. So `fresh` is for isolation and parallelism, not
+  savings, unless the priming turn is large.
 
 **Stop All.** The View menu's Stop All… (or shift+click on Stop) stops
 everything a session has going:
@@ -1031,7 +1321,7 @@ on a model remembering the next step:
   for Helpers), the rounds, and where the work goes. It has Start Relay,
   Send as a message instead, and Cancel. With no "using …", the session's
   own model builds.
-- **From a session**, with the `relay_start` tool of `imperatorium mcp`.
+- **From a session**, with the `relay` tool of `imperatorium mcp`.
   The session gets the outcome in its chat when the Relay ends.
 - **From the command line:**
 
@@ -1045,7 +1335,7 @@ on a model remembering the next step:
 **A plan first.** "plan it with gpt-6.2 sol, then add CSV export using opus
 and then review with gemini" adds a planning step. A read-only Helper on the
 planning model reads the code and writes the plan, and the implementer gets
-the plan attached to its brief. `--plan`, `plan` in `relay_start` and a
+the plan attached to its brief. `--plan`, `plan` in the `relay` tool and a
 recipe's `plan` do the same.
 
 **Several reviewers.** "then review with gpt-6.2 sol and gemini 4 neon" (at
@@ -1064,7 +1354,7 @@ path, and a worktree takes its project's check.
 ```
 
 "add CSV export with recipe gpt-review" uses one, as do `--recipe gpt-review`
-and `recipe` in `relay_start`.
+and `recipe` in the `relay` tool.
 
 **Free wording.** A message the fixed phrases miss but that names a review
 and two model families ("get kimi to build the export and have gpt look it
@@ -1084,6 +1374,11 @@ Each Relay is kept in `relays/<id>/` beside the state: `relay.json`, each
 review and each check's output. The HTTP API is `POST /api/relay`,
 `/api/relay/plan` and `/api/relay/stop`, and `GET /api/relay?id=` and
 `/api/relays`.
+
+A check runs unprompted, as you, in the Relay's worktree. The window and
+`imperatorium relay start --check` name any; a session or Helper (the MCP
+`relay` tool) only one `config.json` already lists, in `relay.checks` or a
+recipe's `check` - leaving it out uses the project's own.
 
 ## How dispatch actually works
 
@@ -1309,6 +1604,7 @@ rust/imperatorium/          the `imperatorium` binary: every command below
   src/activity.rs           tool-call timelines, "doing" lines, failure tallies
   src/history.rs            searching past sessions; resume and fork
   src/usage.rs              statusline readings, rate-limit pace, thresholds
+  src/unseen.rs             usage from outside Imperatorium's view (a window rising faster than what it sees)
   src/costs.rs              estimated cost history from transcripts, at list prices
   src/prs.rs                the PR for a session's branch, off the request path
   src/notify.rs             ntfy pushes and spoken alerts (both off by default)
@@ -1387,11 +1683,24 @@ repeat:
 Two more things make a remote session reachable, and neither needs a daemon on
 the host or an open port on either machine:
 
-- **Hooks, through a reverse tunnel.** The dispatcher holds `ssh -N -R` open
+- **Hooks, through a reverse tunnel.** The dispatcher holds `ssh -R` open
   to each tunnelled host, so `127.0.0.1:8792` on the host leads back here and
   the host's hooks run the same `imperatorium hook`. That is what delivers
   attention (permission prompts, failed turns) and, above all, the session's
   inbox token, which Claude Code hands to hooks and nowhere else.
+- **A tunnel is up only once it is checked** (2026-12-09). An ssh session
+  whose client died (the dispatcher restarted, this machine rebooted) can
+  keep `127.0.0.1:8792` on the host, so the new tunnel gets nothing (or only
+  `::1`) and the host's hooks and tools reach nothing. A few seconds after
+  each connect the host is asked for `127.0.0.1:8792/tunnel` (the binary's
+  `tunnel-check`, else curl); only this dispatcher's own random id there
+  counts as up. The tunnel's remote command records its sshd session's pid
+  and start time in `~/.claude/imperatorium/tunnels/8792.<pid>`; when the
+  port takes connections but never answers, the recorded sessions other
+  than the current one are ended (only an sshd with the same start time)
+  and the tunnel reconnects at once. A port held by something that answers
+  is left alone and named. Either way the window's Host Line says the
+  host's sessions cannot reach this machine, with the reason.
 - **Injection, over SSH.** A prompt for a remote session is piped over SSH to
   `imperatorium inbox-send` on the host, which connects to the session's Unix
   socket. The token travels on stdin, never on a command line the host's `ps`
@@ -1399,8 +1708,9 @@ the host or an open port on either machine:
 
 The tunnel does **not** land on the dispatcher's own port. It lands on a
 hook-only listener, one local port per host (8793 upward), which answers
-`/hook` and nothing else - otherwise every process on that host could call
-`/api/dispatch` into the sessions on this machine. The host an event came from
+`/hook`, the provider key, and the Helper tool paths for a caller holding
+that host's token, and nothing else - otherwise every process on that host
+could call `/api/dispatch` into the sessions on this machine. The host an event came from
 is known from which listener it arrived at, never from the payload, and its
 records are stored under host-qualified keys, so a host can describe only its
 own sessions. The tunnel's `ssh` is bound to the dispatcher so killing the

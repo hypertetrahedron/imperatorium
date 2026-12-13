@@ -18,9 +18,20 @@ fn s<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     m.get(k).and_then(Value::as_str).filter(|v| !v.is_empty())
 }
 
+/// `relays/<id>/relay.json` (records.rs): the newest hundred are read.
+const RELAY_RECORDS: super::records::Folder = super::records::Folder {
+    what: "Relay", nested: Some("relay.json"), valid_id: rl::valid_id, is_final: rl::is_final,
+    order: "started_at", keep: 100, reopens: false,
+};
+
 impl Shared {
     fn relays_dir(&self) -> PathBuf {
         self.state_dir().join("relays")
+    }
+
+    /// Every Relay's record, for the Task Map.
+    pub(super) fn relay_book_snapshot(&self) -> Vec<Map<String, Value>> {
+        self.relay_book().values().cloned().collect()
     }
 
     /// The Relays, read from disk the first time: one that was running when
@@ -28,19 +39,11 @@ impl Shared {
     fn relay_book(&self) -> std::sync::MutexGuard<'_, indexmap::IndexMap<String, Map<String, Value>>> {
         let mut book = self.helpers.relays.lk();
         if book.is_empty() && !self.helpers.relays_loaded.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            let mut found: Vec<Map<String, Value>> = std::fs::read_dir(self.relays_dir()).into_iter().flatten().flatten()
-                .filter_map(|e| std::fs::read_to_string(e.path().join("relay.json")).ok())
-                .filter_map(|t| serde_json::from_str::<Value>(&t).ok().and_then(|v| v.as_object().cloned()))
-                .filter(|m| s(m, "id").is_some_and(rl::valid_id))
-                .collect();
-            found.sort_by(|a, b| {
-                let at = |m: &Map<String, Value>| m.get("started_at").and_then(Value::as_f64).unwrap_or(0.0);
-                at(a).total_cmp(&at(b))
-            });
-            for mut m in found.into_iter().rev().take(100).rev() {
+            for mut m in RELAY_RECORDS.load(&self.relays_dir()) {
                 if !rl::is_final(s(&m, "state").unwrap_or("")) {
                     m.insert("state".into(), json!("failed"));
                     m.insert("error".into(), json!("the dispatcher restarted while it ran"));
+                    m.insert("ended_at".into(), json!(Self::now()));
                     self.save_relay(&m);
                 }
                 let id = s(&m, "id").unwrap_or_default().to_string();
@@ -51,13 +54,7 @@ impl Shared {
     }
 
     fn save_relay(&self, r: &Map<String, Value>) {
-        let Some(id) = s(r, "id").filter(|i| rl::valid_id(i)) else { return };
-        let dir = self.relays_dir().join(id);
-        if std::fs::create_dir_all(&dir).is_ok() {
-            if let Ok(t) = serde_json::to_string_pretty(&Value::Object(r.clone())) {
-                let _ = crate::paths::write_atomic(&dir.join("relay.json"), t.as_bytes());
-            }
-        }
+        self.written.write(&RELAY_RECORDS, &self.relays_dir(), r);
     }
 
     fn relay_update(&self, id: &str, change: Value) -> Option<Map<String, Value>> {
@@ -77,15 +74,29 @@ impl Shared {
     /// A model named in words, for one end of a Relay.
     fn relay_model(&self, asked: &str, provider: Option<&str>) -> Result<Candidate, String> {
         let all = self.helper_candidates();
-        match hp::resolve(asked, provider, &all) {
+        match self.model_named(asked, provider, &all) {
             Resolved::One(c) => Ok(c),
             Resolved::Many(m) => Err(hp::ambiguity(asked, &m)),
-            Resolved::None => Err(format!("no model called {asked:?}")),
+            Resolved::None => {
+                let near = hp::nearest(asked, &all);
+                Err(if near.is_empty() { format!("no model called {asked:?}") }
+                    else { format!("no model called {asked:?}. Nearest: {}", near.join("; ")) })
+            }
         }
     }
 
     /// A recipe from config.json `relay.recipes`: {implement?, review
     /// (one model or a list), rounds?, check?}.
+    /// Whether `cmd` is a check config.json already names: a project's in
+    /// relay.checks, or a recipe's.
+    pub(super) fn relay_check_configured(&self, cmd: &str) -> bool {
+        let cfg = self.config();
+        let checks = get(&cfg, "relay.checks").and_then(Value::as_object);
+        let recipes = get(&cfg, "relay.recipes").and_then(Value::as_object);
+        checks.into_iter().flatten().any(|(_, v)| v.as_str().map(str::trim) == Some(cmd))
+            || recipes.into_iter().flatten().any(|(_, r)| r.get("check").and_then(Value::as_str).map(str::trim) == Some(cmd))
+    }
+
     fn relay_recipe(&self, name: &str) -> Result<Map<String, Value>, String> {
         let cfg = self.config();
         let recipes = get(&cfg, "relay.recipes").and_then(Value::as_object);
@@ -275,7 +286,12 @@ impl Shared {
             .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))));
         let check = text("check").or(from_recipe("check"));
         let review = &reviewers[0];
-        let id = rl::new_id();
+        let id = loop {
+            let id = rl::new_id();
+            if !self.relay_book().contains_key(&id) && !self.relays_dir().join(&id).exists() {
+                break id;
+            }
+        };
         let mut rec = Map::new();
         for (k, v) in [
             ("id", json!(id)), ("state", json!("running")), ("task", json!(task)), ("rounds", json!(rounds)), ("round", json!(0)),
@@ -309,7 +325,7 @@ impl Shared {
         };
         let rid = id.clone();
         let spawned = std::thread::Builder::new().name(format!("relay-{id}")).spawn(move || {
-            let Some(store) = me.store.as_ref() else { return };
+            let store = &me.store;
             let end = me.relay_run(store, &rid);
             me.relay_finish(store, &rid, end);
         });
@@ -461,7 +477,7 @@ impl Shared {
         // The commit the work started from - not the branch's name, which
         // may move on while the Relay runs.
         let start_ref = s(&h, "start").unwrap_or("HEAD").to_string();
-        let start = crate::changes::git(&worktree, &["merge-base", "HEAD", &start_ref], false)
+        let start = crate::git::git(&worktree, &["merge-base", "HEAD", &start_ref], false)
             .map(|t| t.trim().to_string())
             .ok()
             .filter(|t| t.len() >= 7 && t.chars().all(|c| c.is_ascii_hexdigit()))

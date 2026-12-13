@@ -11,9 +11,10 @@ use serde_json::{json, Map, Value};
 
 use crate::activity::splitlines;
 use crate::changes::{
-    branch_exists, git, is_agent_worktree, norm, parse_status, parse_worktrees,
+    branch_exists, is_agent_worktree, norm, parse_status, parse_worktrees,
     recorded_bases, same_dir, MAX_DIFF,
 };
+use crate::git::git;
 use crate::pyish::{strip, take};
 
 /// Files listed for one line of work; past this the list says it is cut.

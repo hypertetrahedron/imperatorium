@@ -218,6 +218,17 @@ impl Notifier {
         text
     }
 
+    /// Usage from outside Imperatorium's view (unseen.rs): at once.
+    pub fn unseen(&self, channels: &Channels, text: &str) {
+        if let Some((_, cfg, true)) = channel(channels, "ntfy") {
+            self.push(cfg, text, "Imperatorium: usage elsewhere", &["warning"]);
+        }
+        if let Some((_, cfg, true)) = channel(channels, "speak") {
+            let short = text.split(';').next().unwrap_or(text);
+            self.say(cfg, &format!("{short}, from something Imperatorium does not see").replace('%', " percent"));
+        }
+    }
+
     /// A watch came true (fleet.rs): at once, on every channel that is on.
     pub fn watch(&self, channels: &Channels, text: &str) {
         if let Some((_, cfg, true)) = channel(channels, "ntfy") {

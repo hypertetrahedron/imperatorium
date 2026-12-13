@@ -84,15 +84,7 @@ impl Shared {
     /// (Python prefers the tool hooks' record when it has one; the shadow
     /// gets no hooks, so it always reads the conversation.)
     pub(super) fn api_activity(&self, session: &str) -> Value {
-        let hit = |rows: &[Row]| {
-            rows.iter()
-                .find(|r| {
-                    r.get("sessionId").and_then(Value::as_str) == Some(session)
-                        || r.get("key").and_then(Value::as_str) == Some(session)
-                })
-                .cloned()
-        };
-        let row = hit(&self.sessions(15.0)).or_else(|| hit(&self.sessions(2.0)));
+        let row = self.lookup_row(session);
         let sid = row
             .as_ref()
             .and_then(|r| r.get("sessionId").and_then(Value::as_str))
@@ -128,15 +120,7 @@ impl Shared {
     /// Control.session_status: what the transcript and process tree add to
     /// the row - background work, prompt cache, tokens, spend.
     pub(super) fn api_session_status(&self, session: &str) -> Value {
-        let hit = |rows: &[Row]| {
-            rows.iter()
-                .find(|r| {
-                    r.get("sessionId").and_then(Value::as_str) == Some(session)
-                        || r.get("key").and_then(Value::as_str) == Some(session)
-                })
-                .cloned()
-        };
-        let Some(row) = hit(&self.sessions(15.0)).or_else(|| hit(&self.sessions(2.0))) else {
+        let Some(row) = self.lookup_row(session) else {
             return json!({"ok": false, "error": "no such session"});
         };
         if truthy(row.get("remote")) {
@@ -190,15 +174,7 @@ impl Shared {
     /// is waiting on has printed, and what each subagent has said and done.
     /// Empty once the session's process has gone.
     pub(super) fn api_awaited(&self, session: &str) -> Value {
-        let hit = |rows: &[Row]| {
-            rows.iter()
-                .find(|r| {
-                    r.get("sessionId").and_then(Value::as_str) == Some(session)
-                        || r.get("key").and_then(Value::as_str) == Some(session)
-                })
-                .cloned()
-        };
-        let Some(row) = hit(&self.sessions(15.0)).or_else(|| hit(&self.sessions(2.0))) else {
+        let Some(row) = self.lookup_row(session) else {
             return json!({"ok": false, "error": "no such session"});
         };
         let now = Self::now();
@@ -287,11 +263,21 @@ impl Shared {
     /// Control._known_project: a path the catalogue or a live session
     /// vouches for, never one taken on trust from the request.
     pub(super) fn known_project(&self, path: &str) -> bool {
+        self.known_project_or_inside(path, false)
+    }
+
+    /// [`known_project`](Self::known_project), or with `inside` a folder
+    /// within one (a worktree under its `.claude/worktrees`, a subfolder).
+    pub(super) fn known_project_or_inside(&self, path: &str, inside: bool) -> bool {
         if path.is_empty() {
             return false;
         }
         let Some(want) = paths::abs_normcase(path) else {
             return false;
+        };
+        let under = |root: &str| {
+            let root = root.trim_end_matches(['\\', '/']);
+            want.len() > root.len() && want.starts_with(root) && want[root.len()..].starts_with(['\\', '/'])
         };
         let mut known: Vec<String> = self
             .catalogue()
@@ -305,8 +291,8 @@ impl Shared {
                 .filter(|r| !truthy(r.get("remote")))
                 .filter_map(|r| r.get("cwd").and_then(Value::as_str).map(str::to_string)),
         );
-        known
-            .iter()
-            .any(|k| !k.is_empty() && paths::abs_normcase(k).as_deref() == Some(want.as_str()))
+        known.iter().filter(|k| !k.is_empty()).filter_map(|k| paths::abs_normcase(k)).any(|k| {
+            k == want || (inside && under(&k))
+        })
     }
 }

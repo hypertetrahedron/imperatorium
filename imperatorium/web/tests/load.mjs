@@ -1,9 +1,10 @@
 // Loads the window's JavaScript for the tests in this folder.
 //
 // The window is plain files in imperatorium/web/. A page is assembled from
-// them the way the dispatcher does it (shared.js + app.js for the window,
-// shared.js + matrix.js for the chat matrix, shared.js + settings.js for
-// Settings), and a test takes the piece it wants out of that text by two
+// them the way the dispatcher does it (shared.js + the window's pieces (WINDOW_FILES) for the window,
+// shared.js + matrix.js + matrixpage.js for the popped-out chat matrix,
+// shared.js + clock.js + taskmap.js + mappage.js for the popped-out Map,
+// shared.js + settings.js for Settings), and a test takes the piece it wants out of that text by two
 // markers - so it runs the shipped code rather than a copy that could drift.
 // Every marker the tests use is named in a test file, never here: when a
 // marker moves, the test that names it fails with "marker not found".
@@ -26,9 +27,18 @@ const web = (name) => readFileSync(join(WEB, name), "utf8");
 
 export const CSS = web("app.css");
 export const SHARED = web("shared.js");
-export const SCRIPT = SHARED + web("app.js");
+// The window's script is cut into pieces along its section banners; the page loads
+// them in this order and they share one global scope, so this is their concatenation.
+export const WINDOW_FILES = ["tiles", "clock", "chat", "status", "timeline", "tasks", "attention", "stream", "panels", "decide", "tabs", "compose", "history", "slash", "send", "fleet", "boot"].map((n) => `${n}.js`);
+export const SCRIPT = SHARED + WINDOW_FILES.map(web).join("");
+export const TASKMAP = web("taskmap.js");
+export const TASKMAP_CSS = web("taskmap.css");
 export const MATRIX_CSS = web("matrix.css");
-export const MATRIX_SCRIPT = SHARED + web("matrix.js");
+export const MATRIX_JS = web("matrix.js");
+export const MATRIX_SCRIPT = SHARED + MATRIX_JS + web("matrixpage.js");
+// What shows the Chat Matrix and the Map where the chat goes, and pops them out.
+export const VIEWS = web("views.js");
+export const MAP_SCRIPT = SHARED + web("clock.js") + TASKMAP + web("mappage.js");
 export const SETTINGS_CSS = web("settings.css");
 export const SETTINGS_SCRIPT = SHARED + web("settings.js");
 
@@ -38,8 +48,9 @@ const page = (name, styles, scripts) =>
   web(name + ".html")
     .replace("{{STYLES}}", () => "<style>" + styles.join("") + "</style>")
     .replace("{{SCRIPTS}}", () => "<script>" + scripts.join("") + "</script>");
-export const renderShell = () => page("shell", [CSS], [SCRIPT]);
+export const renderShell = () => page("shell", [CSS, TASKMAP_CSS, MATRIX_CSS], [SCRIPT, TASKMAP, MATRIX_JS, VIEWS]);
 export const renderMatrix = () => page("matrix", [CSS, MATRIX_CSS], [MATRIX_SCRIPT]);
+export const renderMap = () => page("map", [CSS, TASKMAP_CSS], [MAP_SCRIPT]);
 export const renderSettings = () => page("settings", [CSS, SETTINGS_CSS], [SETTINGS_SCRIPT]);
 
 // -- cutting a script up ------------------------------------------------------
@@ -156,6 +167,6 @@ export const render = (text) =>
 
 // -- the chat matrix --------------------------------------------------------------
 /** The matrix's layout and tile code (from "// Tiles are 1 wide" to
- * `let data =`, after shared.js) with `tail` run after it; the JSON it writes. */
+ * `const matrixHost =`, after shared.js) with `tail` run after it; the JSON it writes. */
 export const matrixJs = (tail) =>
-  evalJson(SHARED + between(MATRIX_SCRIPT, "// Tiles are 1 wide", "let data =") + tail);
+  evalJson(SHARED + between(MATRIX_SCRIPT, "// Tiles are 1 wide", "const matrixHost =") + tail);

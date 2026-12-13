@@ -35,7 +35,7 @@ fn main() {
         }
         rest.push(a.clone());
     }
-    let tunnel = rest.iter().any(|a| a == "-N");
+    let tunnel = args.iter().any(|a| a == "-R") || rest.iter().any(|a| a == "-N");
     rest.retain(|a| a != "-N");
     let host = rest.first().cloned().unwrap_or_default();
     let cmd = rest[1.min(rest.len())..].join(" ");

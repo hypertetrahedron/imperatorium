@@ -55,7 +55,17 @@ pub struct Live {
     /// (or as its transcript last said). Kept past SessionEnd: a session
     /// restarted by id - a resume, a switch - is the same conversation.
     modes: Mutex<HashMap<String, Seen>>,
+    /// A /clear half seen, by the Claude Code process it happened in
+    /// (`claude_pid`): the old id's SessionEnd or the new id's SessionStart,
+    /// whichever came first, and when. The other half carries the old id's
+    /// model and mode over (2026-12-08).
+    clears: Mutex<HashMap<String, (String, bool, f64)>>,
+    /// Each /clear paired: old id -> new id (a request may follow it).
+    cleared: Mutex<HashMap<String, String>>,
 }
+
+/// How long the two halves of a /clear may be apart.
+const CLEAR_PAIR_SECS: f64 = 60.0;
 
 /// What a session's hooks said of how it runs.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -66,6 +76,9 @@ pub struct Seen {
     pub before: Option<String>,
     /// Its effort level, from the hooks that carry one.
     pub effort: Option<String>,
+    /// The model it started on, before any reply says (2026-12-08): what a
+    /// start asked for, SessionStart's `model`, or a /clear's old session's.
+    pub model: Option<String>,
 }
 
 impl Seen {
@@ -87,7 +100,13 @@ impl Live {
         }
         let mode = payload.get("permission_mode").and_then(Value::as_str).filter(|m| !m.is_empty());
         let effort = payload.get("effort").and_then(|e| e.get("level")).and_then(Value::as_str).filter(|e| !e.is_empty());
-        if mode.is_none() && effort.is_none() {
+        // Only SessionStart's `model` is the session's own.
+        let model = payload
+            .get("model")
+            .filter(|_| payload.get("hook_event_name").and_then(Value::as_str) == Some("SessionStart"))
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty());
+        if mode.is_none() && effort.is_none() && model.is_none() {
             return;
         }
         let mut all = self.modes.lk();
@@ -98,6 +117,87 @@ impl Live {
         if let Some(e) = effort {
             seen.effort = Some(e.to_string());
         }
+        if let Some(m) = model {
+            seen.model = Some(m.to_string());
+        }
+    }
+
+    /// What a start asked for, noted before the session reports in: its
+    /// mode and model (none for "default", which only Claude Code knows).
+    pub fn note_start(&self, key: &str, mode: Option<&str>, model: Option<&str>) {
+        let mode = mode.filter(|m| !m.is_empty());
+        let model = model.filter(|m| !m.is_empty() && *m != "default");
+        if mode.is_none() && model.is_none() {
+            return;
+        }
+        let mut all = self.modes.lk();
+        let seen = all.entry(key.to_string()).or_default();
+        if let Some(m) = mode {
+            seen.set_mode(m);
+        }
+        if let Some(m) = model {
+            seen.model = Some(m.to_string());
+        }
+    }
+
+    /// The model a session was last seen on (its usage report's), kept
+    /// past its end so a /clear can carry it over.
+    pub fn note_model(&self, key: &str, model: &str) {
+        if !model.is_empty() {
+            self.modes.lk().entry(key.to_string()).or_default().model = Some(model.to_string());
+        }
+    }
+
+    /// One half of a /clear in Claude Code process `pid`: `ended` for the
+    /// old id's SessionEnd, else the new id's SessionStart. When the other
+    /// half is already here, the new id takes what the old one had and it
+    /// has not said itself. True when it carried something over.
+    pub fn clear_half(&self, pid: &str, key: &str, ended: bool, now: f64) -> bool {
+        if pid.is_empty() || key.is_empty() {
+            return false;
+        }
+        let other = {
+            let mut clears = self.clears.lk();
+            clears.retain(|_, (_, _, at)| now - *at <= CLEAR_PAIR_SECS);
+            match clears.remove(pid) {
+                Some((k, was_end, _)) if was_end != ended && k != key => Some(k),
+                _ => {
+                    clears.insert(pid.to_string(), (key.to_string(), ended, now));
+                    None
+                }
+            }
+        };
+        let Some(other) = other else { return false };
+        let (old, new) = if ended { (key.to_string(), other) } else { (other, key.to_string()) };
+        {
+            let mut c = self.cleared.lk();
+            if c.len() > 500 {
+                c.clear();
+            }
+            c.insert(old.clone(), new.clone());
+        }
+        let mut all = self.modes.lk();
+        let Some(from) = all.get(&old).cloned() else { return false };
+        let to = all.entry(new).or_default();
+        let mut carried = false;
+        if to.mode.is_none() && from.mode.is_some() {
+            to.mode = from.mode;
+            carried = true;
+        }
+        if to.effort.is_none() && from.effort.is_some() {
+            to.effort = from.effort;
+            carried = true;
+        }
+        if to.model.is_none() && from.model.is_some() {
+            to.model = from.model;
+            carried = true;
+        }
+        carried
+    }
+
+    /// The id a /clear of `old` went on under, once both halves were seen.
+    pub fn cleared_into(&self, old: &str) -> Option<String> {
+        self.cleared.lk().get(old).cloned()
     }
 
     /// What is known of `key`'s mode; `read` (its transcript) fills it in
@@ -271,7 +371,7 @@ mod features_tests {
         live.note_mode("k", &obj(json!({"hook_event_name": "PreToolUse", "permission_mode": "bypassPermissions"})));
         let never = || panic!("the hooks have said");
         assert_eq!(live.seen_or("k", never), Seen {mode: Some("bypassPermissions".into()), before: None,
-                                                   effort: Some("high".into())});
+                                                   effort: Some("high".into()), model: None});
         live.note_mode("k", &obj(json!({"permission_mode": "acceptEdits"})));
         live.forget("k");
         let s = live.seen_or("k", never);
@@ -280,6 +380,53 @@ mod features_tests {
         let t = Seen {mode: Some("plan".into()), ..Default::default()};
         assert_eq!(live.seen_or("other", || t.clone()), t);
         assert_eq!(live.seen_or("other", never), t);
+    }
+
+    #[test]
+    fn a_start_notes_what_it_asked_for_and_session_start_its_model() {
+        let live = Live::default();
+        let never = || panic!("noted at the start");
+        live.note_start("k", Some("acceptEdits"), Some("default"));
+        let s = live.seen_or("k", never);
+        assert_eq!((s.mode.as_deref(), s.model.as_deref()), (Some("acceptEdits"), None));
+        live.note_start("k", None, Some("claude-sonnet-5-5"));
+        assert_eq!(live.seen_or("k", never).model.as_deref(), Some("claude-sonnet-5-5"));
+        // SessionStart's model is the session's; another hook's is not.
+        live.note_mode("j", &obj(json!({"hook_event_name": "Stop", "model": "x"})));
+        assert!(live.modes.lk().get("j").is_none());
+        live.note_mode("j", &obj(json!({"hook_event_name": "SessionStart", "model": "claude-opus-5-5"})));
+        assert_eq!(live.seen_or("j", never).model.as_deref(), Some("claude-opus-5-5"));
+    }
+
+    #[test]
+    fn a_clear_carries_the_old_ids_model_and_mode_whichever_half_comes_first() {
+        let never = || panic!("carried");
+        for end_first in [true, false] {
+            let live = Live::default();
+            live.note_mode("old", &obj(json!({"hook_event_name": "Stop", "permission_mode": "bypassPermissions",
+                                              "effort": {"level": "high"}})));
+            live.note_model("old", "claude-opus-5-5");
+            if end_first {
+                assert!(!live.clear_half("77", "old", true, 100.0));
+                assert!(live.clear_half("77", "new", false, 101.0));
+            } else {
+                assert!(!live.clear_half("77", "new", false, 100.0));
+                assert!(live.clear_half("77", "old", true, 101.0));
+            }
+            let s = live.seen_or("new", never);
+            assert_eq!((s.mode.as_deref(), s.effort.as_deref(), s.model.as_deref()),
+                       (Some("bypassPermissions"), Some("high"), Some("claude-opus-5-5")));
+        }
+        // What the new id said itself wins; another process, or too late, is no pair.
+        let live = Live::default();
+        live.note_mode("old", &obj(json!({"permission_mode": "plan"})));
+        live.note_mode("new", &obj(json!({"permission_mode": "default"})));
+        live.clear_half("1", "old", true, 0.0);
+        live.clear_half("1", "new", false, 1.0);
+        assert_eq!(live.seen_or("new", never).mode.as_deref(), Some("default"));
+        live.clear_half("2", "old", true, 0.0);
+        assert!(!live.clear_half("3", "new2", false, 1.0));
+        assert!(!live.clear_half("2", "new3", false, 1.0 + CLEAR_PAIR_SECS + 1.0));
     }
 
     #[test]

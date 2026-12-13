@@ -49,7 +49,7 @@ describe("PreviewBuild", () => {
     assertNotIn("d.channel", SETTINGS_SCRIPT);
     // the preview's notes wrap like the release's, not widening the pane
     assertIn("#set #updnotes,#set #prevnotes{white-space:pre-wrap;", SETTINGS_CSS);
-    // app.js's badge reads the release answer, not d.preview.
+    // the window script's badge reads the release answer, not d.preview.
     assertIn("d.check && d.newer && !d.applying", SCRIPT);
     assertNotIn("preview", between(SCRIPT, "async function showUpdate(", "showUpdate();"));
   });

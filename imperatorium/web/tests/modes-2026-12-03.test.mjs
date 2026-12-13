@@ -76,7 +76,7 @@ describe("ModePicker", () => {
   it("is a picker of its own, reached from the status line and /permissions, that restarts in the mode", () => {
     assertIn('} else if (what === "mode"){', SCRIPT);
     assertIn('if (what === "mode") return confirmMode(s, b.dataset.slval);', SCRIPT);
-    assertIn('cell("mode", chip ? {html: chip} : mode, "permission mode - click to change it", UNATTENDED[mode] ? "warn" : "", "mode");', SCRIPT);
+    assertIn('cell("mode", chip ? {html: chip} : mode || "not reported yet", "permission mode - click to change it",', SCRIPT);
     assertIn('if (a && a.dataset.stact === "mode" && current()) return openPicker(current(), "mode");', SCRIPT);
     assertIn('if (b) b.onclick = () => openPicker(s, "mode");', SCRIPT);
     assertIn('post("/api/session/switch", {session_id: key(s), permission_mode: mode}', SCRIPT);
@@ -89,7 +89,7 @@ describe("ModePicker", () => {
     assertNotIn("modeBadge", SCRIPT);
     assertNotIn(".hb.mode", CSS);
     assertNotIn(".hmode", CSS);
-    assertIn("if (mode) sum.push(chip || esc(modeWord(mode)));", SCRIPT);
+    assertIn("sum.push(mode ? chip || esc(modeWord(mode)) :", SCRIPT);
     assertIn("#status .mchip{", CSS);
     assertIn('const mode = o.permission_mode !== undefined ? o.permission_mode : kind === "new" ? rememberedMode() : undefined;', SCRIPT);
     assertIn("say(spawnOutcome(r) + (changed ? \" - \" + changed : \"\"), k);", SCRIPT);

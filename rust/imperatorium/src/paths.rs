@@ -40,6 +40,18 @@ pub fn projects_dir() -> PathBuf {
 /// refuses while a reader has the target open); the temporary file is
 /// removed on any failure and the last error is returned.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_as(path, bytes, false)
+}
+
+/// `write_atomic` for a secret (a token, a key): the new file is made
+/// readable by its owner only (0600) before anything is written to it, and
+/// replaces the old one whole - never truncated in place, where a reader
+/// could see it half written. On Windows the folder's permissions apply.
+pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_as(path, bytes, true)
+}
+
+fn write_atomic_as(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let dir = path
@@ -52,7 +64,19 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    if let Err(e) = std::fs::write(&tmp, bytes) {
+    let written = {
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        if private {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = private;
+        o.open(&tmp).and_then(|mut f| io::Write::write_all(&mut f, bytes))
+    };
+    if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
@@ -66,6 +90,43 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let _ = std::fs::remove_file(&tmp);
     Err(last.expect("five failed renames"))
+}
+
+/// Append one line to a log beside the state (decisions.jsonl,
+/// actions.jsonl), first moving a log past `max_bytes` to `<name>.1` (the
+/// one before is dropped): the logs are kept to two files at most.
+pub fn append_line_capped(path: &Path, line: &str, max_bytes: u64) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > max_bytes) {
+        let mut rotated = path.as_os_str().to_owned();
+        rotated.push(".1");
+        let _ = std::fs::rename(path, Path::new(&rotated));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = io::Write::write_all(&mut f, format!("{line}\n").as_bytes());
+    }
+}
+
+/// How large decisions.jsonl and actions.jsonl grow before they are rotated.
+pub const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+/// `n` random bytes as lowercase hex: the one source of random ids.
+pub fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    getrandom::getrandom(&mut b).expect("random bytes");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A random (version 4) UUID, as `str(uuid.uuid4())` writes it.
+pub fn uuid4() -> String {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).expect("random bytes");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
 fn home_dir() -> PathBuf {
@@ -493,6 +554,117 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// What an ISO timestamp with no offset means.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Naive {
+    /// Read it as UTC.
+    Utc,
+    /// Read it as this machine's local time (Python's naive `.timestamp()`).
+    Local,
+    /// It is not a time we can place: `None`.
+    Reject,
+}
+
+/// `datetime.fromisoformat(s).timestamp()`: epoch seconds, or None. "Z" is
+/// +00:00; a missing offset follows `naive`; month, day and clock ranges
+/// are checked; fractional digits past the sixth are dropped (as Python
+/// does), so any length of fraction is read.
+pub fn iso_seconds(iso: &str, naive: Naive) -> Option<f64> {
+    if iso.is_empty() {
+        return None;
+    }
+    let s = iso.replace('Z', "+00:00");
+    let b = s.as_bytes();
+    let digits = |from: usize, n: usize| -> Option<u32> {
+        let part = s.get(from..from + n)?;
+        part.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| part.parse().ok())?
+    };
+    let (y, mo, d) = (digits(0, 4)?, digits(5, 2)?, digits(8, 2)?);
+    if b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') {
+        return None;
+    }
+    let (mut h, mut mi, mut sec, mut micro) = (0u32, 0u32, 0u32, 0u32);
+    let mut i = 10;
+    let mut offset: Option<i64> = None;
+    if i < b.len() {
+        // One separator character, then the time.
+        i += 1;
+        h = digits(i, 2)?;
+        i += 2;
+        if b.get(i) == Some(&b':') {
+            mi = digits(i + 1, 2)?;
+            i += 3;
+            if b.get(i) == Some(&b':') {
+                sec = digits(i + 1, 2)?;
+                i += 3;
+                if matches!(b.get(i), Some(b'.') | Some(b',')) {
+                    let start = i + 1;
+                    let mut end = start;
+                    while end < b.len() && b[end].is_ascii_digit() {
+                        end += 1;
+                    }
+                    if end == start {
+                        return None;
+                    }
+                    let frac = &s[start..end.min(start + 6)];
+                    micro = format!("{frac:0<6}").parse().ok()?;
+                    i = end;
+                }
+            }
+        }
+        if i < b.len() {
+            let sign = match b[i] {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
+            let rest = &s[i + 1..];
+            let parts: Vec<&str> = if rest.contains(':') {
+                rest.split(':').collect()
+            } else {
+                rest.as_bytes()
+                    .chunks(2)
+                    .map(|c| std::str::from_utf8(c).unwrap_or("x"))
+                    .collect()
+            };
+            if parts.is_empty()
+                || parts.len() > 3
+                || parts
+                    .iter()
+                    .any(|p| p.len() != 2 || !p.bytes().all(|c| c.is_ascii_digit()))
+            {
+                return None;
+            }
+            let n: Vec<i64> = parts.iter().map(|p| p.parse().unwrap_or(0)).collect();
+            if n[0] > 23 || n.get(1).is_some_and(|m| *m > 59) || n.get(2).is_some_and(|x| *x > 59) {
+                return None;
+            }
+            offset =
+                Some(sign * (n[0] * 3600 + n.get(1).unwrap_or(&0) * 60 + n.get(2).unwrap_or(&0)));
+        }
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days_in = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if y < 1 || !(1..=12).contains(&mo) || d < 1 || d > days_in[mo as usize - 1] || h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
+    let offset = match (offset, naive) {
+        (Some(off), _) => Some(off),
+        (None, Naive::Utc) => Some(0),
+        (None, Naive::Reject) => return None,
+        (None, Naive::Local) => None,
+    };
+    match offset {
+        Some(off) => {
+            let whole = days_from_civil(y as i64, mo, d) * 86400 + (h * 3600 + mi * 60 + sec) as i64 - off;
+            Some((whole as f64 * 1e6 + micro as f64) / 1e6)
+        }
+        None => Some(local_to_epoch(y as i64, mo, d, h, mi, sec) + micro as f64 / 1e6),
+    }
+}
+
 pub fn ymd(d: (i64, u32, u32)) -> String {
     format!("{:04}-{:02}-{:02}", d.0, d.1, d.2)
 }
@@ -605,5 +777,19 @@ mod atomic_tests {
         assert!(write_atomic(&d.join("target"), b"x").is_err());
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn iso_seconds_policies() {
+        assert_eq!(iso_seconds("2100-01-01T00:00:00.000Z", Naive::Reject), Some(4102444800.0));
+        assert_eq!(iso_seconds("2100-01-01T01:30:00+01:30", Naive::Reject), Some(4102444800.0));
+        assert_eq!(iso_seconds("2100-01-01T00:00:00", Naive::Utc), Some(4102444800.0));
+        assert_eq!(iso_seconds("2100-01-01T00:00:00", Naive::Reject), None);
+        assert_eq!(iso_seconds("2100-01-01T00:00:00", Naive::Local), Some(local_to_epoch(2100, 1, 1, 0, 0, 0)));
+        // A long fraction is cut, not refused; ranges are checked.
+        assert_eq!(iso_seconds("2100-01-01T00:00:00.1234567891234Z", Naive::Reject), Some(4102444800.123456));
+        assert_eq!(iso_seconds("2100-13-01T00:00:00Z", Naive::Utc), None);
+        assert_eq!(iso_seconds("2100-02-30T00:00:00Z", Naive::Utc), None);
+        assert_eq!(iso_seconds("", Naive::Utc), None);
     }
 }

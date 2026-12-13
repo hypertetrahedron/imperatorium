@@ -22,20 +22,6 @@ function layout(n, W, H, gap = GAP, ratio = RATIO){
   return best || {cols: 1, rows: 1, w: 0, h: 0, spare: 0};
 }
 
-const money = v => typeof v === "number" ? "$" + v.toFixed(2) : "";
-function count(v){
-  if (!(v > 0)) return "0";
-  if (v >= 1e9) return (v / 1e9).toFixed(1) + "B";
-  if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
-  if (v >= 1e3) return (v / 1e3).toFixed(1) + "k";
-  return String(Math.round(v));
-}
-
-function project(cwd){
-  const parts = String(cwd || "").split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || "";
-}
-
 // What a working session with no step in flight is waiting on: the same
 // counts as the main window's tile (subagents / background shells / monitors
 // / shell processes), in words. "" when it is not working or has none, so a
@@ -88,9 +74,10 @@ function tileBody(t){
 
 function tileHead(t){
   const [dot, label] = stateOf(t);
-  const meta = [money(t.cost_usd),
+  const meta = [fmtMoney(t.cost_usd),
     typeof t.context_pct === "number" ? Math.round(t.context_pct) + "%" : ""].filter(Boolean).join(" · ");
-  const where = project(t.cwd);
+  // The dispatcher names the project (a worktree's is its repository's).
+  const where = t.project || folder(t.cwd, "");
   return `<span class="dot ${dot}" title="${esc(label)}"></span>` +
     `<span class="nm" title="${esc(t.name || "")}${where ? " - " + esc(where) : ""}">${
       esc(t.name || t.sessionId || "")}</span>` +
@@ -101,38 +88,46 @@ function statusTile(sp){
   sp = sp || {tokens: {}, each: [], limits: {}};
   const tk = sp.tokens || {};
   // The sidebar's meters and model mix, open, at the top.
-  const meters = meterHtml({limits: sp.limits, plan: sp.plan, providers: sp.providers,
+  const meters = meterHtml({limits: sp.limits, plan: sp.plan, providers: sp.providers, unseen: sp.unseen,
                             spend: sp.global ? {global: sp.global, current: {models: sp.models}} : null},
                            {lines: false});
   const rows = (sp.each || []).map(e => `<tr><td>${esc(e.name || "")}</td>` +
-    `<td class="n">${count(e.tokens)}</td><td class="n">${money(e.cost_usd) || "-"}</td></tr>`).join("");
+    `<td class="n">${fmtTokens(e.tokens)}</td><td class="n">${fmtMoney(e.cost_usd) || "-"}</td></tr>`).join("");
   const n = sp.sessions || 0;
   // Global: this machine's sends in the account's windows, open or not.
   const wins = ((sp.global || {}).windows || []).map(w => `<tr title="${esc(windowTitle(w) + "\n" + spendDetail(w))}">` +
-    `<td>${esc(SPAN_TITLES[w.name] || w.name)}</td><td class="n">${count(w.total_tokens)}</td>` +
-    `<td class="n">${money(w.cost_usd || 0)}</td></tr>`).join("");
+    `<td>${esc(SPAN_TITLES[w.name] || w.name)}</td><td class="n">${fmtTokens(w.total_tokens)}</td>` +
+    `<td class="n">${fmtMoney(w.cost_usd || 0)}</td></tr>`).join("");
   return `${meters ? `<div class="meters top">${meters}</div>` : ""}
     <h2>Current sessions</h2>
-    <div class="big">${money(sp.cost_usd || 0)}</div>
+    <div class="big">${fmtMoney(sp.cost_usd || 0)}</div>
     <div class="sub">${n} open session${n === 1 ? "" : "s"}, each over its whole life${
       sp.costed < n ? ` · cost known for ${sp.costed}` : ""}${sp.complete === false ? " · counting…" : ""}</div>
-    <div class="big tok">${count(sp.total_tokens)} tokens</div>
-    <div class="sub">in ${count(tk.input)} · out ${count(tk.output)} · cache read ${
-      count(tk.cache_read)} · cache write ${count(tk.cache_write)}</div>
+    <div class="big tok">${fmtTokens(sp.total_tokens)} tokens</div>
+    <div class="sub">in ${fmtTokens(tk.input)} · out ${fmtTokens(tk.output)} · cache read ${
+      fmtTokens(tk.cache_read)} · cache write ${fmtTokens(tk.cache_write)}</div>
     ${wins ? `<div class="sec" title="${esc(SPEND_NOTE)}"><h2>Global</h2><table>${wins}</table></div>` : ""}
     ${rows ? `<div class="sec"><h2>By session</h2><table>${rows}</table></div>` : ""}`;
 }
 
-let data = {tiles: [], spend: null};
+// -- the matrix, wherever it shows ------------------------------------------------
+// Where the chat goes in the main window (views.js), or popped out in a
+// window of its own (/matrix, matrixpage.js): the grid fills #mx either way.
+// The page that shows it sets what a double click on a tile does
+// (matrixHost.open) and what a reconnected stream does (matrixHost.reopened).
+const matrixHost = {open: sid => {}, reopened: () => {}};
+let mxData = {tiles: [], spend: null};
 
 // Tiles are kept between polls and only refilled when what they show changes,
 // so a tile someone has scrolled up in stays where they put it.
-function draw(){
-  const grid = $("#grid");
-  const W = innerWidth - 2 * EDGE, H = innerHeight - 2 * EDGE;
-  const tiles = data.tiles || [];
+function drawMatrix(){
+  const grid = $("#grid"), box = $("#mx");
+  // Hidden (the main window showing something else): nothing to fit.
+  if (!box.clientWidth || !box.clientHeight) return;
+  const W = box.clientWidth - 2 * EDGE, H = box.clientHeight - 2 * EDGE;
+  const tiles = mxData.tiles || [];
   // With the status tile always shown, it is laid out as one more tile.
-  const always = data.status_always !== false;
+  const always = mxData.status_always !== false;
   // The ratio picks the grid; then the tiles grow to fill the window, giving
   // up the ratio rather than leaving bands of empty space around it.
   const L = layout(tiles.length + (always ? 1 : 0), W, H);
@@ -153,7 +148,7 @@ function draw(){
       el.className = "tile";
       el.dataset.k = k;
       el.dataset.sid = t.sessionId || k;
-      el.title = "double-click to show this session in the main window";
+      el.title = "double-click to show this session's conversation in the main window";
       el.innerHTML = `<div class="th"></div><div class="why" hidden></div><div class="tb"></div>`;
     }
     const [dot, label] = stateOf(t);
@@ -184,7 +179,7 @@ function draw(){
   if (span){
     if (!st){ st = document.createElement("div"); st.className = "tile stat"; }
     st.style.gridColumn = `span ${span}`;
-    const html = statusTile(data.spend);
+    const html = statusTile(mxData.spend);
     if (st.dataset.sig !== html){ st.innerHTML = html; st.dataset.sig = html; }
     order.push(st);
   } else if (st) st.remove();
@@ -205,90 +200,70 @@ $("#grid").addEventListener("scroll", e => {
   else tb.dataset.away = "1";
 }, true);
 
-// The main window's button lights while this window is up, and closes it
-// through here - which still works after the main window has reloaded and
-// lost the handle it opened this with.
-const channel = "BroadcastChannel" in window ? new BroadcastChannel("imperatorium-matrix") : null;
-let answered = null;
-if (channel){
-  channel.onmessage = e => {
-    if (e.data === "close") window.close();
-    else if (e.data && e.data.selected) answered = e.data.selected;
-  };
-  const beat = () => channel.postMessage("open");
-  beat();
-  // Not paused when hidden: the main window takes a silence of 2.5 s for
-  // this window being closed, and a covered window is still open.
-  setInterval(beat, 1000);
-  addEventListener("pagehide", () => channel.postMessage("closed"));
-}
-
-// How the page learns what is new. The native dispatcher pushes the whole
+// How the matrix learns what is new. The native dispatcher pushes the whole
 // matrix down /api/stream?matrix=1 whenever it changes (an `event: matrix`);
 // until one arrives, and whenever the stream is down, the page asks every
-// 1.5 s as before - which is all the Python dispatcher is asked, as it
-// answers the stream with the session list and no matrix event. Nothing
-// runs while the page is hidden; showing it again catches up at once.
-let pushed = false, polling = false, pollTimer = 0, es = null, noPush = false;
-async function poll(){
-  if (polling) return;
-  polling = true;
-  clearTimeout(pollTimer);
-  if (!pushed && !document.hidden) {
+// 1.5 s. Nothing runs while the matrix is not showing (matrixShow) or the
+// page is hidden; showing it again catches up at once.
+let mxOn = false, mxPushed = false, mxPolling = false, mxPollTimer = 0, mxES = null, mxNoPush = false;
+async function pollMatrix(){
+  if (mxPolling) return;
+  mxPolling = true;
+  clearTimeout(mxPollTimer);
+  if (mxOn && !mxPushed && !document.hidden) {
     try {
-      data = await get("/api/matrix");
+      mxData = await get("/api/matrix");
       $("#gone").hidden = true;
-      draw();
+      drawMatrix();
     } catch (e) { $("#gone").hidden = false; }
   }
-  polling = false;
-  if (!pushed && !document.hidden) pollTimer = setTimeout(poll, 1500);
+  mxPolling = false;
+  if (mxOn && !mxPushed && !document.hidden) mxPollTimer = setTimeout(pollMatrix, 1500);
 }
-function openStream(){
-  if (!("EventSource" in window) || es || noPush) return;
-  const mine = es = new EventSource("/api/stream?matrix=1");
+function openMatrixStream(){
+  if (!mxOn || !("EventSource" in window) || mxES || mxNoPush) return;
+  const mine = mxES = new EventSource("/api/stream?matrix=1");
   // The first push comes at once; a dispatcher with none has no use for it.
-  setTimeout(() => { if (!pushed && es === mine) { mine.close(); es = null; noPush = true; } }, 8000);
+  setTimeout(() => { if (!mxPushed && mxES === mine) { mine.close(); mxES = null; mxNoPush = true; } }, 8000);
   mine.addEventListener("matrix", e => {
     let d;
     try { d = JSON.parse(e.data); } catch (x) { return; }
-    pushed = true;
-    clearTimeout(pollTimer);
-    data = d;
+    if (mxES !== mine) return;
+    mxPushed = true;
+    clearTimeout(mxPollTimer);
+    mxData = d;
     $("#gone").hidden = true;
-    draw();
+    drawMatrix();
   });
-  mine.onopen = () => checkBoot(() => location.reload());
-  mine.onerror = () => { if (pushed) { pushed = false; poll(); } };
+  mine.onopen = () => matrixHost.reopened();
+  mine.onerror = () => { if (mxPushed && mxES === mine) { mxPushed = false; pollMatrix(); } };
+}
+function closeMatrixStream(){
+  if (mxES) { mxES.close(); mxES = null; }
+  mxPushed = false;
+  clearTimeout(mxPollTimer);
+}
+// The matrix shown (kept up to date) or not.
+function matrixShow(on){
+  mxOn = !!on;
+  if (!mxOn) return closeMatrixStream();
+  drawMatrix();
+  openMatrixStream();
+  pollMatrix();
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { if (es) { es.close(); es = null; } pushed = false; }
-  else { openStream(); poll(); }
+  if (document.hidden) closeMatrixStream();
+  else if (mxOn) { openMatrixStream(); pollMatrix(); }
 });
-// The look follows a change in Settings through /api/health, and a restarted
-// dispatcher is noticed there (and when the stream reconnects).
-whileVisible(10000, () => checkBoot(() => location.reload()));
-
-// Double click: show that session in the main window. Raising a window
-// needs this click, so the window that opened this one is raised from here;
-// the main window selects the session when asked on the channel. If no main
-// window answers, a new one is opened on that session.
-function openInMain(sid){
-  answered = null;
-  try { if (window.opener && !window.opener.closed) window.opener.focus(); } catch (e) {}
-  if (channel) channel.postMessage({select: sid});
-  setTimeout(() => {
-    if (answered !== sid) window.open("/?session=" + encodeURIComponent(sid), "imperatorium-main");
-  }, channel ? 400 : 0);
-}
 
 $("#grid").addEventListener("dblclick", e => {
   const el = e.target.closest(".tile[data-k]");
   if (!el) return;
   getSelection().removeAllRanges();
-  openInMain(el.dataset.sid);
+  matrixHost.open(el.dataset.sid);
 });
 
-addEventListener("resize", draw);
-openStream();
-poll();
+// The grid follows the box it fills: the window's size, and in the main
+// window the sidebar's width too.
+if ("ResizeObserver" in window) new ResizeObserver(() => { if (mxOn) drawMatrix(); }).observe($("#mx"));
+else addEventListener("resize", () => { if (mxOn) drawMatrix(); });

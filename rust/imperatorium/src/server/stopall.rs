@@ -23,7 +23,7 @@ impl Shared {
             return Err("the session has no Imperatorium mod that can stop tasks".into());
         };
         let sid = row.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
-        let opid = link.request_op(&sid, "task_stop", json!({"task_id": task_id}), Self::now());
+        let opid = link.request_op(&super::dispatch::mod_key(row), "task_stop", json!({"task_id": task_id}), Self::now());
         match link.wait_result(&opid, std::time::Duration::from_secs(8)) {
             Some(r) if r.get("ok") == Some(&json!(true)) => {
                 let key = row.get("key").and_then(Value::as_str).unwrap_or(&sid).to_string();
@@ -58,7 +58,7 @@ impl Shared {
         let key = row.get("key").and_then(Value::as_str).unwrap_or("").to_string();
         let sid = row.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
         // 1. The turn, as Stop does; "not working" is not a failure here.
-        let turn = self.stop_turn(store, p.get("session_id"));
+        let turn = self.stop_turn(store, p.get("session_id"), None);
         let turn_note = if turn.get("ok") == Some(&json!(true)) { json!("stopped") }
             else { json!(turn.get("error").map(crate::pyish::py_str).unwrap_or_default()) };
         // 2. Its Relays, then its Helpers (a Relay's own Helpers included).
@@ -86,16 +86,25 @@ impl Shared {
         }
         // 3. Every background task still running, each with TaskStop.
         let awaited = self.api_awaited(&key);
-        let mut tasks = Vec::new();
-        for t in awaited["tasks"].as_array().into_iter().flatten() {
-            let kind = t["kind"].as_str().unwrap_or("");
-            if !STOPPABLE.contains(&kind) || truthy(t.get("done")) {
-                continue;
-            }
-            let Some(tid) = t["id"].as_str().filter(|i| !i.is_empty() && !i.contains(':')) else { continue };
-            let got = self.stop_task(&row, tid);
-            tasks.push(json!({"id": tid, "kind": kind, "label": t.get("label"), "ok": got.is_ok(), "error": got.err()}));
-        }
+        let wanted: Vec<(String, String, Value)> = awaited["tasks"].as_array().into_iter().flatten()
+            .filter(|t| STOPPABLE.contains(&t["kind"].as_str().unwrap_or("")) && !truthy(t.get("done")))
+            .filter_map(|t| {
+                let tid = t["id"].as_str().filter(|i| !i.is_empty() && !i.contains(':'))?;
+                Some((tid.to_string(), t["kind"].as_str().unwrap_or("").to_string(), t.get("label").cloned().unwrap_or(Value::Null)))
+            })
+            .collect();
+        // All at once: each waits up to seconds on the mod, and one after
+        // another held a worker for the sum (2026-12-12 review, P11).
+        let row = &row;
+        let tasks: Vec<Value> = std::thread::scope(|sc| {
+            let running: Vec<_> = wanted.iter().map(|(tid, kind, label)| {
+                (tid, kind, label, sc.spawn(move || self.stop_task(row, tid)))
+            }).collect();
+            running.into_iter().map(|(tid, kind, label, h)| {
+                let got = h.join().unwrap_or_else(|_| Err("it failed".into()));
+                json!({"id": tid, "kind": kind, "label": label, "ok": got.is_ok(), "error": got.err()})
+            }).collect()
+        });
         let stopped = tasks.iter().filter(|t| t["ok"] == json!(true)).count();
         let summary = format!("Stop all: turn {}, {} Helper(s), {} Relay(s), {} of {} background task(s)",
                               if turn_note == json!("stopped") { "stopped" } else { "idle" }, helpers.len(), relays.len(), stopped, tasks.len());

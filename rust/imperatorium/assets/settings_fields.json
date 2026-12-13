@@ -190,6 +190,134 @@
    "help": "How many Helpers may run at the same time, across every session. Blank: no limit."
   },
   {
+   "key": "cross_session.read",
+   "section": "helpers",
+   "label": "Read other sessions",
+   "type": "choice",
+   "choices": [
+    "off",
+    "propose",
+    "direct"
+   ],
+   "default": "direct",
+   "applies": "live",
+   "help": "Whether a session may read another session's conversation and its requests' replies (the `sessions`/`inspect` tools). Its own Helpers it always may. Per project and per session in config.json (cross_session.projects, cross_session.targets)."
+  },
+  {
+   "key": "cross_session.message",
+   "section": "helpers",
+   "label": "Send requests to other sessions",
+   "type": "choice",
+   "choices": [
+    "off",
+    "propose",
+    "direct"
+   ],
+   "default": "propose",
+   "applies": "live",
+   "help": "Whether a session may send a request (plain text) to a session it did not start and get its reply. Propose: each request waits for you in Fleet. Direct: it goes at once, marked as from that session, never as you. A session or Helper marked as accepting requests takes them directly whatever this says. Per project and per session in config.json (cross_session.projects, cross_session.targets)."
+  },
+  {
+   "key": "cross_session.command",
+   "section": "helpers",
+   "label": "Compact other sessions",
+   "type": "choice",
+   "choices": [
+    "off",
+    "propose",
+    "direct"
+   ],
+   "default": "propose",
+   "applies": "live",
+   "help": "Whether a session may /compact another one. Per project and per session in config.json (cross_session.projects, cross_session.targets)."
+  },
+  {
+   "key": "cross_session.stop_turn",
+   "section": "helpers",
+   "label": "Stop other sessions' turns",
+   "type": "choice",
+   "choices": [
+    "off",
+    "propose",
+    "direct"
+   ],
+   "default": "propose",
+   "applies": "live",
+   "help": "Whether a session may stop another one's running turn. Per project and per session in config.json (cross_session.projects, cross_session.targets)."
+  },
+  {
+   "key": "cross_session.stop_all",
+   "section": "helpers",
+   "label": "Stop All on other sessions",
+   "type": "choice",
+   "choices": [
+    "off",
+    "propose",
+    "direct"
+   ],
+   "default": "propose",
+   "applies": "live",
+   "help": "Whether a session may stop everything another one has going: its turn, Helpers, Relays and background tasks. Per project and per session in config.json (cross_session.projects, cross_session.targets)."
+  },
+  {
+   "key": "cross_session.end",
+   "section": "helpers",
+   "label": "End other sessions",
+   "type": "choice",
+   "choices": [
+    "off",
+    "propose",
+    "direct"
+   ],
+   "default": "propose",
+   "applies": "live",
+   "help": "Whether a session may end another session (close it) or a Helper it did not start. Per project and per session in config.json (cross_session.projects, cross_session.targets)."
+  },
+  {
+   "key": "cross_session.limits.depth",
+   "section": "helpers",
+   "label": "Request chains: most steps deep",
+   "type": "int",
+   "min": 1,
+   "max": 50,
+   "default": 4,
+   "applies": "live",
+   "help": "How deep a chain of requests may go - A asks B, B asks C, C asks D is 3 deep. A request past it is refused. Raise it for an exceptionally deep pipeline of sessions."
+  },
+  {
+   "key": "cross_session.limits.per_root",
+   "section": "helpers",
+   "label": "Request chains: most open at once",
+   "type": "int",
+   "min": 1,
+   "max": 500,
+   "default": 8,
+   "applies": "live",
+   "help": "How many requests one chain (everything started from one request) may have open at the same time. Raise it for a wide fan-out to many sessions or evaluators."
+  },
+  {
+   "key": "cross_session.limits.per_target",
+   "section": "helpers",
+   "label": "Requests waiting for one session",
+   "type": "int",
+   "min": 1,
+   "max": 500,
+   "default": 10,
+   "applies": "live",
+   "help": "How many requests may wait for, or run in, one session or Helper at once. A fresh evaluator counts its forks here too."
+  },
+  {
+   "key": "cross_session.limits.queue_minutes",
+   "section": "helpers",
+   "label": "Request delivery deadline (minutes)",
+   "type": "int",
+   "min": 1,
+   "max": 10080,
+   "default": 60,
+   "applies": "live",
+   "help": "How long a request may wait to be delivered - its session busy, or the request waiting for you to confirm it - before it expires."
+  },
+  {
    "key": "list.hide_finished_hours",
    "section": "background",
    "label": "Hide finished sessions after (hours)",

@@ -25,6 +25,9 @@ const PACE_SPAN: f64 = 45.0 * 60.0;
 const MIN_SPAN: f64 = 5.0 * 60.0;
 pub const DEFAULT_THRESHOLDS: &[f64] = &[80.0, 95.0];
 const PLAN_SPAN: f64 = 30.0 * 60.0;
+/// How far the account's own reading must sit below the held one to lower
+/// it (merge): less is the statusline's rounding, not a correction.
+const ROUNDING: f64 = 1.0;
 
 fn providers(p: &str) -> Option<&'static str> {
     Some(match p {
@@ -345,11 +348,23 @@ impl Usage {
         let got = reading(payload);
         let mut inner = self.inner.lk();
         let mut rec = got.clone();
+        // A sparse report (the mod reads only some of what the statusline
+        // gives) leaves what it does not carry as it was, rather than
+        // blanking lines changed, duration or cost just reported.
+        if let Some(before) = inner.sessions.get(key) {
+            for (k, v) in rec.iter_mut() {
+                if v.is_null() {
+                    if let Some(old) = before.get(k).filter(|o| !o.is_null()) {
+                        *v = old.clone();
+                    }
+                }
+            }
+        }
         rec.insert("at".into(), json!(now));
         inner.sessions.insert(key.into(), rec);
         Self::drop_gone(&mut inner, &got, now);
         let limits = got.get("limits").and_then(Value::as_object).cloned().unwrap_or_default();
-        self.merge(&mut inner, &limits, now)
+        self.merge(&mut inner, &limits, now, false)
     }
 
     /// The account's own windows, read from Anthropic rather than from a
@@ -357,23 +372,41 @@ impl Usage {
     /// no window another source holds is dropped for being absent.
     pub fn ingest_account(&self, limits: &Map<String, Value>, now: f64) -> Option<Value> {
         let mut inner = self.inner.lk();
-        self.merge(&mut inner, limits, now)
+        self.merge(&mut inner, limits, now, true)
     }
 
     /// Fold `limits` (window name -> `reading`'s entry) into the account's
     /// windows, their pace history and the once-per-window threshold marks;
     /// the highest threshold crossed.
-    fn merge(&self, inner: &mut Inner, limits: &Map<String, Value>, now: f64) -> Option<Value> {
+    ///
+    /// Use within a window only climbs, so a session's reading below the one
+    /// held is an old one (2026-12-13: an idle session's statusline and mod
+    /// beat carry its last response's 79% while the account is at 85%, and
+    /// the meter went back and forth) and only says the window is still
+    /// there. The account's own reading (`account`) may lower it, as a
+    /// correction, but not by less than ROUNDING: the statusline's whole
+    /// percent beside the endpoint's tenth is not a move.
+    fn merge(&self, inner: &mut Inner, limits: &Map<String, Value>, now: f64, account: bool) -> Option<Value> {
         let mut crossings: Vec<Value> = Vec::new();
         for (name, w) in limits {
             let used = num(w.get("used")).unwrap_or(0.0);
             let resets = num(w.get("resets_at"));
             let prev = inner.limits.get(name).cloned();
-            let mut window = inner.window.get(name).copied().flatten();
-            if prev
+            let same = prev
                 .as_ref()
-                .is_none_or(|p| !same_window(num(p.get("resets_at")), resets))
-            {
+                .is_some_and(|p| same_window(num(p.get("resets_at")), resets));
+            let held = prev.as_ref().and_then(|p| num(p.get("used")));
+            if let (true, Some(held)) = (same, held) {
+                let corrects = account && used <= held - ROUNDING;
+                if used < held && !corrects {
+                    if let Some(p) = inner.limits.get_mut(name) {
+                        p.insert("at".into(), json!(now));
+                    }
+                    continue;
+                }
+            }
+            let mut window = inner.window.get(name).copied().flatten();
+            if !same {
                 inner.history.insert(name.clone(), vec![]);
                 window = resets;
                 inner.window.insert(name.clone(), resets);
@@ -443,6 +476,14 @@ impl Usage {
 
     pub fn forget(&self, key: &str) {
         self.inner.lk().sessions.remove(key);
+    }
+
+    /// Each host session's cost so far, from its statusline (key host/sid).
+    pub fn remote_costs(&self) -> Vec<(String, f64)> {
+        self.inner.lk().sessions.iter()
+            .filter(|(k, _)| k.contains('/'))
+            .filter_map(|(k, s)| Some((k.clone(), s.get("cost_usd")?.as_f64()?)))
+            .collect()
     }
 
     pub fn session(&self, key: &str) -> Option<Map<String, Value>> {
@@ -755,6 +796,51 @@ mod features_tests {
         assert_eq!(plan["alongside"], false);
         let quiet = u.summary(1.0 + PLAN_SPAN + 1.0)["plan"].clone();
         assert_ne!(quiet["label"], "AWS Bedrock");
+    }
+
+    fn week(used: f64) -> Map<String, Value> {
+        obj(json!({"rate_limits": {"seven_day": {"used_percentage": used, "resets_at": 600_000.0}}}))
+    }
+
+    #[test]
+    fn an_idle_sessions_old_reading_does_not_pull_the_meter_back() {
+        // 2026-12-13: an idle session's statusline and mod beat carry its last
+        // response's 79% while busy sessions report the account's 85%.
+        let u = fresh();
+        u.ingest("busy", &week(85.0), 1.0);
+        for i in 0..6 {
+            let t = 60.0 + 120.0 * i as f64;
+            u.ingest("idle", &week(79.0), t);
+            u.ingest("busy", &week(85.0), t + 60.0);
+            assert_eq!(u.summary(t)["limits"]["seven_day"]["used"], 85.0, "at {t}");
+        }
+        // Nothing climbed, so there is no pace to speak of.
+        let pace = u.summary(800.0)["limits"]["seven_day"]["pace"].clone();
+        assert_eq!(pace["per_hour"], 0.0, "{pace}");
+        // The old reading still says the window is there.
+        assert_eq!(u.summary(800.0)["limits"]["seven_day"]["at"], 720.0);
+        // A climb is taken, and a new window starts lower.
+        u.ingest("idle", &week(86.0), 900.0);
+        assert_eq!(u.summary(900.0)["limits"]["seven_day"]["used"], 86.0);
+        u.ingest("idle", &obj(json!({"rate_limits": {"seven_day": {"used_percentage": 2, "resets_at": 1_200_000.0}}})), 950.0);
+        assert_eq!(u.summary(950.0)["limits"]["seven_day"]["used"], 2.0);
+    }
+
+    #[test]
+    fn the_accounts_own_reading_corrects_but_rounding_does_not() {
+        let u = fresh();
+        let acct = |used: f64| obj(json!({"seven_day": {"used": used, "resets_at": 600_000.2}}));
+        u.ingest("s1", &week(85.0), 1.0);
+        // The endpoint's 84.6 beside the statusline's whole 85: not a move.
+        u.ingest_account(&acct(84.6), 2.0);
+        assert_eq!(u.summary(2.0)["limits"]["seven_day"]["used"], 85.0);
+        // A climb from either source is taken; a session's rounding is not a fall.
+        u.ingest_account(&acct(86.3), 3.0);
+        u.ingest("s1", &week(86.0), 4.0);
+        assert_eq!(u.summary(4.0)["limits"]["seven_day"]["used"], 86.3);
+        // A point or more below is the account's correction.
+        u.ingest_account(&acct(80.0), 5.0);
+        assert_eq!(u.summary(5.0)["limits"]["seven_day"]["used"], 80.0);
     }
 
     #[test]

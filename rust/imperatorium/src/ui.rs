@@ -17,20 +17,64 @@ macro_rules! web {
 const APP_CSS: &str = web!("app.css");
 const MATRIX_CSS: &str = web!("matrix.css");
 const SETTINGS_CSS: &str = web!("settings.css");
+const TASKMAP_CSS: &str = web!("taskmap.css");
 const SHARED_JS: &str = web!("shared.js");
-const APP_JS: &str = web!("app.js");
+// The window's script, in the order the page loads it: one classic script cut
+// along its section banners (a global scope shared by all of them).
+const TILES_JS: &str = web!("tiles.js");
+const CLOCK_JS: &str = web!("clock.js");
+const CHAT_JS: &str = web!("chat.js");
+const STATUS_JS: &str = web!("status.js");
+const TIMELINE_JS: &str = web!("timeline.js");
+const TASKS_JS: &str = web!("tasks.js");
+const ATTENTION_JS: &str = web!("attention.js");
+const STREAM_JS: &str = web!("stream.js");
+const PANELS_JS: &str = web!("panels.js");
+const DECIDE_JS: &str = web!("decide.js");
+const TABS_JS: &str = web!("tabs.js");
+const COMPOSE_JS: &str = web!("compose.js");
+const HISTORY_JS: &str = web!("history.js");
+const SLASH_JS: &str = web!("slash.js");
+const SEND_JS: &str = web!("send.js");
+const FLEET_JS: &str = web!("fleet.js");
+const BOOT_JS: &str = web!("boot.js");
 const MATRIX_JS: &str = web!("matrix.js");
+const MATRIXPAGE_JS: &str = web!("matrixpage.js");
 const SETTINGS_JS: &str = web!("settings.js");
+const TASKMAP_JS: &str = web!("taskmap.js");
+const VIEWS_JS: &str = web!("views.js");
+const MAPPAGE_JS: &str = web!("mappage.js");
 
 /// The files the pages link to, by the name in `/ui/<name>`.
 const ASSETS: &[(&str, &str, &str)] = &[
     ("app.css", "text/css; charset=utf-8", APP_CSS),
     ("matrix.css", "text/css; charset=utf-8", MATRIX_CSS),
     ("settings.css", "text/css; charset=utf-8", SETTINGS_CSS),
+    ("taskmap.css", "text/css; charset=utf-8", TASKMAP_CSS),
     ("shared.js", "text/javascript; charset=utf-8", SHARED_JS),
-    ("app.js", "text/javascript; charset=utf-8", APP_JS),
+    ("tiles.js", "text/javascript; charset=utf-8", TILES_JS),
+    ("clock.js", "text/javascript; charset=utf-8", CLOCK_JS),
+    ("chat.js", "text/javascript; charset=utf-8", CHAT_JS),
+    ("status.js", "text/javascript; charset=utf-8", STATUS_JS),
+    ("timeline.js", "text/javascript; charset=utf-8", TIMELINE_JS),
+    ("tasks.js", "text/javascript; charset=utf-8", TASKS_JS),
+    ("attention.js", "text/javascript; charset=utf-8", ATTENTION_JS),
+    ("stream.js", "text/javascript; charset=utf-8", STREAM_JS),
+    ("panels.js", "text/javascript; charset=utf-8", PANELS_JS),
+    ("decide.js", "text/javascript; charset=utf-8", DECIDE_JS),
+    ("tabs.js", "text/javascript; charset=utf-8", TABS_JS),
+    ("compose.js", "text/javascript; charset=utf-8", COMPOSE_JS),
+    ("history.js", "text/javascript; charset=utf-8", HISTORY_JS),
+    ("slash.js", "text/javascript; charset=utf-8", SLASH_JS),
+    ("send.js", "text/javascript; charset=utf-8", SEND_JS),
+    ("fleet.js", "text/javascript; charset=utf-8", FLEET_JS),
+    ("boot.js", "text/javascript; charset=utf-8", BOOT_JS),
     ("matrix.js", "text/javascript; charset=utf-8", MATRIX_JS),
+    ("matrixpage.js", "text/javascript; charset=utf-8", MATRIXPAGE_JS),
     ("settings.js", "text/javascript; charset=utf-8", SETTINGS_JS),
+    ("taskmap.js", "text/javascript; charset=utf-8", TASKMAP_JS),
+    ("views.js", "text/javascript; charset=utf-8", VIEWS_JS),
+    ("mappage.js", "text/javascript; charset=utf-8", MAPPAGE_JS),
 ];
 
 /// What identifies a version of a file: the first 12 hex digits of its
@@ -72,13 +116,43 @@ pub struct Page {
 
 pub const SHELL: Page = Page {
     template: web!("shell.html"),
-    styles: &["app.css"],
-    scripts: &["shared.js", "app.js"],
+    styles: &["app.css", "taskmap.css", "matrix.css"],
+    scripts: &[
+        "shared.js",
+        "tiles.js",
+        "clock.js",
+        "chat.js",
+        "status.js",
+        "timeline.js",
+        "tasks.js",
+        "attention.js",
+        "stream.js",
+        "panels.js",
+        "decide.js",
+        "tabs.js",
+        "compose.js",
+        "history.js",
+        "slash.js",
+        "send.js",
+        "fleet.js",
+        "boot.js",
+        // The Map and the Chat Matrix, then what shows them where the chat
+        // goes and pops them out (views.js).
+        "taskmap.js",
+        "matrix.js",
+        "views.js",
+    ],
 };
 pub const MATRIX: Page = Page {
     template: web!("matrix.html"),
     styles: &["app.css", "matrix.css"],
-    scripts: &["shared.js", "matrix.js"],
+    scripts: &["shared.js", "matrix.js", "matrixpage.js"],
+};
+/// The Task Map popped out of the main window.
+pub const MAP: Page = Page {
+    template: web!("map.html"),
+    styles: &["app.css", "taskmap.css"],
+    scripts: &["shared.js", "clock.js", "taskmap.js", "mappage.js"],
 };
 pub const SETTINGS: Page = Page {
     template: web!("settings.html"),
@@ -342,14 +416,25 @@ mod tests {
     #[test]
     fn pages_link_their_files_by_version() {
         let page = SHELL.linked();
-        let v = version("app.js").unwrap();
+        let v = version("tiles.js").unwrap();
         assert_eq!(v.len(), 12);
-        assert!(page.contains(&format!("<script src=\"/ui/app.js?v={v}\"></script>")));
+        assert!(page.contains(&format!("<script src=\"/ui/tiles.js?v={v}\"></script>")));
         assert!(page.contains("<link rel=stylesheet href=\"/ui/app.css?v="));
         assert!(!page.contains("{{"));
         assert!(page.len() < 20_000, "a linked page is a skeleton");
         // shared.js comes before the script that uses it.
-        assert!(page.find("/ui/shared.js").unwrap() < page.find("/ui/app.js").unwrap());
+        assert!(page.find("/ui/shared.js").unwrap() < page.find("/ui/tiles.js").unwrap());
+        // The window's script keeps its order: the first piece declares the state the rest use, boot wires it last.
+        assert!(page.find("/ui/tiles.js").unwrap() < page.find("/ui/boot.js").unwrap());
+        assert!(page.find("/ui/boot.js").unwrap() < page.find("/ui/taskmap.js").unwrap());
+        assert!(page.find("/ui/taskmap.js").unwrap() < page.find("/ui/views.js").unwrap());
+        assert!(page.find("/ui/matrix.js").unwrap() < page.find("/ui/views.js").unwrap());
+        // Each popped-out page has what its view needs before its own glue.
+        let map = MAP.linked();
+        assert!(map.find("/ui/clock.js").unwrap() < map.find("/ui/taskmap.js").unwrap());
+        assert!(map.find("/ui/taskmap.js").unwrap() < map.find("/ui/mappage.js").unwrap());
+        let matrix = MATRIX.linked();
+        assert!(matrix.find("/ui/matrix.js").unwrap() < matrix.find("/ui/matrixpage.js").unwrap());
         for p in [&SHELL, &MATRIX, &SETTINGS] {
             for n in p.styles.iter().chain(p.scripts) {
                 assert!(asset(n).is_some() && version(n).is_some(), "{n}");

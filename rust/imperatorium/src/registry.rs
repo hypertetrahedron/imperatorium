@@ -13,7 +13,6 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-use crate::paths;
 use crate::pyish::{py_str, truthy};
 
 pub type Row = Map<String, Value>;
@@ -65,15 +64,6 @@ pub fn session_files() -> HashMap<String, Row> {
         }
     }
     found
-}
-
-/// The dispatcher's state.json, read only. {} when absent or unreadable.
-pub fn state() -> Row {
-    std::fs::read_to_string(paths::state_dir().join("state.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
 }
 
 /// store.credentials(): {sid: (token, the socket it was recorded against)}.
@@ -467,6 +457,54 @@ pub fn never_prompted(row: &Row) -> bool {
         && (name.is_empty() || Some(name) == s(row, "id") || name == short)
 }
 
+/// What state a session is in, as one category - the one place this is
+/// decided (2026-12-12 review, D2): the window's dot (shared.js stateOf),
+/// Fleet's words, the Task Map and request waits all map it, in this order:
+/// not answering, failed, complete, needs you, waiting at its terminal,
+/// reviewed, finished, ready, other (a state Claude Code names), working,
+/// background, idle.
+pub fn category(row: &Row) -> &'static str {
+    if truthy(row.get("unreachable")) {
+        return "unreachable";
+    }
+    if truthy(row.get("attention")) {
+        return match s(row, "attention_kind") {
+            Some("failure") => "failed",
+            Some("complete") => "complete",
+            _ => "needs_you",
+        };
+    }
+    if row.get("terminal_wait").is_some_and(|v| !v.is_null() && v != &Value::Bool(false)) {
+        return "waiting_at_terminal";
+    }
+    if needs_attention(row) {
+        return "needs_you";
+    }
+    if truthy(row.get("reviewed")) {
+        return "reviewed";
+    }
+    if s(row, "state") == Some("done") {
+        return "finished";
+    }
+    if never_prompted(row) && s(row, "status") == Some("idle") {
+        return "ready";
+    }
+    // Another state Claude Code names (the window shows its word).
+    if s(row, "state").is_some_and(|st| st != "working") {
+        return "other";
+    }
+    if crate::matrix::working(row) {
+        return "working";
+    }
+    if in_progress(row) {
+        return "background";
+    }
+    if s(row, "status") == Some("idle") {
+        return "ready";
+    }
+    "idle"
+}
+
 pub fn needs_attention(row: &Row) -> bool {
     if never_prompted(row) {
         return false;
@@ -530,7 +568,8 @@ pub fn place(cwd: Option<&Value>) -> (Value, Value) {
     static RES: OnceLock<(Regex, Regex)> = OnceLock::new();
     let (wt, gitdir) = RES.get_or_init(|| {
         (
-            Regex::new(r"^(?P<root>.*?)[\\/]\.claude[\\/]worktrees[\\/](?P<name>[^\\/]+)[\\/]*$").unwrap(),
+            // A folder inside the worktree is still that worktree's.
+            Regex::new(r"^(?P<root>.*?)[\\/]\.claude[\\/]worktrees[\\/](?P<name>[^\\/]+)(?:[\\/].*)?$").unwrap(),
             Regex::new(r"(?m)^gitdir:[\s\x1c-\x1f]*(?P<main>.*?)[\\/]\.git[\\/]worktrees[\\/][^\\/]+[\s\x1c-\x1f]*$").unwrap(),
         )
     });
@@ -541,16 +580,42 @@ pub fn place(cwd: Option<&Value>) -> (Value, Value) {
     if let Some(m) = wt.captures(&cwd) {
         return (json!(base(&m["root"])), json!(&m["name"]));
     }
-    let head: Option<String> = std::fs::read(PathBuf::from(&cwd).join(".git"))
-        .ok()
-        .map(|b| {
-            let text = String::from_utf8_lossy(&b).into_owned();
-            text.chars().take(4096).collect()
-        });
-    if let Some(m) = head.as_deref().and_then(|h| gitdir.captures(h)) {
-        return (json!(base(&m["main"])), json!(base(&cwd)));
+    // A linked worktree elsewhere names its main checkout in its `.git`
+    // file. Read once per folder: the ledger asks for every transcript.
+    static LINKED: OnceLock<std::sync::Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    let linked = LINKED.get_or_init(Default::default);
+    let main = {
+        let known = linked.lock().unwrap_or_else(|e| e.into_inner()).get(&cwd).cloned();
+        known.unwrap_or_else(|| {
+            let head: Option<String> = std::fs::read(PathBuf::from(&cwd).join(".git")).ok().map(|b| {
+                let text = String::from_utf8_lossy(&b).into_owned();
+                text.chars().take(4096).collect()
+            });
+            let main = head.as_deref().and_then(|h| gitdir.captures(h)).map(|m| m["main"].to_string());
+            let mut map = linked.lock().unwrap_or_else(|e| e.into_inner());
+            if map.len() > 4096 {
+                map.clear();
+            }
+            map.insert(cwd.clone(), main.clone());
+            main
+        })
+    };
+    if let Some(main) = main {
+        return (json!(base(&main)), json!(base(&cwd)));
     }
     (json!(base(&cwd)), Value::Null)
+}
+
+/// The project a folder belongs to, by name (`place`): a worktree's - under
+/// `.claude/worktrees` or linked elsewhere - is its main checkout's. The one
+/// rule the window, the ledger, Fleet, alerts and the error view all use
+/// (2026-12-12 review, D4). None for no folder.
+pub fn project_name(cwd: &str) -> Option<String> {
+    if cwd.trim().is_empty() {
+        return None;
+    }
+    let (p, _) = place(Some(&json!(cwd)));
+    p.as_str().filter(|n| !n.is_empty()).map(str::to_string)
 }
 
 /// Is `name` the one Claude Code made up - "<folder>-<short id>"?
@@ -634,6 +699,13 @@ pub fn merge(
         for k in ["cwd", "name", "pid", "status"] {
             if !row.contains_key(k) {
                 row.insert(k.into(), rec.get(k).cloned().unwrap_or(Value::Null));
+            }
+        }
+        // When its process started, for a session that has not reported in
+        // since (snapshot's terminal_wait, 2026-12-08); only when it says.
+        if !row.contains_key("startedAt") {
+            if let Some(t) = rec.get("startedAt").filter(|v| v.is_number()) {
+                row.insert("startedAt".into(), t.clone());
             }
         }
         row.insert(
@@ -730,7 +802,8 @@ pub fn failure_caption(error: Option<&str>, detail: &str) -> Option<&'static str
         "server_error" => "API unavailable - retry",
         "rate_limit" => "rate limited - wait and retry",
         "billing_error" => "usage limit reached - check plan",
-        "authentication_failed" => "login required - run /login",
+        // The window refuses /login (slash.rs): it is answered in the terminal.
+        "authentication_failed" => "login required - run /login in its terminal",
         "oauth_org_not_allowed" => "org disabled OAuth - use API key or ask admin",
         "account_on_hold" => "account on hold - see detail",
         "verification_required" => "verification required - see detail",
@@ -804,6 +877,32 @@ mod tests {
 /// AttentionBookkeeping (the moved_on half) and Worktrees.
 #[cfg(test)]
 mod core_tests {
+    #[test]
+    fn each_session_has_one_category_and_a_finished_turn_is_complete() {
+        let row = |v: Value| v.as_object().unwrap().clone();
+        let mut done = row(json!({"status": "idle", "last_event": "Stop"}));
+        classify(&mut done);
+        assert_eq!(category(&done), "complete", "{done:?}");
+        // Fleet (the MCP `sessions` tool) and the Task Map used to call it
+        // "waiting for you" / needs_you (2026-12-12 review, D2).
+        assert_eq!(crate::fleet::state_word(&done), "complete");
+        assert_eq!(crate::taskmap::session_state(crate::fleet::state_word(&done)), "complete");
+        let cases = [
+            (json!({"status": "busy"}), "working"),
+            (json!({"status": "idle", "attention": true, "attention_kind": "failure"}), "failed"),
+            (json!({"status": "idle", "attention": true, "attention_kind": "notification"}), "needs_you"),
+            (json!({"status": "idle", "terminal_wait": {"since": 1.0}}), "waiting_at_terminal"),
+            (json!({"status": "idle", "reviewed": true}), "reviewed"),
+            (json!({"status": "idle", "state": "done"}), "finished"),
+            (json!({"status": "idle", "waiting_tasks": 2}), "background"),
+            (json!({"status": "idle"}), "ready"),
+            (json!({"unreachable": true, "status": "busy"}), "unreachable"),
+        ];
+        for (r, want) in cases {
+            assert_eq!(category(&row(r.clone())), want, "{r}");
+        }
+    }
+
     use super::*;
 
     fn row(v: Value) -> Row {

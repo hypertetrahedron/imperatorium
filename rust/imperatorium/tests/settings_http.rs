@@ -37,7 +37,7 @@ fn on_disk(d: &Dispatcher) -> Value {
 }
 
 fn save(d: &Dispatcher, changes: Value) -> Value {
-    let (code, got) = d.post("/api/settings", &json!({"changes": changes}));
+    let (code, got) = d.post_as_window("/api/settings", &json!({"changes": changes}));
     assert_eq!(code, 200, "{got}");
     got
 }
@@ -283,7 +283,7 @@ fn the_gear_sits_left_of_the_matrix_button() {
     assert!(page.find("id=setbtn").unwrap() < page.find("id=matrixbtn").unwrap());
     assert!(page.contains("aria-label=\"Settings\""));
     // The Settings window, at a section when one is named (2026-11-24).
-    let app = script(&d, &page, "app.js");
+    let app = script(&d, &page, "boot.js");
     assert!(app.contains("window.open(\"/settings\" + (section ? \"#\" + section : \"\"), \"imperatorium-settings\""));
 }
 

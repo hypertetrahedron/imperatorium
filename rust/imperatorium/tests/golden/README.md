@@ -39,6 +39,12 @@ The `service` and `events` sections (2026-11-30, Settings' Service and Event
 log), after `updates` in every settings answer: they have no fields.
 The `providers` section (2026-12-02, Settings > Providers: OpenRouter), after
 `worktrees` in every settings answer: it has no fields.
+The six `cross_session.*` fields (2026-12-08, trust for requests between
+sessions: `read`, `message`, `command`, `stop_turn`, `stop_all`, `end`, each
+off / propose / direct), after `helpers.max_running` in every settings answer.
+The four `cross_session.limits.*` fields (2026-12-08, the request-chain
+guards: `depth`, `per_root`, `per_target`, `queue_minutes`), after
+`cross_session.end`.
 The `helpers` section and its five fields (2026-12-04, Helpers: `enabled`,
 `budget_usd`, `max_budget_usd`, `daily_usd`, `max_running`, the dollar ones of
 the new `optnum` type), after `providers` and after `worktrees.confirm` in
@@ -291,9 +297,19 @@ point the tests at a release build).
   (crate::spawn::start_mode), and `<gone>`'s transcript names none, so no
   mode is passed. The new background session ("build the thing") still
   starts in `plan`.
+- `session_twin/steps.jsonl` (2026-12-08, user report: a tile whose ✕
+  failed had no way off the list): `/api/close` of a session no longer
+  running ("close, unknown", "close, not running") answers `{ok: true,
+  how: "gone"}` where Python refused; a listed one without a process is
+  taken off the list as `/api/dismiss` would, so the events gain
+  `["dismiss", "<gone>", null]`. "new and close, not running" is unchanged.
 - `twin/steps.jsonl` (2026-12-03): `GET /api/usage` ends with `providers`
   and `GET /api/matrix`'s `spend` has `providers` after `plan`: each
   provider key's credit reading, for the meters. The twin has none: `[]`.
+- `twin/steps.jsonl` (2026-12-10, user request): `GET /api/usage` has
+  `unseen` before `providers`, and `GET /api/matrix`'s `spend` has `unseen`
+  after `plan`: each plan window rising faster than the sessions
+  Imperatorium sees explain (src/unseen.rs). The twin has none: `[]`.
 - `corpus.rs` stats (2026-12-03, no golden edited): the permission mode is
   also read off each prompt (`user` entries carry `permissionMode`, written
   before the `permission-mode` entry catches up). A session Python gave no

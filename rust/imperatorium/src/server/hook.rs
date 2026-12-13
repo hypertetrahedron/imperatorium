@@ -7,9 +7,7 @@ impl Shared {
     /// tunnel listener, and a remote session's records are kept under a
     /// host-qualified key, so a host can only ever describe its own.
     pub(super) fn on_hook(&self, payload: &Map<String, Value>, host: Option<&str>) -> Value {
-        let Some(store) = &self.store else {
-            return json!({"ok": false, "error": "a read-only shadow takes no hooks"});
-        };
+        let store = &self.store;
         let event = payload
             .get("hook_event_name")
             .filter(|v| truthy(Some(v)))
@@ -34,6 +32,12 @@ impl Shared {
                 return json!({"ok": true});
             }
             if crate::live::TOOL_EVENTS.contains(&event.as_str()) {
+                // The hosts it names (network.rs), a host's under its key.
+                self.network.lk().note_tool(&qualified(sid), host, payload, Self::now());
+                // The sessions its command started (launches.rs).
+                if let Some(Value::Array(started)) = payload.get("started") {
+                    self.launches.lk().note(&qualified(sid), host, started, Self::now());
+                }
                 self.live.ingest(&qualified(sid), payload, Self::now());
                 return json!({"ok": true});
             }
@@ -62,6 +66,16 @@ impl Shared {
         if let Some(sock) = payload.get("messaging_socket").filter(|v| truthy(Some(v))) {
             meta.insert("socket".into(), sock.clone());
         }
+        // The Claude Code process the hook ran in, host-qualified: the two
+        // halves of a /clear (old id ends, new id starts) share it.
+        let clear_pid = payload
+            .get("claude_pid")
+            .filter(|v| truthy(Some(v)))
+            .map(crate::pyish::py_str)
+            .map(|p| match host {
+                Some(h) => format!("{h}:{p}"),
+                None => p,
+            });
         let ev = |kind: &str, extra: Value| {
             let mut e = json!({"kind": kind, "session_id": sid})
                 .as_object()
@@ -90,22 +104,35 @@ impl Shared {
                 // A new or resumed process has nothing in flight yet.
                 store.drop_fields(&key, &["stop_background_tasks", "stop_crons"]);
                 store.undismiss(&key);
+                // After a /clear the new id runs as the old one did: its
+                // model and mode, until its own hooks and replies say
+                // (2026-12-08: the status bar showed neither until then).
+                if payload.get("source").and_then(Value::as_str) == Some("clear") {
+                    if let Some(pid) = &clear_pid {
+                        self.live.clear_half(pid, &key, false, Self::now());
+                    }
+                }
                 self.invalidate();
                 ev("session_start", json!({"cwd": meta.get("cwd")}));
             }
             "SessionEnd" => {
                 // Its Helpers end with it, as a session's background shells
                 // do - but not on /clear, where the same process carries on.
-                if host.is_none() && payload.get("reason").and_then(Value::as_str) != Some("clear") {
+                // A remote session's too: its Helpers run on its host (2026-12-08).
+                if payload.get("reason").and_then(Value::as_str) != Some("clear") {
                     self.helpers_end_with(&key);
                 }
-                let gone = store.session(&key).unwrap_or_default();
-                store.forget(&key);
-                self.live.forget(&key);
-                self.usage.forget(&key);
-                if let (Some(link), None) = (&self.modlink, host) {
-                    link.forget(&key);
+                if payload.get("reason").and_then(Value::as_str) == Some("clear") {
+                    // Kept for the id the /clear goes on under (live.rs).
+                    if let Some(m) = self.usage.session(&key).and_then(|u| u.get("model").and_then(Value::as_str).map(str::to_string)) {
+                        self.live.note_model(&key, &m);
+                    }
+                    if let Some(pid) = &clear_pid {
+                        self.live.clear_half(pid, &key, true, Self::now());
+                    }
                 }
+                let gone = store.session(&key).unwrap_or_default();
+                self.forget_session(&key);
                 self.invalidate();
                 let cwd = if truthy(Some(&cwd)) {
                     cwd.clone()
@@ -274,16 +301,13 @@ impl Shared {
     fn never_ran_background(&self, key: &str) -> bool {
         let stopped = self
             .store
-            .as_ref()
-            .and_then(|s| s.session(key))
+            .session(key)
             .is_some_and(|rec| truthy(rec.get("last_stop_at")) || rec.get("last_event").and_then(Value::as_str) == Some("Stop"));
         !stopped && self.row(key).is_some_and(|r| registry::never_prompted(&r))
     }
 
     fn idle_check(&self, key: &str, stop_at: &Value, host: Option<&str>, sid: &str) -> bool {
-        let Some(store) = &self.store else {
-            return false;
-        };
+        let store = &self.store;
         let rec = store.session(key).unwrap_or_default();
         if rec.get("last_event_at") != Some(stop_at) || truthy(rec.get("attention_since")) {
             return false;
@@ -336,23 +360,26 @@ impl Shared {
         let now = Self::now();
         let was = link.state(&sid, now);
         let give = link.beat(beat, now);
+        // Settled prompts leave the kept outbox (written only on a change).
+        self.save_mod_outbox();
+        // The turns requests started, and their answers (requests.rs).
+        self.requests_from_beat(&sid, beat);
         let acks = beat
             .get("acks")
             .filter(|v| truthy(Some(v)))
             .and_then(Value::as_array);
-        if let Some(store) = &self.store {
-            for ack in acks.into_iter().flatten() {
-                if ack.get("outcome").and_then(Value::as_str) == Some("dropped") {
-                    let reason = ack
-                        .get("reason")
-                        .filter(|v| truthy(Some(v)))
-                        .map(crate::pyish::py_str)
-                        .unwrap_or_default();
-                    let e = json!({"kind": "dispatch_dropped", "session_id": sid,
-                                   "cwd": beat.get("cwd").cloned().unwrap_or(Value::Null),
-                                   "summary": crate::pyish::take(&reason, 280)});
-                    store.add_event_json(e);
-                }
+        let store = &self.store;
+        for ack in acks.into_iter().flatten() {
+            if ack.get("outcome").and_then(Value::as_str) == Some("dropped") {
+                let reason = ack
+                    .get("reason")
+                    .filter(|v| truthy(Some(v)))
+                    .map(crate::pyish::py_str)
+                    .unwrap_or_default();
+                let e = json!({"kind": "dispatch_dropped", "session_id": sid,
+                               "cwd": beat.get("cwd").cloned().unwrap_or(Value::Null),
+                               "summary": crate::pyish::take(&reason, 280)});
+                store.add_event_json(e);
             }
         }
         if let Some(u) = beat.get("usage").filter(|u| u.is_object()) {
@@ -368,9 +395,15 @@ impl Shared {
         {
             self.invalidate();
         }
-        if let (Some(store), Some(stopped)) = (&self.store, beat.get("stopped").and_then(Value::as_array)) {
+        let store = &self.store;
+        if let Some(stopped) = beat.get("stopped").and_then(Value::as_array) {
             for s in stopped {
                 let outcome = s.get("outcome").and_then(Value::as_str).unwrap_or("");
+                // A guarded stop that ended its turn: what that turn waited
+                // on now answers to its inbox (an unguarded one did at once).
+                if outcome == "aborted" {
+                    self.requests_detach_session(&sid, &sid);
+                }
                 let reason = s.get("reason").and_then(Value::as_str).unwrap_or("");
                 store.add_event_json(json!({"kind": "stopped", "session_id": sid,
                     "cwd": beat.get("cwd").cloned().unwrap_or(Value::Null),
@@ -379,8 +412,12 @@ impl Shared {
         }
         let mut reply = json!({"ok": true, "deliver": give, "status": self.mod_status_line(link, &sid)});
         // Only when one waits: a beat's reply is otherwise as it always was.
-        if let Some(stop) = link.take_stop(&sid, now) {
+        if let Some((stop, turn)) = link.take_stop_turn(&sid, now) {
             reply["stop"] = json!(stop);
+            // Mod 0.6.1: aborts only if this is still its running turn.
+            if let Some(turn) = turn {
+                reply["stop_turn"] = json!(turn);
+            }
         }
         let ops = link.take_ops(&sid, now);
         if !ops.is_empty() {
@@ -448,11 +485,7 @@ impl Shared {
                 more
             ));
         }
-        let queued = self
-            .store
-            .as_ref()
-            .map(|s| s.queued(sid).len())
-            .unwrap_or(0);
+        let queued = self.store.queued(sid).len();
         let here = queued + link.pending(sid).len();
         if here > 0 {
             parts.push(format!("{here} queued here"));
@@ -464,15 +497,31 @@ impl Shared {
         }
     }
 
-    /// Control.mod_check: the permission policy's verdict on a tool call the
-    /// session's mod asks about - the same policy.decide the hook runs, and
-    /// only once auto-approval is on (`decision_format: "object"`).
-    pub(super) fn mod_check(&self, request: &Map<String, Value>) -> Value {
-        let policy = std::fs::read_to_string(paths::policy_path(self.home.as_deref()))
+    /// policy.json, read again only when it changed (its time or size): the
+    /// mod asks about every tool call of every session.
+    fn policy(&self) -> Value {
+        let path = paths::policy_path(self.home.as_deref());
+        let stamp = std::fs::metadata(&path).ok().map(|m| (m.modified().ok(), m.len()));
+        let mut cache = self.policy_cache.lk();
+        if let Some((s, v)) = cache.as_ref() {
+            if *s == stamp {
+                return v.clone();
+            }
+        }
+        let v = std::fs::read_to_string(&path)
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
+        *cache = Some((stamp, v.clone()));
+        v
+    }
+
+    /// Control.mod_check: the permission policy's verdict on a tool call the
+    /// session's mod asks about - the same policy.decide the hook runs, and
+    /// only once auto-approval is on (`decision_format: "object"`).
+    pub(super) fn mod_check(&self, request: &Map<String, Value>) -> Value {
+        let policy = self.policy();
         if policy.get("decision_format").and_then(Value::as_str) != Some("object") {
             return json!({"verdict": "ask", "reason": "auto-approval is off"});
         }
@@ -492,15 +541,7 @@ impl Shared {
                             "cwd": req["cwd"], "session_id": req["session_id"], "agent_id": get("agent_id")});
         // decisions.jsonl beside the state, as the hook writes its own.
         let path = self.state_dir().join("decisions.jsonl");
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(path)
-        {
-            use std::io::Write;
-            let _ =
-                f.write_all(format!("{}\n", crate::pyish::json_dumps(&record, false)).as_bytes());
-        }
+        paths::append_line_capped(&path, &crate::pyish::json_dumps(&record, false), paths::LOG_MAX_BYTES);
         json!({"verdict": got.verdict, "reason": got.reason, "tier": got.tier})
     }
 }
@@ -613,6 +654,16 @@ pub(super) fn start_tunnels(shared: &Arc<Shared>, fleet: &Arc<crate::remote::Fle
         let tunnel = crate::remote::Tunnel::new(&h.name, local, remote);
         tunnel.start();
         shared.tunnels.lk().insert(h.name.clone(), tunnel);
+        // Its sessions' Helper tools (2026-12-08): the token and the MCP
+        // registration on the host, checked once per start, off this path.
+        // A container host's relay carries hooks only, so it gets none.
+        if crate::remote::via_of(&h.name).container.is_none() {
+            let (me, name) = (Arc::clone(shared), h.name.clone());
+            let _ = std::thread::Builder::new().name(format!("host-tools-{name}")).spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs_f64(crate::timing::secs(5.0)));
+                me.ensure_host_tools(&name);
+            });
+        }
         println!("tunnel {}: host 127.0.0.1:{remote} -> hooks on 127.0.0.1:{local}", h.name);
     }
 }
@@ -629,9 +680,15 @@ fn hook_only(server: tiny_http::Server, shared: Arc<Shared>, host: String) {
     // Parks are held until answered: counted apart, so a few waiting
     // requests never crowd out the host's hooks.
     let parked = Arc::new(AtomicUsize::new(0));
+    // The host's sessions' tool calls (Helpers, requests) may wait for
+    // minutes: counted apart too.
+    let tools = Arc::new(AtomicUsize::new(0));
     for request in server.incoming_requests() {
-        let park = request.url().split('?').next().unwrap_or("").trim_end_matches('/') == "/permission/park";
-        let (count, most) = if park { (&parked, MAX_TUNNEL_PARKS) } else { (&inflight, MAX_TUNNEL_HOOKS) };
+        let path = request.url().split('?').next().unwrap_or("").trim_end_matches('/').to_string();
+        let park = path == "/permission/park";
+        let (count, most) = if park { (&parked, MAX_TUNNEL_PARKS) }
+            else if tunnel_tool(&path).is_some() { (&tools, MAX_TUNNEL_TOOLS) }
+            else { (&inflight, MAX_TUNNEL_HOOKS) };
         let Some(slot) = Slot::take(count, most) else {
             busy(request);
             continue;
@@ -644,7 +701,123 @@ fn hook_only(server: tiny_http::Server, shared: Arc<Shared>, host: String) {
     }
 }
 
+/// The dispatcher's paths a host's own sessions may use through its tunnel
+/// (2026-12-08, Helpers on remote hosts): the request and Helper tools and
+/// a few reads, as (method, path). Each needs the host's token; the caller
+/// is one of that host's sessions (requests.rs x_caller), never this
+/// machine's. Nothing else the dispatcher serves is reachable from a host.
+fn tunnel_tool(path: &str) -> Option<&'static str> {
+    match path {
+        "/api/x/send" | "/api/x/start" | "/api/x/control" | "/api/x/wait" | "/api/x/detach" => Some("POST"),
+        "/api/x/sessions" | "/api/x/inspect" | "/api/x/models" | "/api/events" | "/api/usage" | "/api/fleet/book" => Some("GET"),
+        _ => None,
+    }
+}
+
+/// One tool call from a host: its token checked, then answered as the
+/// window's API would, with the host as the caller's place.
+fn tunnel_tool_call(mut request: tiny_http::Request, shared: &Arc<Shared>, host: &str, path: &str, method: &str) {
+    let given = request.headers().iter()
+        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("X-Imperatorium-Host-Token"))
+        .map(|h| h.value.as_str().to_string())
+        .unwrap_or_default();
+    let ok_token = shared.host_token(host).is_ok_and(|t| !given.is_empty() && providers::same_secret(&t, &given));
+    let (code, bytes) = if request.method().as_str() != method {
+        (405, json!({"error": "wrong method"}).to_string().into_bytes())
+    } else if !ok_token {
+        (403, json!({"ok": false, "error": "wrong or missing host token: run the dispatcher's host setup again (it installs the token)"})
+            .to_string().into_bytes())
+    } else {
+        let url = request.url().to_string();
+        let ctype = request.headers().iter()
+            .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("Content-Type"))
+            .map(|h| h.value.as_str().to_string());
+        let mut raw = Vec::new();
+        if method == "POST" {
+            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(request.as_reader(), 4 * 1024 * 1024 + 1), &mut raw);
+        }
+        crate::peer::set_tunnel(Some(host));
+        crate::peer::set_current(None);
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if method == "POST" {
+                shared.post(path, None, ctype.as_deref(), &raw, 0, None, None)
+            } else {
+                shared.handle("GET", &url)
+            }
+        }));
+        crate::peer::set_tunnel(None);
+        match got {
+            Ok((code, body)) => (code, body.into_parts().0),
+            Err(e) => {
+                eprintln!("imperatorium: tool call from {host} panicked: {}", panic_text(&*e));
+                (500, json!({"ok": false, "error": "internal error"}).to_string().into_bytes())
+            }
+        }
+    };
+    let resp = tiny_http::Response::from_data(bytes).with_status_code(code).with_header(json_header());
+    let _ = request.respond(resp);
+}
+
+/// The host's sessions' mods (2026-12-09: requests to remote sessions):
+/// a beat with the host's token, its session named `host/sid` - the key
+/// that session has here - so a host's mod can only ever speak for that
+/// host's sessions. The permission check answers "ask": auto-approval is
+/// this machine's policy, for this machine's sessions.
+fn tunnel_mod_call(mut request: tiny_http::Request, shared: &Arc<Shared>, host: &str, path: &str) {
+    let given = request.headers().iter()
+        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("X-Imperatorium-Mod"))
+        .map(|h| h.value.as_str().to_string())
+        .unwrap_or_default();
+    let ok_token = shared.host_token(host).is_ok_and(|t| !given.is_empty() && providers::same_secret(&t, &given));
+    let mut raw = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::Read::take(request.as_reader(), 4 * 1024 * 1024 + 1), &mut raw);
+    let body = serde_json::from_slice::<Value>(&raw).ok().filter(|v| v.is_object() && raw.len() <= 4 * 1024 * 1024);
+    let (code, out) = if request.method() != &tiny_http::Method::Post {
+        (405, json!({"error": "wrong method"}))
+    } else if !ok_token {
+        (403, json!({"ok": false, "error": "not the Imperatorium mod"}))
+    } else if body.is_none() {
+        (400, json!({"error": "expected an object"}))
+    } else if path == "/api/mod/check" {
+        (200, json!({"verdict": "ask", "reason": "auto-approval is for this machine's sessions"}))
+    } else {
+        let mut p = body.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let sid = p.get("session_id").and_then(Value::as_str).unwrap_or("").to_string();
+        match (&shared.modlink, !sid.is_empty() && sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
+            (None, _) => (503, json!({"ok": false, "error": "this dispatcher has no mod link"})),
+            (_, false) => (400, json!({"ok": false, "error": "no session_id"})),
+            (Some(link), true) => {
+                p.insert("session_id".into(), json!(snapshot::remote_key(host, &sid)));
+                let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shared.mod_beat(link, &p)));
+                match got {
+                    Ok(v) => (200, v),
+                    Err(e) => {
+                        eprintln!("imperatorium: mod beat from {host} panicked: {}", panic_text(&*e));
+                        (500, json!({"ok": false, "error": "internal error"}))
+                    }
+                }
+            }
+        }
+    };
+    let resp = tiny_http::Response::from_data(out.to_string().into_bytes()).with_status_code(code).with_header(json_header());
+    let _ = request.respond(resp);
+}
+
 fn hook_only_one(mut request: tiny_http::Request, shared: &Arc<Shared>, host: &str) {
+    let path = request.url().split('?').next().unwrap_or("").trim_end_matches('/').to_string();
+    if let Some(method) = tunnel_tool(&path) {
+        return tunnel_tool_call(request, shared, host, &path, method);
+    }
+    if path == "/api/mod/beat" || path == "/api/mod/check" {
+        return tunnel_mod_call(request, shared, host, &path);
+    }
+    // The tunnel's own check (remote.rs reach_cmd): which dispatcher this
+    // port reaches. Says nothing else.
+    if path == "/tunnel" && request.method() == &tiny_http::Method::Get {
+        let body = json!({"imperatorium": crate::remote::instance_id()}).to_string();
+        let _ = request.respond(tiny_http::Response::from_string(body).with_header(json_header()));
+        return;
+    }
     {
         let path = request.url().split('?').next().unwrap_or("").trim_end_matches('/').to_string();
         let park = path == "/permission/park";

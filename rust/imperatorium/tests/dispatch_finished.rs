@@ -160,10 +160,10 @@ fn it_is_a_setting_applied_at_once() {
         .clone();
     assert_eq!(field["applies"], json!("live"), "{field}");
     // A negative number is refused; 48 is taken and applies at once.
-    let (_, bad) = rig.post("/api/settings", &json!({"changes": {"list.hide_finished_hours": "-1"}}));
+    let (_, bad) = rig.post_as_window("/api/settings", &json!({"changes": {"list.hide_finished_hours": "-1"}}));
     assert_eq!(bad["ok"], json!(false), "{bad}");
     assert!(bad["errors"]["list.hide_finished_hours"].is_string(), "{bad}");
-    let (_, got) = rig.post("/api/settings", &json!({"changes": {"list.hide_finished_hours": 48}}));
+    let (_, got) = rig.post_as_window("/api/settings", &json!({"changes": {"list.hide_finished_hours": 48}}));
     assert_eq!(got["ok"], json!(true), "{got}");
     assert_eq!(got["restart"], json!([]));
     rig.invalidate();
@@ -180,7 +180,7 @@ fn it_is_a_setting_applied_at_once() {
 #[test]
 fn a_tile_with_no_process_can_be_taken_off_the_list() {
     let rig = Rig::start();
-    let (code, js) = rig.get("/ui/app.js");
+    let (code, js) = rig.get("/ui/tiles.js");
     assert_eq!(code, 200);
     let js = js.as_str().expect("the script is text").to_string();
     let a = js.find("function tile(s, short").expect("the tile function");

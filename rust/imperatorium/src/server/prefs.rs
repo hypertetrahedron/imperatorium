@@ -109,6 +109,15 @@ impl Shared {
         if changes.keys().any(|k| k.starts_with("background.")) {
             copy("background");
         }
+        // Helpers' limits and cross-session trust and guards are read on
+        // every request (2026-12-08: the helpers ones were marked live but
+        // waited for a restart).
+        if changes.keys().any(|k| k.starts_with("helpers.")) {
+            copy("helpers");
+        }
+        if changes.keys().any(|k| k.starts_with("cross_session.")) {
+            copy("cross_session");
+        }
         // The notifier always takes its channels from the new file.
         copy("notify");
         drop(live);
@@ -122,10 +131,12 @@ impl Shared {
                 )
             })
             .collect();
-        if let (Some(store), false) = (&self.store, flips.is_empty()) {
+        let store = &self.store;
+        if !flips.is_empty() {
             // Kept where /api/notify keeps its switches, which win at start.
             let mut saved = self
-                .state()
+                .store
+                .parts(&["prefs"])
                 .get("prefs")
                 .and_then(|x| x.get("notify"))
                 .and_then(Value::as_object)

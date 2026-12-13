@@ -173,6 +173,75 @@ pub fn resolve(asked: &str, provider: Option<&str>, all: &[Candidate]) -> Resolv
     pick(within)
 }
 
+/// [`resolve`], after the person's aliases (config.json `helpers.aliases`:
+/// `{"cheap": "kimi k2.7 code"}`) and with "latest"/"newest" taken to mean
+/// the newest model that fits the other words: the provider's release date
+/// (`created`, by model id) when known, else the version numbers in its id.
+pub fn resolve_named(asked: &str, provider: Option<&str>, all: &[Candidate], aliases: Option<&Value>,
+                     created: &std::collections::HashMap<String, u64>) -> Resolved {
+    let trimmed = asked.trim();
+    let aliased = aliases.and_then(Value::as_object)
+        .and_then(|m| m.iter().find(|(k, _)| k.eq_ignore_ascii_case(trimmed)).and_then(|(_, v)| v.as_str()))
+        .unwrap_or(trimmed)
+        .to_string();
+    let ws = words(&aliased);
+    if !ws.iter().any(|w| w == "latest" || w == "newest") {
+        return resolve(&aliased, provider, all);
+    }
+    let rest: Vec<String> = key(&ws).into_iter().filter(|w| w != "latest" && w != "newest").collect();
+    if rest.is_empty() {
+        return Resolved::None;
+    }
+    let pool: Vec<&Candidate> = match provider.filter(|p| !p.is_empty()) {
+        Some("claude") => all.iter().filter(|c| c.provider.is_none()).collect(),
+        Some(p) => all.iter().filter(|c| c.provider.as_deref() == Some(p)).collect(),
+        None => all.iter().collect(),
+    };
+    let fits: Vec<&Candidate> = pool.into_iter()
+        .filter(|c| std::iter::once(&c.model).chain(c.names.iter()).any(|n| {
+            let f = key(&words(n));
+            rest.iter().all(|w| f.contains(w))
+        }))
+        .collect();
+    if fits.is_empty() {
+        return Resolved::None;
+    }
+    // The newest generation by the version in its id ("6.2" over "6.1");
+    // within it the usual rules (the one the person listed wins), and only
+    // then the provider's release date - so "the latest Astra" is
+    // gpt-6.2-astra, not gpt-6.2-astra-pro listed nine seconds later
+    // (seen on OpenRouter 2026-12-08).
+    let best = fits.iter().map(|c| version(&c.model)).max().unwrap_or_default();
+    let newest: Vec<&Candidate> = fits.into_iter().filter(|c| version(&c.model) == best).collect();
+    match pick(newest) {
+        Resolved::Many(m) => {
+            let date = |c: &Candidate| created.get(&c.model).copied().unwrap_or(0);
+            let top = m.iter().map(date).max().unwrap_or(0);
+            let dated: Vec<&Candidate> = m.iter().filter(|c| date(c) == top).collect();
+            if top > 0 && dated.len() < m.len() { pick(dated) } else { Resolved::Many(m) }
+        }
+        other => other,
+    }
+}
+
+/// The numbers in a model id, in order: "gpt-6.2-astra" [6, 2],
+/// "kimi-k2.7-code" [2, 7].
+pub fn version(model: &str) -> Vec<u64> {
+    let m = model.rsplit_once('/').map(|(_, x)| x).unwrap_or(model);
+    m.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).filter_map(|x| x.parse().ok()).collect()
+}
+
+/// The closest models to a name that fits none: most words in common.
+pub fn nearest(asked: &str, all: &[Candidate]) -> Vec<String> {
+    let want = key(&words(asked));
+    let mut scored: Vec<(usize, &Candidate)> = all.iter().map(|c| {
+        let have: Vec<String> = std::iter::once(&c.model).chain(c.names.iter()).flat_map(|n| key(&words(n))).collect();
+        (want.iter().filter(|w| have.iter().any(|h| h == *w || (w.len() >= 3 && h.starts_with(w.as_str())))).count(), c)
+    }).filter(|(n, _)| *n > 0).collect();
+    scored.sort_by_key(|x| std::cmp::Reverse(x.0));
+    scored.iter().take(5).map(|(_, c)| format!("{} [{}]", c.model, c.label)).collect()
+}
+
 fn pick(found: Vec<&Candidate>) -> Resolved {
     // One model the login and a provider both serve: the login.
     let login: Vec<&Candidate> = found.iter().copied().filter(|c| c.provider.is_none()).collect();
@@ -386,6 +455,7 @@ pub fn parse_result(stdout: &str) -> Value {
         "turns": r["num_turns"],
         "claude_cost": r["total_cost_usd"],
         "denied": r["permission_denials"].as_array().map(|a| a.len()).unwrap_or(0),
+        "cache_read_tokens": r["usage"]["cache_read_input_tokens"],
     });
     if let Some(text) = r["result"].as_str() {
         out["answer"] = json!(text);
@@ -519,6 +589,25 @@ pub fn plan_slug(tail: &str) -> Option<String> {
     })
 }
 
+/// The plan files a transcript's tail names, most likely first (at most 5):
+/// its newest slug's, then each `plans/<name>.md` it mentions, newest
+/// first. A resumed conversation gets a new slug, and its plan file is
+/// named only in the file-history snapshots it carries over (seen live
+/// 2026-12-09).
+pub fn plan_names(tail: &str) -> Vec<String> {
+    let mut out: Vec<String> = plan_slug(tail).into_iter().collect();
+    let re = regex::Regex::new(r"plans(?:/|\\\\)+([A-Za-z0-9_-]{1,200})\.md").expect("a valid pattern");
+    let mut named: Vec<String> = re.captures_iter(tail).map(|c| c[1].to_string()).collect();
+    named.reverse();
+    for n in named {
+        if valid_slug(&n) && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out.truncate(5);
+    out
+}
+
 /// A slug names a file: letters, digits and dashes only.
 pub fn valid_slug(s: &str) -> bool {
     !s.is_empty() && s.len() <= 200 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -609,19 +698,14 @@ pub fn money(x: f64) -> String {
 }
 
 /// A Helper's id: `h-` and six hex digits.
+/// A new Helper id: short, so 24 random bits - the caller checks it is not
+/// taken (`helper_start`).
 pub fn new_id() -> String {
-    format!("h-{}", &uuid4().replace('-', "")[..6])
+    format!("h-{}", crate::paths::random_hex(3))
 }
 
 /// A random (version 4) UUID, for a Helper's session id.
-pub fn uuid4() -> String {
-    let mut b = [0u8; 16];
-    getrandom::getrandom(&mut b).expect("random bytes");
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
-}
+pub use crate::paths::uuid4;
 
 pub fn valid_id(id: &str) -> bool {
     id.len() == 8 && id.starts_with("h-") && id[2..].chars().all(|c| c.is_ascii_hexdigit())
@@ -735,6 +819,40 @@ mod tests {
     }
 
     #[test]
+    fn latest_aliases_and_nearest() {
+        let c = |m: &str, n: &str| Candidate {model: m.into(), provider: Some("openrouter".into()), label: n.into(),
+                                               names: vec![n.into()], listed: false};
+        let all = vec![c("openai/gpt-6.1-astra", "GPT-6.1 Astra"), c("openai/gpt-6.2-astra", "GPT-6.2 Astra"),
+                       c("openai/gpt-6.2-sol", "GPT-6.2 Sol"), c("moonshotai/kimi-k2.7-code", "Kimi K2.7 Code")];
+        let none = std::collections::HashMap::new();
+        let one = |asked: &str, created: &std::collections::HashMap<String, u64>| match resolve_named(asked, None, &all, None, created) {
+            Resolved::One(c) => c.model,
+            other => panic!("{asked}: {other:?}"),
+        };
+        assert_eq!(one("the latest Astra model", &none), "openai/gpt-6.2-astra");
+        // 6.2 Sol and 6.2 Astra are equally new: not guessed.
+        assert!(matches!(resolve_named("newest gpt", None, &all, None, &none), Resolved::Many(m) if m.len() == 2));
+        // A newer release of an older version does not win; within the
+        // newest version the listed one does, else the newest release.
+        let mut dated = std::collections::HashMap::new();
+        dated.insert("openai/gpt-6.1-astra".to_string(), 2_000_000_000u64);
+        assert_eq!(one("latest astra", &dated), "openai/gpt-6.2-astra");
+        let mut pro = all.clone();
+        pro.push(c("openai/gpt-6.2-astra-pro", "GPT-6.2 Astra Pro"));
+        let mut d2 = std::collections::HashMap::new();
+        d2.insert("openai/gpt-6.2-astra-pro".to_string(), 1_794_938_432u64);
+        d2.insert("openai/gpt-6.2-astra".to_string(), 1_794_938_423u64);
+        let got = |all: &[Candidate]| match resolve_named("latest astra", None, all, None, &d2) { Resolved::One(c) => c.model, o => panic!("{o:?}") };
+        assert_eq!(got(&pro), "openai/gpt-6.2-astra-pro", "none listed: the newest release");
+        pro.iter_mut().filter(|c| c.model == "openai/gpt-6.2-astra").for_each(|c| c.listed = true);
+        assert_eq!(got(&pro), "openai/gpt-6.2-astra", "the one the person listed");
+        let aliases = json!({"cheap": "kimi k2.7 code"});
+        assert!(matches!(resolve_named("Cheap", None, &all, Some(&aliases), &none), Resolved::One(c) if c.model.contains("kimi")));
+        assert!(nearest("gpt astro", &all)[0].contains("gpt"));
+        assert_eq!(version("moonshotai/kimi-k2.7-code"), vec![2, 7]);
+    }
+
+    #[test]
     fn a_name_that_fits_several_is_not_guessed() {
         match resolve("gpt luna", None, &cands()) {
             Resolved::Many(m) => {
@@ -833,6 +951,19 @@ mod tests {
         assert_eq!(plan_slug(tail).as_deref(), Some("plan-add-readme-1d6c"));
         assert_eq!(plan_slug("{\"slug\":\"../../etc\"}"), None);
         assert_eq!(plan_slug("not json"), None);
+    }
+
+    #[test]
+    fn a_resumed_conversations_plan_is_found_by_the_file_it_names() {
+        // Resumed, every entry has the new session's slug; the plan file is
+        // named only in the snapshots carried over (as Claude Code 2.1.340
+        // writes them, and as a Windows path).
+        let tail = concat!(
+            r#"{"type":"file-history-snapshot","snapshot":{"trackedFileBackups":{"/home/les/.claude/plans/old-plan-of-3eef.md":{"version":1}}}}"#, "\n",
+            r#"{"type":"file-history-snapshot","snapshot":{"trackedFileBackups":{"C:\\Users\\me\\.claude\\plans\\win-plan.md":{"version":1}}}}"#, "\n",
+            r#"{"type":"user","slug":"new-slug-of-7905","message":{"content":"go on"}}"#, "\n");
+        assert_eq!(plan_names(tail), ["new-slug-of-7905", "win-plan", "old-plan-of-3eef"]);
+        assert_eq!(plan_names(r#"{"x":"/tmp/plans/../../etc/passwd.md"}"#), Vec::<String>::new());
     }
 
     #[test]

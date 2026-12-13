@@ -1,8 +1,8 @@
 # What the command line can do that the window cannot
 
 Last checked: 2026-11-30 (and the Settings controls added the same day,
-listed at the end), against `cli.rs` `COMMANDS` and the window's
-scripts (`imperatorium/web/app.js`, `settings.js`, `matrix.js`,
+listed at the end), against `cli/mod.rs` `COMMANDS` and the window's
+scripts (`imperatorium/web/tiles.js` ... `boot.js` (what `app.js` was), `settings.js`, `matrix.js`,
 `shared.js`). Something counts as "in the window" only when a control there
 reaches it; an `/api/...` endpoint with no control does not.
 

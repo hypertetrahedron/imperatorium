@@ -145,6 +145,12 @@ impl Shared {
         shown["where"] = json!(where_);
         shown["mid_turn"] = json!(cut_needed);
         if truthy(p.get("plan")) {
+            // What its terminal will ask before it runs, said before it
+            // starts (preflight.rs, 2026-12-08): the mode asked for, else for a
+            // resume or fork the one it carries on in.
+            let mode = text("permission_mode")
+                .or_else(|| parent.as_deref().filter(|_| kind != Kind::New).and_then(|s| self.seen(s).mode));
+            shown["expect"] = crate::preflight::hints_json(&crate::preflight::for_start(&plan.folder, mode.as_deref()));
             shown["ok"] = json!(true);
             return shown;
         }
@@ -290,9 +296,21 @@ impl Shared {
         };
         // The mode it starts in, said back: the window notes a change.
         let mode = options.get("permission_mode").cloned().unwrap_or(Value::Null);
+        // And noted under its id, with the model it was started on, so the
+        // status bar has both before it reports in (2026-12-08).
+        // None named: what the settings name, on the login (a provider
+        // profile's settings pick its own).
+        let model = options.get("resume_model").or(options.get("model")).and_then(Value::as_str).map(str::to_string)
+            .or_else(|| if profile.is_none() && kind == Kind::New { crate::preflight::settings_model(run_in) } else { None });
         let said = |got: Result<Value, String>| got.map(|mut v| {
             if v.is_object() {
                 v["permission_mode"] = mode.clone();
+                if let Some(sid) = v.get("session_id").and_then(Value::as_str) {
+                    self.live.note_start(sid, mode.as_str(), model.as_deref());
+                }
+                // What its terminal will ask first, for the window to say
+                // while it waits to show up (preflight.rs).
+                v["expect"] = crate::preflight::hints_json(&crate::preflight::for_start(run_in, mode.as_str()));
             }
             v
         });
@@ -425,9 +443,7 @@ impl Shared {
                     Err(err) => e["error"] = json!(err),
                 }
             }
-            if let Some(store) = &me.store {
-                store.add_event_json(e);
-            }
+            me.store.add_event_json(e);
             me.invalidate();
         });
         Ok(())

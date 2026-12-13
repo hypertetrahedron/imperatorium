@@ -24,6 +24,14 @@
 
 use std::sync::OnceLock;
 
+/// Unix seconds as a float: the one wall-clock read every module shares.
+pub fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
 /// The variable's name, for the docs and the tests that set it.
 pub const ENV: &str = "IMPERATORIUM_TEST_TIME_SCALE";
 

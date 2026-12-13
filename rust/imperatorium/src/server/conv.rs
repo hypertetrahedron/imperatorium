@@ -82,12 +82,14 @@ impl Shared {
         let merged = conversation::merge_turns_ref(&raw);
         let sig = signature(&merged);
         let merged_json = serde_json::to_string(&merged).map_err(|e| e.to_string())?;
+        let prev = self.convs.lk().get(sid).filter(|old| old.sig != sig).map(|old| (old.sig.clone(), old.merged.clone()));
         let entry = Arc::new(Cached {
             stamp: stamp.clone().unwrap_or_default(),
             raw,
             merged,
             merged_json,
             sig,
+            prev,
         });
         if stamp.is_some() {
             let budget = self.conv_budget();
@@ -152,17 +154,7 @@ impl Shared {
         };
         let limit = int("limit") as usize;
         let blocks = int("blocks");
-        // _row(session, max_age=LOOKUP_AGE): a 15 s old snapshot will do,
-        // and a fresh one (at most 2 s old) is asked only when it is missing.
-        let hit = |rows: &[Row]| {
-            rows.iter()
-                .find(|r| {
-                    r.get("sessionId").and_then(Value::as_str) == Some(session.as_str())
-                        || r.get("id").and_then(Value::as_str) == Some(session.as_str())
-                })
-                .cloned()
-        };
-        let row = hit(&self.sessions(15.0)).or_else(|| hit(&self.sessions(2.0)));
+        let row = self.lookup_row(&session);
         let sid = row
             .as_ref()
             .and_then(|r| r.get("sessionId").and_then(Value::as_str))
@@ -203,6 +195,16 @@ impl Shared {
         // into the body, rather than copied and serialised on every poll.
         if let Ok(c) = &cached {
             let known = q.get("known").map(String::as_str) == Some(c.sig.as_str());
+            // The window has the version before: only the items from the
+            // first that differs (`from`), which it splices onto its own.
+            if let (Some((psig, pitems)), true, false) = (&c.prev, limit == 0 && blocks == 0, known) {
+                if q.get("known").map(String::as_str) == Some(psig.as_str()) && q.contains_key("delta") {
+                    let from = pitems.iter().zip(&c.merged).take_while(|(a, b)| a == b).count();
+                    return (200, Body::Json(json!({"session": session, "items": c.merged[from..], "from": from,
+                                                   "total": c.merged.len(), "sig": c.sig,
+                                                   "name": field("name"), "cwd": field("cwd")})));
+                }
+            }
             if limit == 0 && blocks == 0 && !known {
                 let text = format!(
                     "{{\"session\":{},\"items\":{},\"sig\":{},\"name\":{},\"cwd\":{}}}",
@@ -381,6 +383,10 @@ pub(super) struct Cached {
     /// `merged` serialised once, for the full-conversation answer.
     merged_json: String,
     sig: String,
+    /// The version before this one (its signature and items): a window that
+    /// has it is sent only what changed (`from`), not the whole conversation
+    /// on every append (2026-12-12 review, P3).
+    prev: Option<(String, Vec<Value>)>,
 }
 
 /// convcache.signature: sha1 of json.dumps(items, sort_keys=True), 16 hex.
@@ -402,8 +408,12 @@ pub fn signature(items: &[Value]) -> String {
 /// sessionstat.transcript_path (the newest projects/*/<id>.jsonl, a miss
 /// remembered for a moment so a poll for a session with no transcript yet
 /// does not list every folder each time), with its size and mtime.
+/// The stamp of the very file the chat is parsed from (sessions::chain_json:
+/// the first folder holding it, as Python read it): the newest copy was
+/// stamped while the first was parsed, so with one id in two folders the
+/// cache could keep a stale chat (2026-12-12 review, D1).
 fn transcript_stamp(sid: &str) -> Option<(PathBuf, u64, u128)> {
-    let p = sessionstat::transcript_path(sid)?;
+    let p = crate::transcript::locate_first(&crate::paths::projects_dir(), sid)?;
     let meta = std::fs::metadata(&p).ok()?;
     let mtime = meta
         .modified()
@@ -444,6 +454,7 @@ mod tests {
                 merged: vec![],
                 merged_json: "x".repeat(*w),
                 sig: String::new(),
+                prev: None,
             };
             convs.insert(format!("s{i}"), Arc::new(c));
         }

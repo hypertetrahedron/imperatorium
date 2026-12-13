@@ -145,7 +145,7 @@ fn fleet_mcp_speaks_json_rpc_over_stdio() {
     assert_eq!(init["result"]["serverInfo"]["name"], "imperatorium");
     assert!(ask(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_null());
     let status = ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                            "params": {"name": "fleet_status", "arguments": {}}}));
+                            "params": {"name": "sessions", "arguments": {}}}));
     let text = status["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("mcp-one"), "{text}");
     assert_eq!(status["result"]["isError"], false);
@@ -154,7 +154,7 @@ fn fleet_mcp_speaks_json_rpc_over_stdio() {
     let text = proposed["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("\"proposed\""), "{text}");
     let wrong = ask(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-                           "params": {"name": "session_detail", "arguments": {"session": "nobody-at-all"}}}));
+                           "params": {"name": "inspect", "arguments": {"id": "nobody-at-all"}}}));
     assert_eq!(wrong["result"]["isError"], true);
     drop(stdin);
     let _ = child.wait();

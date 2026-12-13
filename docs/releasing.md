@@ -91,7 +91,7 @@ section:
 | The minimum Claude Code version | `install.rs` prerequisites |
 | The HTTP API (`/api/*`) that the window, Stream Deck and scripts use | `server/` |
 | The `remote-channel` protocol between the dispatcher and a host's binary | `remote.rs` |
-| The CLI's subcommands and flags | `cli.rs` |
+| The CLI's subcommands and flags | `cli/mod.rs` |
 | The release layout: `manifest.json`, asset names, `SHA256SUMS` | `release.rs` — **old installed binaries read this to update themselves, so it can only ever grow** |
 
 The last row is special: an installed 0.4.0 will read the manifest of every

@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  SCRIPT, CSS, MATRIX_SCRIPT, MATRIX_CSS, between, matrixJs, evalJson, cat, renderShell, renderMatrix,
+  SCRIPT, CSS, MATRIX_SCRIPT, MATRIX_CSS, MATRIX_JS, TASKMAP, VIEWS, between, matrixJs, evalJson, cat, renderShell, renderMatrix,
   assertIn, assertNotIn, assertLess, assertLessEqual, assertGreaterEqual, assertAlmostEqual,
 } from "./load.mjs";
 
@@ -133,18 +133,73 @@ describe("ChatMatrix", () => {
     assertLess(button, shell.indexOf("id=new"));
     assertIn('aria-label="Chat Matrix"', shell);
     assertIn("<svg", shell.slice(button, shell.indexOf("id=new")));
-    for (const needle of ['window.open("/matrix", MATRIX', 'matrixChannel.postMessage("close")',
-                          '$("#matrixbtn").onclick = toggleMatrix']) {
-      assertIn(needle, SCRIPT);
+    for (const needle of ['$("#matrixbtn").onclick = () => sysButton("matrix")', "window.open(url, name, size)",
+                          'matrix: {el: "#matrixview", btn: "#matrixbtn", url: "/matrix"']) {
+      assertIn(needle, VIEWS);
     }
   });
 
-  it("the page answers close and says it is up", () => {
-    for (const needle of ['"imperatorium-matrix"', 'e.data === "close") window.close()',
-                          'postMessage("open")', 'postMessage("closed")']) {
+  // 2026-12-12 (user request): the button shows the matrix where the chat
+  // goes; Pop out moves it to its own window, as it always opened before.
+  it("shows where the chat goes, with the grid, its gone line and Pop out", () => {
+    const shell = renderShell();
+    assertIn("<div id=matrixview hidden><div id=mx><div id=grid></div><div id=gone hidden>", shell);
+    assertLess(shell.indexOf("id=sessionpane"), shell.indexOf("id=matrixview"));
+    assertIn("<div id=sysctl><button id=popbtn", shell);
+    assertIn("#app.sys #sysctl{display:flex", CSS);
+    assertIn("#app.sys #headctl,#app.sys #ask,#app.sys #decide,#app.sys #coldbar{display:none!important}", CSS);
+    // The grid fits the box it fills, not the window: the sidebar takes some.
+    assertIn("const W = box.clientWidth - 2 * EDGE, H = box.clientHeight - 2 * EDGE;", MATRIX_JS);
+    assertIn('new ResizeObserver(() => { if (mxOn) drawMatrix(); }).observe($("#mx"))', MATRIX_JS);
+    assertIn('$("#popbtn").onclick = () => { if (SYS[view] && popOut(view)) backToChat(); };', VIEWS);
+  });
+
+  it("the button shows it here, goes back to the chat, or brings the popped-out window forward", () => {
+    const run = (view, up) => evalJson(cat(
+      "let did = []; const view = ", JSON.stringify(view), ";",
+      "const popUp = () => ", String(up), ", backToChat = () => did.push('chat'),",
+      " popOut = w => did.push('raise ' + w), openSysView = w => did.push('show ' + w);",
+      between(VIEWS, "function sysButton(", "\n}\n"), "\n}\n",
+      "sysButton('matrix'); process.stdout.write(JSON.stringify(did));"));
+    assert.deepEqual(run("session", false), ["show matrix"]);
+    assert.deepEqual(run("matrix", false), ["chat"]);
+    assert.deepEqual(run("map", true), ["raise matrix"]);
+  });
+
+  it("the popped-out page says it is up and closes once the main window takes it back", () => {
+    for (const needle of ['new BroadcastChannel("imperatorium-" + which)', 'poppedOut("matrix")',
+                          'postMessage("open")', 'postMessage("closed")',
+                          "else if (e.data && e.data.docked){ docked = true; window.close(); }",
+                          '$("#mxdock").onclick = () => matrixPop.dock();', "matrixShow(true);"]) {
       assertIn(needle, MATRIX_SCRIPT);
     }
-    assertIn("<title>Chat Matrix</title>", renderMatrix());
+    const page = renderMatrix();
+    assertIn("<title>Chat Matrix</title>", page);
+    assertIn("<body class=mxpage>", page);
+    assertIn("id=mxdock", page);
+    // No main window to answer: one is opened on the matrix.
+    assertIn('window.open("/?view=" + which, "imperatorium-main")', MATRIX_SCRIPT);
+    assertIn('if (v === "matrix" || v === "map") addEventListener("DOMContentLoaded", () => setView(v), {once: true});', SCRIPT);
+  });
+
+  it("its styles stay inside the matrix, so the main window's tiles are left alone", () => {
+    for (const line of MATRIX_CSS.split("\n")) {
+      if (/^[.#]/.test(line)) assert.ok(/^(#mx[ {]|#mxbar|#matrixview|#grid|\.mxpage)/.test(line), line);
+    }
+  });
+
+  it("its script and the window's share no top-level name", () => {
+    // One page, one global scope: a second `function openStream` silently
+    // replaced the window's own (matrix.js had one). A second const or let
+    // is a syntax error, which parsing the page as one script finds.
+    const seen = new Map();
+    for (const [file, src] of [["window", SCRIPT], ["taskmap", TASKMAP], ["matrix", MATRIX_JS], ["views", VIEWS]]) {
+      for (const m of src.matchAll(/^(?:async function|function) ([A-Za-z_$][\w$]*)/gm)) {
+        assert.ok(!seen.has(m[1]), `${m[1]} in ${file} and ${seen.get(m[1])}`);
+        seen.set(m[1], file);
+      }
+    }
+    new Function(SCRIPT + TASKMAP + MATRIX_JS + VIEWS);
   });
 
   it("tiles stretch to fill once the grid is chosen", () => {
@@ -158,7 +213,7 @@ describe("ChatMatrix", () => {
     // 2026-12-03: people wanted a little more than fits, by the wheel alone.
     assertIn(".tb{flex:1;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;", MATRIX_CSS);
     assertIn(".stat{padding:10px 12px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;", MATRIX_CSS);
-    assertIn(".tb::-webkit-scrollbar,.stat::-webkit-scrollbar{display:none}", MATRIX_CSS);
+    assertIn("#mx .tb::-webkit-scrollbar,#mx .stat::-webkit-scrollbar{display:none}", MATRIX_CSS);
     // flex-end put what overflows above the top, out of the wheel's reach.
     assertNotIn("justify-content:flex-end", between(MATRIX_CSS, ".tb{", "}"));
     assertIn(".tb > :first-child{margin-top:auto}", MATRIX_CSS);
@@ -176,36 +231,35 @@ describe("ChatMatrix", () => {
   });
 
   it("a double click shows the session in the main window", () => {
-    for (const needle of ['addEventListener("dblclick"', "channel.postMessage({select: sid})",
+    for (const needle of ['addEventListener("dblclick"', "matrixHost.open(el.dataset.sid)", "toMain({select: sid}",
                           "window.opener.focus()", 'window.open("/?session=" + encodeURIComponent(sid)',
-                          "el.dataset.sid = t.sessionId"]) {
+                          "el.dataset.sid = t.sessionId", "matrixHost.open = sid => matrixPop.open(sid);"]) {
       assertIn(needle, MATRIX_SCRIPT);
     }
-    for (const needle of ["matrixChannel.postMessage({selected: m.select})",
-                          'new URLSearchParams(location.search).get("session")',
-                          'window.name = "imperatorium-main"']) {
+    assertIn("p.channel.postMessage({selected: m.select})", VIEWS);
+    // Where the chat goes, a double click opens the session right there.
+    assertIn("matrixHost.open = sid => { if (sessions.some(x => key(x) === sid)) select(sid); else follow(sid); };", VIEWS);
+    for (const needle of ['asked = q.get("session")', 'window.name = "imperatorium-main"']) {
       assertIn(needle, SCRIPT);
     }
   });
 
-  it("the main window selects what the matrix asks for", () => {
-    const body = SCRIPT.slice(SCRIPT.indexOf("if (matrixChannel) matrixChannel.onmessage"),
-                              SCRIPT.indexOf("function toggleMatrix"));
-    assert.ok(body.length > 0);
+  it("the main window selects what the popped-out matrix asks for, and takes it back", () => {
     const got = evalJson(cat(
-      "let sent = [], picked = [], followed = [], sessions = [{sessionId: 'a'}], matrixSeen = 0;",
+      "let sent = [], picked = [], followed = [], shown = [], seen = [], sessions = [{sessionId: 'a'}];",
       "const key = s => s.sessionId, select = id => picked.push(id),",
-      " follow = id => followed.push(id), showMatrixButton = () => {};",
+      " follow = id => followed.push(id), drawSysButtons = () => {}, openSysView = w => shown.push(w);",
       "const window = {focus(){}}, Date = {now: () => 5};",
-      "const matrixChannel = {postMessage: m => sent.push(m)};",
-      body,
-      "matrixChannel.onmessage({data: {select: 'a'}});",
-      "matrixChannel.onmessage({data: {select: 'later'}});",
-      "matrixChannel.onmessage({data: 'open'});",
-      "process.stdout.write(JSON.stringify([sent, picked, followed, matrixSeen]));"));
-    const [sent, picked, followed, seen] = got;
-    assert.deepEqual(sent, [{ selected: "a" }, { selected: "later" }]);
-    assert.deepEqual([picked, followed, seen], [["a"], ["later"], 5]);
+      "const pops = {matrix: {win: {}, seen: 0, channel: {postMessage: m => sent.push(m)}}};",
+      between(VIEWS, "function popHeard(", "\n}\n"), "\n}\n",
+      "popHeard('matrix', {select: 'a'});",
+      "popHeard('matrix', {select: 'later'});",
+      "popHeard('matrix', 'open'); seen.push(pops.matrix.seen);",
+      "popHeard('matrix', {dock: true}); seen.push(pops.matrix.seen, pops.matrix.win);",
+      "process.stdout.write(JSON.stringify([sent, picked, followed, seen, shown]));"));
+    const [sent, picked, followed, seen, shown] = got;
+    assert.deepEqual(sent, [{ selected: "a" }, { selected: "later" }, { docked: true }]);
+    assert.deepEqual([picked, followed, seen, shown], [["a"], ["later"], [5, 0, null], ["matrix"]]);
   });
 
   it("no custom property refers to itself", () => {

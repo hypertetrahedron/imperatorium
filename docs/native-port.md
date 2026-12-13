@@ -84,7 +84,7 @@ Module map of `rust/imperatorium/src/`:
 
 | Area | Modules |
 |---|---|
-| Entry and command line | `main.rs` (subcommand dispatch), `cli.rs` (the `status`, `send`, `queue`, `history`... commands), `service.rs`, `service_ctl.rs` (scheduled tasks, systemd units, launchd agents), `install.rs`, `update.rs`, `release.rs`, `signing.rs`, `statever.rs` |
+| Entry and command line | `main.rs` (subcommand dispatch), `cli/` (`mod.rs`: dispatch and the small commands; `helper.rs`, `relay.rs`, `service.rs`, `testrun.rs`: the larger groups; the `status`, `send`, `queue`, `history`... commands), `service.rs`, `service_ctl.rs` (scheduled tasks, systemd units, launchd agents), `install.rs`, `update.rs`, `release.rs`, `signing.rs`, `statever.rs` |
 | Claude Code hooks and policy | `hooks.rs` (`hook`, `statusline`, `permission`), `http.rs` (the one call hooks make), `policy.rs`, `pending.rs` (decisions waiting for a person), `live.rs` (tool events per session), `usage.rs` |
 | The dispatcher | `server/` (`mod.rs`, `route.rs` GET and POST dispatch, `snapshot.rs`, `conv.rs`, `dispatch.rs`, `hook.rs`, `prefs.rs`, `spend.rs`, `alerts.rs`, `views.rs`, `fleet.rs`, `spawn.rs`, `remote_setup.rs`), `store.rs` (state file), `registry.rs` (which sessions exist), `timer.rs`, `timing.rs`, `locks.rs` |
 | Transcripts | `transcript.rs`, `sessions.rs`, `conversation.rs`, `sessionstat.rs`, `history.rs`, `timeline.rs`, `activity.rs`, `taskout.rs`, `costs.rs`, `account_spend.rs`, `matrix.rs` |

@@ -49,7 +49,7 @@ pub fn press_escape(pid: u32) -> Result<(), String> {
 }
 
 fn alive(pid: u32) -> bool {
-    crate::procs::process_table().iter().any(|p| p.0 == pid)
+    crate::proc::pid_alive(pid)
 }
 
 /// How long a session is given to end after /exit (or SIGTERM) before it
@@ -129,16 +129,6 @@ pub fn type_keys(pid: u32, chunks: &[&str]) -> bool {
 /// imperatorium-c9), though PROCESS_TERMINATE alone is granted on one.
 /// taskkill is still tried if that fails.
 fn kill(pid: u32) {
-    #[cfg(windows)]
-    {
-        let below = crate::procs::descendants(pid, &crate::procs::process_table());
-        for p in below.iter().rev() {
-            let _ = crate::procs::kill(*p);
-        }
-        if crate::procs::kill(pid).is_ok() {
-            return;
-        }
-    }
     crate::proc::kill_pid_tree(pid);
 }
 

@@ -118,11 +118,7 @@ pub struct Facts {
     pub pyhooks: bool,
 }
 
-fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
-    let re = regex::Regex::new(r"(\d+)\.(\d+)\.(\d+)").ok()?;
-    let c = re.captures(text)?;
-    Some((c[1].parse().ok()?, c[2].parse().ok()?, c[3].parse().ok()?))
-}
+use crate::install::parse_version;
 
 pub fn parse_probe(text: &str) -> Facts {
     let mut f = Facts::default();
@@ -200,23 +196,14 @@ pub fn host_entry(name: &str, claude: Option<&str>, label: Option<&str>, tunnel:
 /// any keys the existing entry had that this one does not set (python,
 /// ports, a tunnel's own port numbers...).
 pub fn upsert_host(cfg: &Value, entry: &Value) -> (Value, &'static str) {
-    let mut cfg = cfg.clone();
-    if !cfg.is_object() {
-        cfg = json!({});
-    }
-    let root = cfg.as_object_mut().expect("an object");
-    let block = root.entry("remote").or_insert_with(|| json!({}));
-    if !block.is_object() {
-        *block = json!({});
-    }
-    let block = block.as_object_mut().expect("an object");
+    // Owned pieces, put back at the end: what is not an object (or an
+    // array) is replaced by an empty one, with nothing to unwrap.
+    let mut root = cfg.as_object().cloned().unwrap_or_default();
+    let mut block = root.get("remote").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut hosts = block.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
     block.insert("enabled".into(), json!(true));
-    let hosts = block.entry("hosts").or_insert_with(|| json!([]));
-    if !hosts.is_array() {
-        *hosts = json!([]);
-    }
-    let hosts = hosts.as_array_mut().expect("an array");
     let name = host_name(entry);
+    let mut status = "added";
     for slot in hosts.iter_mut() {
         let old = match &*slot {
             Value::String(s) => json!({"name": s}),
@@ -235,11 +222,16 @@ pub fn upsert_host(cfg: &Value, entry: &Value) -> (Value, &'static str) {
                 merged.shift_remove("tunnel");
             }
             *slot = Value::Object(merged);
-            return (cfg, "replaced");
+            status = "replaced";
+            break;
         }
     }
-    hosts.push(entry.clone());
-    (cfg, "added")
+    if status == "added" {
+        hosts.push(entry.clone());
+    }
+    block.insert("hosts".into(), Value::Array(hosts));
+    root.insert("remote".into(), Value::Object(block));
+    (Value::Object(root), status)
 }
 
 pub fn remove_host(cfg: &Value, name: &str) -> (Value, bool) {
@@ -333,7 +325,7 @@ fn offer_key_login(host: &str, yes: bool) -> bool {
         "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qxF {q} ~/.ssh/authorized_keys || cat >> ~/.ssh/authorized_keys)",
         q = remote::sh_quote(&pubkey)
     );
-    let program = crate::paths::env_nonempty("IMPERATORIUM_SSH").unwrap_or_else(|| "ssh".into());
+    let program = remote::ssh_program();
     let child = std::process::Command::new(program)
         .args(["-o", "StrictHostKeyChecking=accept-new", host, &script])
         .stdin(std::process::Stdio::piped())
@@ -383,7 +375,7 @@ fn remote_hooks(host: &str, home: &str, uninstall: bool) -> Result<(), String> {
             return Err(format!("{host}: {binary} is not there yet. The dispatcher puts it there on first use; to do it now: imperatorium remote add {host}"));
         }
     }
-    let changes = crate::install::apply_remote_hooks(&mut settings, uninstall, &binary);
+    let changes = crate::claude_settings::apply_remote_hooks(&mut settings, uninstall, &binary);
     say(format!("settings : {host}:{path}"));
     say(format!("hooks    : {binary} hook"));
     if changes.is_empty() {
@@ -392,7 +384,7 @@ fn remote_hooks(host: &str, home: &str, uninstall: bool) -> Result<(), String> {
     for c in &changes {
         say(format!("  {c}"));
     }
-    let stamp = crate::install::stamp();
+    let stamp = crate::claude_settings::stamp();
     let body = (json_dumps_indent(&Value::Object(settings), 2) + "\n").into_bytes();
     let q = remote::sh_quote(&path);
     let write = format!(
@@ -860,10 +852,13 @@ mod tests {
         let mut s: Map<String, Value> = serde_json::from_value(json!({"theme": "dark", "hooks": {
             "Stop": [{"hooks": [{"type": "command", "command": "python3", "args": ["/home/me/.claude/imperatorium/cc_hook.py"]}]},
                      {"hooks": [{"type": "command", "command": "someone-else"}]}]}})).unwrap();
-        let changes = crate::install::apply_remote_hooks(&mut s, false, bin);
+        let changes = crate::claude_settings::apply_remote_hooks(&mut s, false, bin);
         assert!(changes.contains(&"replace Stop".to_string()) && changes.contains(&"add SessionStart".to_string()), "{changes:?}");
         let hooks = s["hooks"].as_object().unwrap();
-        assert!(!hooks.contains_key("PreToolUse"));
+        // The tool hooks too (2026-12-12): the hosts its calls reach.
+        for ev in ["PreToolUse", "PostToolUse", "PostToolUseFailure"] {
+            assert_eq!(hooks[ev][0]["hooks"][0]["args"], json!(["hook"]), "{ev}");
+        }
         // Its permission requests come to the window here, through the
         // tunnel: no policy there, held until answered.
         let perm = &hooks["PermissionRequest"][0]["hooks"][0];
@@ -876,7 +871,7 @@ mod tests {
         assert_eq!(stop[1]["hooks"][0]["args"], json!(["hook"]));
         assert_eq!(s["theme"], json!("dark"));
         // Taking them away leaves the stranger's.
-        crate::install::apply_remote_hooks(&mut s, true, bin);
+        crate::claude_settings::apply_remote_hooks(&mut s, true, bin);
         assert_eq!(s["hooks"]["Stop"].as_array().unwrap().len(), 1);
         assert_eq!(s["hooks"].as_object().unwrap().len(), 1, "{:?}", s["hooks"]);
     }

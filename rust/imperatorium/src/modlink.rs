@@ -73,6 +73,14 @@ pub fn can_stop(version: Option<&Value>) -> bool {
     at_least(version, STOP_SINCE)
 }
 
+/// Mod 0.6.1 compares a guarded stop's turn with its own before aborting.
+pub const GUARDED_STOP_SINCE: (u64, u64, u64) = (0, 6, 1);
+
+/// Pure: whether a mod of `version` honours a stop meant for one turn.
+pub fn can_stop_turn(version: Option<&Value>) -> bool {
+    at_least(version, GUARDED_STOP_SINCE)
+}
+
 /// Pure: whether a mod of `version` runs ops.
 pub fn can_ops(version: Option<&Value>) -> bool {
     at_least(version, OPS_SINCE)
@@ -97,22 +105,11 @@ pub fn load_token(folder: &Path) -> Result<String, String> {
     Ok(token)
 }
 
-#[cfg(unix)]
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    f.write_all(text.as_bytes())
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    std::fs::write(path, text)
+pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    // Whole and owner-only (paths::write_atomic_private): a reader never sees
+    // a token cut short and mints another, and an older looser file's mode
+    // does not carry over.
+    crate::paths::write_atomic_private(path, text.as_bytes())
 }
 
 fn base64url(raw: &[u8]) -> String {
@@ -190,117 +187,7 @@ pub fn statusline_payload(usage: &Value) -> Value {
 /// modlink._epoch: an ISO 8601 time (as datetime.fromisoformat reads it,
 /// "Z" for UTC) as epoch seconds, or None.
 pub fn epoch(iso: Option<&Value>) -> Option<f64> {
-    let s = iso?
-        .as_str()
-        .filter(|s| !s.is_empty())?
-        .replace('Z', "+00:00");
-    let b = s.as_bytes();
-    let digits = |from: usize, n: usize| -> Option<u32> {
-        let part = s.get(from..from + n)?;
-        part.bytes()
-            .all(|c| c.is_ascii_digit())
-            .then(|| part.parse().ok())?
-    };
-    let (y, mo, d) = (digits(0, 4)?, digits(5, 2)?, digits(8, 2)?);
-    if b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') {
-        return None;
-    }
-    let (mut h, mut mi, mut sec, mut micro) = (0u32, 0u32, 0u32, 0u32);
-    let mut i = 10;
-    let mut offset: Option<i64> = None;
-    if i < b.len() {
-        // One separator character, then the time.
-        i += 1;
-        h = digits(i, 2)?;
-        i += 2;
-        if b.get(i) == Some(&b':') {
-            mi = digits(i + 1, 2)?;
-            i += 3;
-            if b.get(i) == Some(&b':') {
-                sec = digits(i + 1, 2)?;
-                i += 3;
-                if matches!(b.get(i), Some(b'.') | Some(b',')) {
-                    let start = i + 1;
-                    let mut end = start;
-                    while end < b.len() && b[end].is_ascii_digit() {
-                        end += 1;
-                    }
-                    if end == start {
-                        return None;
-                    }
-                    let frac = &s[start..end.min(start + 6)];
-                    micro = format!("{frac:0<6}").parse().ok()?;
-                    i = end;
-                }
-            }
-        }
-        if i < b.len() {
-            let sign = match b[i] {
-                b'+' => 1,
-                b'-' => -1,
-                _ => return None,
-            };
-            let rest = &s[i + 1..];
-            let parts: Vec<&str> = if rest.contains(':') {
-                rest.split(':').collect()
-            } else {
-                rest.as_bytes()
-                    .chunks(2)
-                    .map(|c| std::str::from_utf8(c).unwrap_or("x"))
-                    .collect()
-            };
-            if parts.is_empty()
-                || parts.len() > 3
-                || parts
-                    .iter()
-                    .any(|p| p.len() != 2 || !p.bytes().all(|c| c.is_ascii_digit()))
-            {
-                return None;
-            }
-            let n: Vec<i64> = parts.iter().map(|p| p.parse().unwrap()).collect();
-            if n[0] > 23 || n.get(1).is_some_and(|m| *m > 59) || n.get(2).is_some_and(|x| *x > 59) {
-                return None;
-            }
-            offset =
-                Some(sign * (n[0] * 3600 + n.get(1).unwrap_or(&0) * 60 + n.get(2).unwrap_or(&0)));
-        }
-    }
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let days_in = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    if y < 1
-        || !(1..=12).contains(&mo)
-        || d < 1
-        || d > days_in[mo as usize - 1]
-        || h > 23
-        || mi > 59
-        || sec > 59
-    {
-        return None;
-    }
-    match offset {
-        Some(off) => {
-            let whole = crate::paths::days_from_civil(y as i64, mo, d) * 86400
-                + (h * 3600 + mi * 60 + sec) as i64
-                - off;
-            Some((whole as f64 * 1e6 + micro as f64) / 1e6)
-        }
-        None => {
-            Some(crate::paths::local_to_epoch(y as i64, mo, d, h, mi, sec) + micro as f64 / 1e6)
-        }
-    }
+    crate::paths::iso_seconds(iso?.as_str()?, crate::paths::Naive::Local)
 }
 
 #[derive(Default)]
@@ -310,6 +197,9 @@ struct Inner {
     settled: HashMap<String, Vec<Obj>>,
     /// The stop asked for each session: (id, asked at, handed out at).
     stops: HashMap<String, (String, f64, Option<f64>)>,
+    /// The turn a stop is meant for, when it is guarded: the mod compares
+    /// it with its running turn just before aborting (2026-12-12 review).
+    stop_turns: HashMap<String, String>,
     /// What came of each session's last stop: {id, outcome, reason, at}.
     stopped: HashMap<String, Obj>,
     /// The ops waiting for each session's mod: {id, op, args, at, given_at}.
@@ -476,6 +366,9 @@ impl ModLink {
             "cwd": or("cwd"),
             "busy": truthy(beat.get("busy")),
             "turn_started": get("turn_started"),
+            // The running turn's id (mod 0.6.0): a request's cancel or an
+            // expected_turn stops only the turn it means.
+            "turn_id": get("turn_id"),
             "interactive": get("interactive"),
             "surfaces": beat.get("surfaces").filter(|v| truthy(Some(v))).cloned().unwrap_or(json!([])),
             "version": get("version"),
@@ -525,12 +418,31 @@ impl ModLink {
 
     /// Ask the session's mod to end its running turn; the stop's id. A
     /// newer ask replaces one not yet answered.
+    #[cfg(test)]
     pub fn request_stop(&self, sid: &str, now: f64) -> String {
-        let mut raw = [0u8; 6];
-        getrandom::getrandom(&mut raw).expect("random bytes");
-        let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-        self.inner.lk().stops.insert(sid.to_string(), (id.clone(), now, None));
+        self.request_stop_turn(sid, now, None)
+    }
+
+    /// `request_stop`, only for the turn `turn` (None: whatever runs).
+    pub fn request_stop_turn(&self, sid: &str, now: f64, turn: Option<&str>) -> String {
+        let id = crate::paths::random_hex(6);
+        let mut inner = self.inner.lk();
+        inner.stops.insert(sid.to_string(), (id.clone(), now, None));
+        match turn {
+            Some(t) => inner.stop_turns.insert(sid.to_string(), t.to_string()),
+            None => inner.stop_turns.remove(sid),
+        };
         id
+    }
+
+    /// `take_stop` with the turn it is meant for, read under the same lock:
+    /// a stop asked for again in between cannot pair one's id with the
+    /// other's turn.
+    pub fn take_stop_turn(&self, sid: &str, now: f64) -> Option<(String, Option<String>)> {
+        let id = self.take_stop(sid, now)?;
+        let inner = self.inner.lk();
+        let still = inner.stops.get(sid).is_some_and(|(want, _, _)| *want == id);
+        Some((id, still.then(|| inner.stop_turns.get(sid).cloned()).flatten()))
     }
 
     /// The stop to hand the session's mod with this beat's reply, if one is
@@ -554,8 +466,45 @@ impl ModLink {
         self.inner.lk().stopped.get(sid).cloned()
     }
 
+    /// The session has ended: everything kept for it goes.
     pub fn forget(&self, sid: &str) {
-        self.inner.lk().mods.remove(sid);
+        let mut inner = self.inner.lk();
+        inner.mods.remove(sid);
+        inner.outbox.shift_remove(sid);
+        inner.settled.remove(sid);
+        inner.stops.remove(sid);
+        inner.stop_turns.remove(sid);
+        inner.stopped.remove(sid);
+        inner.ops.remove(sid);
+    }
+
+    /// The prompts offered and not yet settled, by session, to keep across
+    /// a restart (the queue they came from has already let them go).
+    pub fn outbox_json(&self) -> Value {
+        let inner = self.inner.lk();
+        Value::Object(inner.outbox.iter().map(|(k, v)| (k.clone(), json!(v))).collect())
+    }
+
+    /// Put back what an earlier run had offered (`outbox_json`), its hand-out
+    /// forgotten: a mod that never got one is offered it again, and one that
+    /// did knows its id and does not submit it twice. Older than `max_age`
+    /// seconds: the session it was for is taken to be gone.
+    pub fn restore(&self, saved: &Value, now: f64, max_age: f64) {
+        let mut inner = self.inner.lk();
+        for (sid, items) in saved.as_object().into_iter().flatten() {
+            let kept: Vec<Obj> = items.as_array().into_iter().flatten()
+                .filter_map(|i| i.as_object().cloned())
+                .filter(|i| i.get("id").and_then(Value::as_str).is_some())
+                .filter(|i| now - i.get("at").and_then(Value::as_f64).unwrap_or(0.0) <= max_age)
+                .map(|mut i| {
+                    i.insert("claimed_at".into(), Value::Null);
+                    i
+                })
+                .collect();
+            if !kept.is_empty() {
+                inner.outbox.entry(sid.clone()).or_default().extend(kept);
+            }
+        }
     }
 
     /// ModLink.state: the last beat of a live mod.
@@ -569,11 +518,25 @@ impl ModLink {
         self.state(sid, now).is_some()
     }
 
+    /// `offer` under a given id (a queue item's), with the request it
+    /// delivers, if any: kept in the outbox, so a restart can tell them apart.
+    pub fn offer_with_id(&self, sid: &str, id: &str, text: &str, as_user: bool, now: f64, request: Option<&str>) -> String {
+        let mut inner = self.inner.lk();
+        let box_ = inner.outbox.entry(sid.to_string()).or_default();
+        if box_.iter().any(|i| i.get("id").and_then(Value::as_str) == Some(id)) {
+            return id.to_string(); // offered already (a drain retried)
+        }
+        let mut item = json!({"id": id, "text": text, "as_user": as_user, "at": now, "claimed_at": null});
+        if let Some(r) = request {
+            item["request"] = json!(r);
+        }
+        box_.push(item.as_object().unwrap().clone());
+        id.to_string()
+    }
+
     /// ModLink.offer: queue `text` for the session's mod; the prompt's id.
     pub fn offer(&self, sid: &str, text: &str, as_user: bool, now: f64) -> String {
-        let mut raw = [0u8; 6];
-        getrandom::getrandom(&mut raw).expect("random bytes");
-        let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        let id = crate::paths::random_hex(6);
         let item =
             json!({"id": id, "text": text, "as_user": as_user, "at": now, "claimed_at": null});
         let mut inner = self.inner.lk();
@@ -639,6 +602,8 @@ fn settle(inner: &mut Inner, sid: &str, ack: &Value, now: f64) {
         _ => return,
     };
     item.insert("settled_at".into(), json!(now));
+    // What became of it, not the prompt again: only the outcome is kept.
+    item.remove("text");
     if box_.is_empty() {
         inner.outbox.shift_remove(sid);
     }

@@ -6,7 +6,10 @@
 //! Claude Code's own `/usage` show "$441.53 of $1000". Both read
 //! `GET /api/oauth/usage` with the login's OAuth token; this reads the same
 //! answer and hands it to `Usage` as the `spend_limit` window, so the meter,
-//! the "left" row and the budget alerts need nothing more.
+//! the "left" row and the budget alerts need nothing more. A Pro or Max
+//! login's five-hour and weekly windows from the same answer go in too
+//! (`account_windows`): the account's own figure, where each statusline has
+//! only its session's last response's.
 //!
 //! The endpoint is not documented, so every field is read defensively and a
 //! shape that does not fit shows nothing rather than a wrong number. The
@@ -23,6 +26,11 @@ const BETA: &str = "oauth-2025-04-20";
 /// How often to ask, and the longest wait after failures.
 pub const EVERY: f64 = 5.0 * 60.0;
 pub const BACKOFF_MAX: f64 = 30.0 * 60.0;
+
+/// EVERY, scaled in a test rig (IMPERATORIUM_TEST_TIME_SCALE).
+pub fn every() -> f64 {
+    crate::timing::secs(EVERY)
+}
 /// A token this close to expiring is left alone until Claude Code renews it.
 const EXPIRY_SLACK: f64 = 30.0;
 
@@ -41,9 +49,15 @@ pub fn enabled() -> bool {
 }
 
 /// Only a Team or Enterprise login has an admin's budget to show; a Pro or
-/// Max login has its windows in the statusline.
+/// Max login has its windows in the statusline, and is asked too
+/// (2026-12-10) so usage from outside Imperatorium's view is caught
+/// (unseen.rs) whether or not a session here is running.
+/// `IMPERATORIUM_ACCOUNT_SPEND=on` asks whatever the login (a test rig).
 pub fn wanted() -> bool {
-    enabled() && crate::usage::account_plan().is_some()
+    enabled()
+        && (crate::usage::account_plan().is_some()
+            || crate::usage::subscription()
+            || std::env::var("IMPERATORIUM_ACCOUNT_SPEND").as_deref() == Ok("on"))
 }
 
 /// Claude Code's OAuth access token, when the login is on disk and not about
@@ -132,6 +146,19 @@ pub fn spend_limit(body: &Value, now: f64) -> Option<Map<String, Value>> {
     Some(out)
 }
 
+/// Every window the answer gives, in `Usage::ingest_account`'s shape: the
+/// spend limit, and the plan's five-hour and weekly windows as unseen.rs
+/// reads them (2026-12-13: the meter took these only from statuslines, each
+/// session's as of its own last response, and went back and forth between
+/// an idle session's 79% and the account's 85%).
+pub fn account_windows(body: &Value, now: f64) -> Map<String, Value> {
+    let mut out = spend_limit(body, now).unwrap_or_default();
+    for (name, (used, resets)) in crate::unseen::windows_of(body) {
+        out.insert(name, json!({"used": used, "resets_at": resets}));
+    }
+    out
+}
+
 /// `spend`: {enabled, used: {amount_minor, exponent, currency}, limit: {..}}.
 fn from_spend(body: &Value) -> Option<(f64, f64)> {
     let s = body.get("spend")?;
@@ -194,6 +221,21 @@ mod tests {
         assert!((w["used"].as_f64().unwrap() - 44.189).abs() < 1e-9);
         assert_eq!(w["period"], "monthly");
         assert_eq!(w["resets_at"], DEC_1);
+    }
+
+    #[test]
+    fn a_max_logins_answer_gives_its_plan_windows() {
+        // The shape unseen.rs reads (2026-12-12's answer on this login).
+        let body = json!({"five_hour": null, "seven_day_opus": null,
+                          "seven_day": {"utilization": 85.0, "utilization_precise": 84.6,
+                                        "resets_at": "2026-12-16T19:00:00.207174+00:00"},
+                          "extra_usage": {"is_enabled": false}});
+        let got = account_windows(&body, NOW);
+        assert_eq!(got.keys().collect::<Vec<_>>(), vec!["seven_day"]);
+        assert_eq!(got["seven_day"]["used"], 84.6);
+        assert!((got["seven_day"]["resets_at"].as_f64().unwrap() - 1_797_447_600.2).abs() < 0.01);
+        // An Enterprise answer: only its spend window.
+        assert_eq!(account_windows(&real_answer(), NOW).keys().collect::<Vec<_>>(), vec!["spend_limit"]);
     }
 
     #[test]

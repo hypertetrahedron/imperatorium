@@ -309,6 +309,8 @@ pub struct ModelInfo {
     pub prices: Option<[f64; 4]>,
     pub tools: bool,
     pub reasoning: bool,
+    /// When the provider listed it (epoch seconds), for "the latest".
+    pub created: Option<u64>,
 }
 
 fn per_m(v: Option<&Value>) -> Option<f64> {
@@ -351,6 +353,7 @@ pub fn parse_models(body: &Value) -> Vec<ModelInfo> {
                 prices,
                 tools: params.contains(&"tools"),
                 reasoning: params.contains(&"reasoning"),
+                created: m.get("created").and_then(Value::as_u64).filter(|c| *c > 0),
                 id,
             })
         })
@@ -360,7 +363,7 @@ pub fn parse_models(body: &Value) -> Vec<ModelInfo> {
 impl ModelInfo {
     pub fn to_json(&self) -> Value {
         json!({"id": self.id, "name": self.name, "context": self.context, "prices": self.prices,
-               "tools": self.tools, "reasoning": self.reasoning})
+               "tools": self.tools, "reasoning": self.reasoning, "created": self.created})
     }
 
     pub fn from_json(v: &Value) -> Option<ModelInfo> {
@@ -375,6 +378,7 @@ impl ModelInfo {
             prices,
             tools: v.get("tools").and_then(Value::as_bool).unwrap_or(false),
             reasoning: v.get("reasoning").and_then(Value::as_bool).unwrap_or(false),
+            created: v.get("created").and_then(Value::as_u64),
         })
     }
 
@@ -697,12 +701,16 @@ pub fn make_transcript_api_safe(path: &Path) -> Result<usize, String> {
     if n == 0 {
         return Ok(0);
     }
-    let tmp = path.with_extension("jsonl.imperatorium-tmp");
-    std::fs::write(&tmp, fixed).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("{}: {e}", path.display())
-    })?;
+    // Still as it was read: a line written meanwhile would be lost.
+    if std::fs::metadata(path).map(|m| m.len()).ok() != Some(text.len() as u64) {
+        return Err(format!("{} changed while it was being read; try again once the session has stopped", path.display()));
+    }
+    // The original kept beside it (once), for a rewrite that went wrong.
+    let kept = path.with_extension("jsonl.before-api-safe");
+    if !kept.exists() {
+        std::fs::copy(path, &kept).map_err(|e| format!("{}: {e}", kept.display()))?;
+    }
+    crate::paths::write_atomic(path, fixed.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(n)
 }
 
@@ -875,6 +883,12 @@ pub fn host_token_path() -> PathBuf {
     host_dir().join("provider-token")
 }
 
+/// On a host: keep the dispatcher's token for this host (0600), as
+/// `provider install` does (remote.rs `host_tools_main`).
+pub fn write_host_token(token: &str) -> Result<(), String> {
+    write_private(&host_token_path(), token.as_bytes())
+}
+
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -884,19 +898,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
             let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
     }
-    let tmp = path.with_extension("new");
-    {
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600);
-        }
-        let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
-        std::io::Write::write_all(&mut f, bytes).map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    crate::paths::write_atomic_private(path, bytes).map_err(|e| e.to_string())
 }
 
 /// `provider install NAME`, run on a host over SSH: stdin is
@@ -935,10 +937,6 @@ fn remote_key(name: &str, port: u16) -> Result<String, String> {
         (200, Some(k)) if !k.is_empty() => Ok(k.to_string()),
         _ => Err(v["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("HTTP {code}"))),
     }
-}
-
-fn now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
 pub fn main(args: &[String], home: Option<&str>) -> i32 {
@@ -1067,7 +1065,7 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
             let p = match named(rest.get(1)) { Ok(p) => p, Err(c) => return c };
             let (mut models, at) = cached_models(&state, &p.name);
             if refresh || models.is_empty() {
-                match fetch_models(&state, p, load_key(&home, &p.name).as_deref(), now()) {
+                match fetch_models(&state, p, load_key(&home, &p.name).as_deref(), crate::timing::now()) {
                     Ok(m) => models = m,
                     Err(e) if models.is_empty() => {
                         eprintln!("{e}");
@@ -1092,8 +1090,8 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
                 return 1;
             }
             let (mut info, at) = cached_models(&state, &p.name);
-            if info.is_empty() || now() - at > CATALOG_MAX_AGE {
-                if let Ok(m) = fetch_models(&state, p, load_key(&home, &p.name).as_deref(), now()) {
+            if info.is_empty() || crate::timing::now() - at > CATALOG_MAX_AGE {
+                if let Ok(m) = fetch_models(&state, p, load_key(&home, &p.name).as_deref(), crate::timing::now()) {
                     info = m;
                 }
             }
@@ -1121,9 +1119,9 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
                 }
             };
             if review {
-                return crate::qualify::qualify_reviews(p, &settings, &models, &state, now());
+                return crate::qualify::qualify_reviews(p, &settings, &models, &state, crate::timing::now());
             }
-            crate::qualify::qualify(p, &settings, &models, &state, now())
+            crate::qualify::qualify(p, &settings, &models, &state, crate::timing::now())
         }
         Some("check") => {
             let p = match named(rest.get(1)) { Ok(p) => p, Err(c) => return c };
@@ -1186,7 +1184,12 @@ mod tests {
         assert_eq!(make_transcript_api_safe(&f), Ok(1));
         assert!(std::fs::read_to_string(&f).unwrap().contains("functions_Bash_2"));
         assert_eq!(make_transcript_api_safe(&f), Ok(0));
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
+        // The original is kept beside it; no temporary file is left.
+        let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["s.jsonl", "s.jsonl.before-api-safe"]);
+        assert!(std::fs::read_to_string(dir.join("s.jsonl.before-api-safe")).unwrap().contains("functions.Bash:2"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1212,7 +1215,7 @@ mod tests {
 
     #[test]
     fn a_gateway_models_context_window_is_published() {
-        publish_prices(&[ModelInfo { id: "Test/Ctx-Model".into(), name: "x".into(), context: Some(262_144),
+        publish_prices(&[ModelInfo { id: "Test/Ctx-Model".into(), name: "x".into(), context: Some(262_144), created: None,
                                      prices: None, tools: true, reasoning: false }]);
         assert_eq!(context_of("test/ctx-model"), Some(262_144));
         assert_eq!(context_of("nobody/knows-ctx"), None);

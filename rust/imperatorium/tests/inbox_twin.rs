@@ -115,8 +115,11 @@ fn parks(c: &Ctx) -> Value {
         })
         .unwrap_or_else(pending)
     };
+    // The person answers, in the window: this test's own process stands in
+    // for the sessions, and a session cannot answer (2026-12-12).
+    let token = d.window_token();
     let decide = |out: &mut Vec<Value>, body: Value| {
-        let (code, ans) = d.post("/api/decide", &body);
+        let (code, ans) = d.post_window("/api/decide", &body, &token);
         out.push(json!(["decide", body["verdict"], [code, ans]]));
     };
     std::thread::scope(|sc| {

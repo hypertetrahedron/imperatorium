@@ -57,17 +57,15 @@ export default {
     });
 
     await d.step("the Matrix stats tile", "the spend for the open sessions at a glance", async () => {
-      const popup = page.context().waitForEvent("page", { timeout: 5000 }).catch(() => null);
+      // Where the chat goes since 2026-12-12; Pop out gives it its own window.
       await d.click("#matrixbtn", { decide: true });
-      const p2 = await popup;
-      if (!p2) throw new Error("no Chat Matrix window");
       const t0 = Date.now();
-      await p2.locator(".tile.stat .big").first().waitFor({ timeout: 20000 });
+      await page.locator("#matrixview .tile.stat .big").first().waitFor({ timeout: 20000 });
       const ms = Date.now() - t0; d.cur.waitMs += ms; d.cur.waits.push({ label: "the stats tile", ms });
       d.observe("statMs", ms);
-      d.observe("spendFigure", await p2.locator(".tile.stat .big").first().innerText());
-      d.observe("tables", await p2.locator(".tile.stat table").count());
-      await p2.close();
+      d.observe("spendFigure", await page.locator("#matrixview .tile.stat .big").first().innerText());
+      d.observe("tables", await page.locator("#matrixview .tile.stat table").count());
+      await d.click("#matrixbtn");
     });
 
     await d.step("a spend watch in Fleet", "be told when the open sessions pass $5", async () => {

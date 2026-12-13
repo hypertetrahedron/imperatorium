@@ -21,10 +21,8 @@ impl Shared {
 
     /// `announce`, at once past the channels' delay when `urgent`.
     pub(super) fn announce_as(&self, key: &str, caption: &str, urgent: bool) {
-        let (Some(store), Some(me)) = (
-            &self.store,
-            self.me.get().and_then(std::sync::Weak::upgrade),
-        ) else {
+        let store = &self.store;
+        let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
             return;
         };
         let rec = store.session(key).unwrap_or_default();
@@ -40,9 +38,7 @@ impl Shared {
             .filter(|v| truthy(Some(v)))
             .map(crate::pyish::py_str)
             .or_else(|| Some(base(cwd.trim_end_matches(['/', '\\']))).filter(|b| !b.is_empty()));
-        let project = Some(base(cwd.replace('\\', "/").trim_end_matches('/')))
-            .filter(|b| !b.is_empty())
-            .or(name);
+        let project = crate::registry::project_name(&cwd).or(name);
         let owner: Arc<dyn crate::notify::Waiting> = me;
         self.notifier
             .attention(owner, key, project, Some(caption.to_string()), since, urgent);
@@ -51,7 +47,7 @@ impl Shared {
     /// Each notification channel on or off: config.json at start, with the
     /// switch kept in prefs (`/api/notify`, impctl) winning, as Control does.
     pub(super) fn notify_enabled(&self) -> Vec<(&'static str, Map<String, Value>, bool)> {
-        let st = self.state();
+        let st = self.store.parts(&["prefs"]);
         let prefs = st
             .get("prefs")
             .and_then(|p| p.get("notify"))
@@ -101,9 +97,7 @@ impl crate::notify::Waiting for Shared {
     fn still_waiting(&self, key: &str, since: &Value) -> bool {
         self.invalidate();
         let _ = self.sessions(2.0);
-        let Some(store) = &self.store else {
-            return false;
-        };
+        let store = &self.store;
         truthy(Some(since))
             && store
                 .session(key)

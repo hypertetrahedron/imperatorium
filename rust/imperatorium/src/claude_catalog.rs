@@ -203,7 +203,7 @@ impl Catalog {
             match probe(&dir, now) {
                 Ok(c) => {
                     if let Ok(text) = serde_json::to_string_pretty(&c) {
-                        let _ = std::fs::write(&path, text);
+                        let _ = crate::paths::write_atomic(&path, text.as_bytes());
                     }
                     state.lk().current = Some(c);
                 }
