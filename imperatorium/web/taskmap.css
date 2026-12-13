@@ -1,0 +1,162 @@
+/* The Task Map (2026-12-11; taskmap.js): where the chat goes (the Map
+   Button, views.js) or in its own window (/map) - the map, the details of
+   the card picked beside it, and the timeline under them. */
+.mappage #mapview{position:fixed;inset:0}
+#mapview{flex:1;display:flex;flex-direction:column;min-height:0}
+#mapbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 16px;
+  border-bottom:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--muted)}
+#mapbar .mlegend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;flex:1;min-width:0}
+#mapbar .mlegend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+#mapbar .mlegend svg{stroke-width:2;fill:none}
+#mapbar .mtools{display:flex;flex-wrap:wrap;gap:6px}
+#mapbar button.tiny.on{color:var(--ink);border-color:var(--busy);background:var(--sel)}
+#mapfoot{white-space:nowrap}
+#mapbody{flex:1;display:flex;min-height:0}
+#mapscroll{flex:1;min-width:0;overflow:auto;background:var(--bg)}
+#mapcanvas{padding:4px}
+#mapside{flex:none;width:300px;overflow-y:auto;border-left:1px solid var(--line);background:var(--panel);
+  padding:16px;box-sizing:border-box;font-size:13px}
+#maptime{flex:none;max-height:32vh;overflow-y:auto;border-top:1px solid var(--line);background:var(--panel);padding:8px 16px 10px}
+#maptime:empty{display:none}
+@media (max-width:900px){#mapbody{flex-direction:column}#mapside{width:auto;border-left:0;border-top:1px solid var(--line);max-height:40vh}}
+
+.mempty{padding:40px 24px;color:var(--muted);font-size:13px;line-height:1.6;max-width:560px}
+.mhost{position:relative}
+.mband{position:absolute;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;
+  background:color-mix(in srgb,var(--side) 60%,transparent)}
+.mband.shared{background:color-mix(in srgb,var(--prov) 7%,transparent);border-color:color-mix(in srgb,var(--prov) 25%,var(--line))}
+.mband.alone{border-style:dashed}
+.mbandlab{position:absolute;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mbandlab.shared{color:var(--prov)}
+.medges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.medges path{fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.medges path.start{stroke:var(--muted)}
+.medges path.req{stroke-dasharray:6 5}
+.medges path.req.open{stroke:var(--busy);animation:mapdash .9s linear infinite}
+.medges path.req.done{stroke:var(--done);opacity:.75}
+.medges path.dim{opacity:.2}
+.medges .mk path{stroke:none}
+.medges .mk.start path{fill:var(--muted)}
+.medges .mk.req path{fill:var(--busy)}
+.medges .mk.done path{fill:var(--done)}
+@keyframes mapdash{to{stroke-dashoffset:-11}}
+
+.mcard{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;
+  padding:8px 11px;text-align:left;font-size:12.5px;line-height:16px;color:var(--ink);background:var(--panel);
+  border:2px solid var(--line);border-radius:9px;cursor:pointer;overflow:hidden}
+.mcard:hover{border-color:color-mix(in srgb,var(--busy) 45%,var(--line))}
+.mcard.on{border-color:var(--busy);background:color-mix(in srgb,var(--sel) 55%,var(--panel))}
+.mcard.c-needs_you{border-color:var(--warn);animation:mapwait 1.6s ease-in-out infinite}
+.mcard.c-needs_you.on{border-color:var(--busy)}
+.mcard.dim{opacity:.3}
+.mcard.more{justify-content:center;align-items:center;color:var(--muted);border-style:dashed;font-weight:600}
+@keyframes mapwait{50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--warn) 22%,transparent)}}
+.mcard .ml{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.mcard .ml:first-child{color:var(--ink)}
+.mcard .ml b{font-size:13.5px}
+.mcard .mk{font-size:10.5px;font-weight:700;letter-spacing:.06em;color:var(--muted)}
+.mcard .strip span{color:var(--muted)}
+.mcard .strip span.cur{color:var(--prov);font-weight:700}
+.mcard .mov{color:var(--fail);font-weight:600}
+.dot.d-review{--c:var(--prov)}
+.dot.d-check{--c:var(--ok)}
+.mforks{position:absolute;box-sizing:border-box;font-size:12px;padding:0;background:var(--panel);color:var(--prov);
+  border:1px dashed color-mix(in srgb,var(--prov) 45%,var(--line));border-radius:7px}
+.mfork{position:absolute;box-sizing:border-box;padding:4px 10px;font-size:12px;line-height:16px;background:var(--panel);
+  border:1px solid var(--line);border-radius:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mfork.c-working{border-color:var(--busy)}
+.mreq{position:absolute;width:140px;text-align:center;font-size:11px;line-height:16px;color:var(--done);pointer-events:auto;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mreq span,.mreq{text-shadow:0 0 3px var(--bg),0 0 3px var(--bg)}
+.mreq.open{color:var(--busy);font-weight:600}
+.mreq.dim{opacity:.25}
+@media (prefers-reduced-motion:reduce){.medges path.req.open,.mcard.c-needs_you{animation:none}}
+
+.mhint{color:var(--muted);line-height:1.5}
+.mkind{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--muted)}
+.mname{margin:2px 0 6px;font-size:18px;line-height:24px;word-break:break-word}
+.mpill{display:inline-flex;align-items:center;padding:2px 9px;border-radius:11px;font-size:12px;font-weight:600;
+  background:var(--compbg);color:var(--comp)}
+.mpill.c-working{background:color-mix(in srgb,var(--busy) 14%,transparent);color:var(--busy)}
+.mpill.c-needs_you{background:var(--warnbg);color:var(--warn)}
+.mpill.c-failed{background:color-mix(in srgb,var(--fail) 12%,transparent);color:var(--fail)}
+.mdl{display:grid;grid-template-columns:84px minmax(0,1fr);gap:5px 10px;margin:12px 0;line-height:17px}
+.mdl dt{color:var(--muted)}
+.mdl dd{margin:0;word-break:break-word}
+.mwarn{color:var(--fail);background:color-mix(in srgb,var(--fail) 9%,transparent);border-radius:7px;padding:7px 9px;margin:8px 0;line-height:17px}
+.mh3{margin:14px 0 4px;font-size:13px}
+.mq{padding:6px 0;border-top:1px solid var(--line);line-height:17px}
+.mqt{word-break:break-word}
+.mqs{color:var(--ok);font-weight:600;font-size:12px}
+.mqs.open{color:var(--busy)}
+.mmute{color:var(--muted)}
+.mbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+/* Outlined like the buttons beside them: app.css's button.danger fills the
+   button red, which with red words left End and Stop Relay unreadable. */
+.mbtns button.danger{background:transparent;color:var(--fail);border-color:color-mix(in srgb,var(--fail) 40%,var(--line))}
+#mapnote{margin-top:6px;font-size:12px}
+
+.tlhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin-bottom:6px;font-size:13px}
+.tlkey{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--muted)}
+.tlkey span{display:inline-flex;align-items:center;gap:4px}
+.tlkey i{position:static;display:inline-block;width:12px;height:8px;border-radius:2px}
+.tlgrid{display:grid;grid-template-columns:150px minmax(0,1fr);row-gap:5px;align-items:center;font-size:12px}
+.tlname{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:8px}
+.tltrack{position:relative;height:12px;background:color-mix(in srgb,var(--line) 35%,transparent);border-radius:3px}
+.tltrack i{position:absolute;top:0;height:12px;border-radius:3px}
+.tl-working{background:var(--busy)}
+.tl-background{background:color-mix(in srgb,var(--busy) 38%,transparent)}
+.tl-needs_you{background:var(--warn)}
+.tl-check{background:var(--ok)}
+.tl-review{background:var(--prov)}
+.tltrack i.tl-complete,.tltrack i.tl-finished,.tltrack i.tl-stopped{top:5px;height:2px;background:var(--done)}
+.tltrack i.tl-failed,.tltrack i.tl-unresolved{top:5px;height:2px;background:var(--fail)}
+.tlkey i.tl-complete{height:2px;background:var(--done)}
+.tlkey i.tl-failed{height:2px;background:var(--fail)}
+.tlaxis{position:relative;height:16px;color:var(--muted);font-size:11px}
+.tlaxis span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+#mapbar .lg-start svg{stroke:var(--muted)}
+#mapbar .lg-req svg{stroke:var(--busy);stroke-dasharray:6 5}
+
+/* The Network area (2026-12-12; network.rs): the hosts the cards reach, a
+   column to the right of all, grouped by kind. A link is solid while its
+   connection is open or its tool call runs, dotted once it has ended. */
+.mband.net{background:color-mix(in srgb,var(--ok) 6%,transparent);border-color:color-mix(in srgb,var(--ok) 25%,var(--line))}
+.mbandlab.net{color:var(--ok)}
+.mnetgrp{position:absolute;font-size:10.5px;font-weight:700;letter-spacing:.06em;color:var(--muted);text-transform:uppercase;white-space:nowrap}
+.mcard.mnet{padding:6px 10px;border-width:1.5px}
+.mcard.mnet.live{border-color:color-mix(in srgb,var(--ok) 60%,var(--line))}
+.mcard.mnet.on{border-color:var(--busy)}
+.mcard.mnet.g-claude,.mcard.mnet.g-address{border-style:dashed}
+.medges path.net{stroke:var(--ok);stroke-width:1.2;opacity:.55}
+.medges path.net.past{stroke-dasharray:2 4;opacity:.35}
+.medges path.net.on{stroke-width:2.2;opacity:1}
+.medges path.net.dim{opacity:.1}
+#mapbar .lg-net svg{stroke:var(--ok)}
+.mnetport{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--ok);pointer-events:none}
+.mnetport.dim{opacity:.2}
+
+/* 2026-12-12: a session another's command started hangs from it on a
+   dash-dot line (fainter when matched only by name and time); a finished
+   session is faded until it leaves the map an hour later. */
+.medges path.start.cmd{stroke-dasharray:9 3 2 3}
+.medges path.start.probable{opacity:.5}
+#mapbar .lg-cmd svg{stroke:var(--muted);stroke-dasharray:9 3 2 3}
+.mcard.c-finished,.mcard.c-stopped{opacity:.55}
+.mcard.c-finished:hover,.mcard.c-stopped:hover,.mcard.c-finished.on,.mcard.c-stopped.on{opacity:1}
+#mapfoot button{margin-left:6px}
+
+/* 2026-12-13, the layout by depth: the no-starter row, what is not joined
+   to the card picked faded, kind tags in the kind's colour (the border is
+   left for state). */
+.mband.orphan{border-style:dashed}
+.mbandlab.orphan{font-weight:400;white-space:normal;line-height:17px}
+.mbandlab.orphan b{color:var(--ink)}
+.mcard.far{opacity:.28}
+.medges path.far{opacity:.1}
+.mnetport.far{opacity:.15}
+.mcard .mk.k-session{color:var(--busy)}
+.mcard .mk.k-helper{color:var(--prov)}
+.mcard .mk.k-relay{color:var(--mcp)}
+.mcard.mnet .mk{color:var(--ok)}
+#mapbar .lg-bridge svg{stroke:var(--muted);stroke-width:1.6;fill:none}

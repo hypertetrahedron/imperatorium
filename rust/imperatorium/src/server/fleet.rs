@@ -45,7 +45,7 @@ impl Shared {
     }
 
     /// Each running session's estimated cost, by session id.
-    fn fleet_costs(&self) -> HashMap<String, f64> {
+    pub(super) fn fleet_costs(&self) -> HashMap<String, f64> {
         let now = Self::now();
         let limits = self.usage.summary(now)["limits"].clone();
         let spent = self.spend(now, 2.0, &limits);
@@ -53,12 +53,12 @@ impl Shared {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|e| Some((e["sessionId"].as_str()?.to_string(), e["cost_usd"].as_f64()?)))
+            .filter_map(|e| Some((e["key"].as_str().or(e["sessionId"].as_str())?.to_string(), e["cost_usd"].as_f64()?)))
             .collect()
     }
 
     fn queued_counts(&self) -> HashMap<String, usize> {
-        self.state()
+        self.store.parts(&["queue"])
             .get("queue")
             .and_then(Value::as_object)
             .map(|q| {
@@ -192,10 +192,22 @@ impl Shared {
                 }
             }
         };
+        // A proposed request (requests.rs) has its own record to settle.
+        if let Some(req) = action.get("request").and_then(Value::as_str).filter(|_| op == "confirm" || op == "decline") {
+            let r = self.request_proposal(store, req, op == "confirm");
+            let outcome = if op == "decline" { "declined" } else if r["ok"] == json!(true) { "done" } else { "failed" };
+            self.book.lk().finish_action(id, outcome, r.clone(), now);
+            self.log_action(store, &action, outcome, &r, now);
+            self.after_book_change();
+            return json!({"ok": r["ok"] == json!(true), "status": outcome, "result": r});
+        }
         let (outcome, result) = match op {
             "decline" => ("declined", json!({"ok": true})),
             "confirm" => {
-                let r = self.run_action(store, &action);
+                // A panic in the run must not leave it "running" for good,
+                // where it could be neither confirmed again nor declined.
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_action(store, &action)))
+                    .unwrap_or_else(|_| json!({"ok": false, "error": "running it failed unexpectedly"}));
                 (if r["ok"] == json!(true) { "done" } else { "failed" }, r)
             }
             _ => {
@@ -226,7 +238,13 @@ impl Shared {
                 self.enqueue(store, &sid, prompt, false)
             }
             Some("compact") => self.enqueue(store, &sid, "/compact", false),
-            Some("stop") => self.stop_turn(store, Some(&json!(sid))),
+            Some("stop") => self.stop_turn(store, Some(&json!(sid)), a.get("expected_turn").and_then(Value::as_str)),
+            Some("stop_all") => {
+                let mut q = Map::new();
+                q.insert("session_id".into(), json!(sid));
+                self.stop_all(store, &q)
+            }
+            Some("end") => self.close_session(store, Some(&sid)),
             Some("open") => self.focus(store, None, Some(&json!(sid))),
             _ => json!({"ok": false, "error": "not an action on the menu"}),
         }
@@ -237,9 +255,7 @@ impl Shared {
         let line = json!({"at": now, "id": a.get("id"), "action": a.get("action"),
             "session_id": a.get("session_id"), "prompt": a.get("prompt"), "reason": a.get("reason"),
             "source": a.get("source"), "outcome": outcome, "result": result});
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.state_dir().join("actions.jsonl")) {
-            let _ = std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes());
-        }
+        paths::append_line_capped(&self.state_dir().join("actions.jsonl"), &line.to_string(), paths::LOG_MAX_BYTES);
         if outcome != "declined" {
             let text = a.get("text").and_then(Value::as_str).unwrap_or("an action");
             store.add_event_json(json!({"kind": "fleet_action", "session_id": a.get("session_id"),
@@ -255,7 +271,7 @@ impl Shared {
     /// One look at every active watch: what came true is pushed, spoken,
     /// logged and kept in the book.
     pub(super) fn check_watches(&self) {
-        let Some(store) = &self.store else { return };
+        let store = &self.store;
         let watches: Vec<Map<String, Value>> = {
             let book = self.book.lk();
             book.watches.iter().filter(|w| fleet::status(w) == "active").cloned().collect()
@@ -295,7 +311,7 @@ impl Shared {
         let now = Self::now();
         let mut snapshot = self.api_fleet();
         let events: Vec<Value> = {
-            let st = self.state();
+            let st = self.store.parts(&["events"]);
             let all = st.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
             let names: HashMap<String, String> = self
                 .sessions(5.0)

@@ -100,7 +100,7 @@ describe("SlashViews", () => {
 // Send to a new session (2026-11-22): the Send button's four options, the
 // dialog before a worktree is made, and the warnings it carries.
 describe("SendToNewSession", () => {
-  const ASK = between(SCRIPT, "const SPAWN_TITLE = {", "// The dialog: resolves");
+  const ASK = between(SCRIPT, "const SPAWN_TITLE = {", "async function worktreeConfirm(");
   const OUT = between(SCRIPT, "// Pure: the status line once it started.", "// kind: new | fork | resume;");
   const ask = (plan, confirm) => evalJson(cat(SHARED, "\n", ASK, "\n", OUT,
     "\nconst a = spawnAsk(", JSON.stringify(plan), ", ", String(confirm), ");",
@@ -177,11 +177,9 @@ describe("SendToNewSession", () => {
 // Worktree visibility (2026-11-22): which worktree a session is in, from
 // the View menu, the Worktrees tab and History.
 describe("WorktreeVisibility", () => {
-  const HELP = between(SCRIPT, "const folder = cwd =>", "// What a tile calls a session.");
-  const NORM = between(SCRIPT, "// Pure: a folder as the window compares them.", "// Pure: the projects there are sessions");
+  const HELP = between(SCRIPT, "const managedWorktree =", "\n\n// The project a session belongs to");
   const WHO = between(SCRIPT, "// Who a worktree card says works in it:", "async function finishWorktree(");
-  const run = expr => evalJson(cat(SHARED, "\n", HELP, "\n", NORM, "\n", WHO,
-    "\nconst key = s => s.sessionId; const nameOf = s => s.name;",
+  const run = expr => evalJson(cat(SHARED, "\n", HELP, "\n", WHO,
     "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
 
   // Windows paths, quoted for the evaluated code.

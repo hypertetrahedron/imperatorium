@@ -5,7 +5,7 @@
 // preview, closing, and the cache countdown.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SCRIPT, SHARED, find, evalJson, cat, j, assertIn, assertNotIn, renderShell } from "./load.mjs";
+import { SCRIPT, SHARED, CSS, find, evalJson, cat, j, assertIn, assertNotIn, renderShell } from "./load.mjs";
 
 /** A top-level `function name(...) {...}` of the window's script. */
 const fn = (name) => {
@@ -13,7 +13,6 @@ const fn = (name) => {
   return SCRIPT.slice(i, find(SCRIPT, "\n}\n", i)) + "\n}\n";
 };
 const STUBS = cat(
-  "const key = s => s.sessionId || s.id; const nameOf = s => s.name || s.id;\n",
   "const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');\n");
 /** Runs `expr` with SHARED, the stubs and the named functions defined. */
 const run = (names, expr) => evalJson(cat(SHARED, STUBS, ...names.map(fn),
@@ -97,6 +96,17 @@ describe("DecisionKeys", () => {
       ["allow", "deny", null, null]);
   });
 
+  it("A and D never reach a question card's buttons (2026-12-12 review)", () => {
+    // Question cards are `dq dqq` and carry data-dv buttons (Submit,
+    // Decline); the keys' selector must skip them.
+    const line = SCRIPT.slice(find(SCRIPT, "const permissionButton ="), find(SCRIPT, ";\n", find(SCRIPT, "const permissionButton =")) + 1);
+    const sel = evalJson(cat(line, "\nprocess.stdout.write(JSON.stringify([permissionButton(), permissionButton('deny')]));"));
+    assert.deepEqual(sel, ['#decide .dq:not(.dqq) [data-dv]', '#decide .dq:not(.dqq) [data-dv="deny"]']);
+    const keys = SCRIPT.slice(find(SCRIPT, "const verdict = decisionKey("), find(SCRIPT, "return;\n  }", find(SCRIPT, "const verdict = decisionKey(")));
+    assertIn("permissionButton(verdict)", keys);
+    assertNotIn("#decide .dq [data-dv", SCRIPT);
+  });
+
   it("the stream's pending event reads the requests at once", () => {
     assertIn('es.addEventListener("pending"', SCRIPT);
     assertIn("A allow · D deny", SCRIPT);
@@ -125,7 +135,7 @@ describe("NewSession", () => {
 
 describe("NeverPrompted", () => {
   it("a background job with no first message yet reads ready, not blocked", () => {
-    const got = run(["span"], cat(
+    const got = run([], cat(
       "[stateOf({kind: 'background', state: 'blocked', status: 'idle', never_prompted: true}),",
       " stateOf({kind: 'background', state: 'blocked', status: 'idle'})]"));
     assert.deepEqual(got[0], ["d-ready", "ready"]);
@@ -135,7 +145,7 @@ describe("NeverPrompted", () => {
 
 describe("RemoteMachines", () => {
   it("a session whose machine stops answering says so, with Retry now", () => {
-    const [state, html] = run(["span", "unreachableHtml"], cat(
+    const [state, html] = run(["unreachableHtml"], cat(
       "[stateOf({unreachable: true, status: 'idle'}),",
       " unreachableHtml({host: 'gpu1', unreachable_error: 'ssh: connect refused', next_try: 1090}, 1000)]"));
     assert.deepEqual(state, ["d-done", "not answering"]);
@@ -147,16 +157,34 @@ describe("RemoteMachines", () => {
 
   it("the Host Line names each machine that is not answering", () => {
     const status = {gpu1: {fails: 2, error: "refused", polled_at: 900, next_attempt: 1020}, pi: {fails: 0}};
-    const html = run(["span", "age", "hostLineHtml"], `hostLineHtml({status: ${j(status)}}, 1000)`);
+    const html = run(["age", "hostLineHtml"], `hostLineHtml({status: ${j(status)}}, 1000)`);
     assertIn("<b>gpu1</b> is not answering", html);
     assertNotIn("<b>pi</b>", html);
     assertIn("data-retry", html);
-    assert.equal(run(["span", "age", "hostLineHtml"], `hostLineHtml({status: {pi: {fails: 0}}}, 1000)`), "");
+    assert.equal(run(["age", "hostLineHtml"], `hostLineHtml({status: {pi: {fails: 0}}}, 1000)`), "");
     assertIn("id=hostline", renderShell());
   });
 
+  it("the Host Line names a host whose tunnel does not reach here (2026-12-09)", () => {
+    const d = {status: {pi: {fails: 0}}, hosts: [
+      {name: "pi", label: "raspberrypi", tunnel_status: {up: false, error: "127.0.0.1:8792 on pi takes connections but never answers"}},
+      {name: "gpu1", tunnel_status: {up: true, error: null}}]};
+    const html = run(["age", "hostLineHtml"], `hostLineHtml(${j(d)}, 1000)`);
+    assertIn("<b>raspberrypi</b>: its sessions cannot reach this machine", html);
+    assertIn("never answers", html);
+    assertNotIn("gpu1", html);
+    // Still checking (no error yet): nothing said.
+    d.hosts[0].tunnel_status = {up: false, error: null, checking: true};
+    assert.equal(run(["age", "hostLineHtml"], `hostLineHtml(${j(d)}, 1000)`), "");
+  });
+
   it("every remote tile names its machine, and the list groups by machine", () => {
-    assertIn('`<span class="hb" title="on ${esc(s.host)}">${esc(s.host)}</span>`', SCRIPT);
+    assertIn('s.host && prefs.group !== "host" ? hb("", "on " + s.host, s.host) : ""', SCRIPT);
+    // 2026-12-13: beside the name, not inside its ellipsis; only a long
+    // badge may shorten.
+    assertIn('const hb = (cls, tip, text) => `<span class="hb${cls}${text.length > 5 ? " cut" : ""}" title="${esc(tip)}">${esc(text)}</span>`;', SCRIPT);
+    assertIn(".s .hb.cut{flex:0 4 auto;min-width:4em}", CSS);
+    assertNotIn(".s .n .hb", CSS);
     assertIn('if (prefs.group === "host") return s.host || HERE_GROUP;', SCRIPT);
     assertIn("<option value=host>by machine</option>", renderShell());
   });

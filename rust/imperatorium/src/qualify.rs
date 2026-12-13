@@ -251,7 +251,7 @@ fn read(dir: &Path, f: &str) -> String {
 }
 
 fn git_out(dir: &Path, args: &[&str]) -> String {
-    let mut c = Command::new("git");
+    let mut c = crate::git::git_command();
     c.args(args).current_dir(dir).stdin(Stdio::null());
     crate::proc::no_window(&mut c);
     c.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
@@ -313,7 +313,7 @@ fn make_repo(dir: &Path, task: &Task) -> Result<(), String> {
         &["add", "-A"],
         &["-c", "user.email=qualify@imperatorium", "-c", "user.name=qualify", "-c", "commit.gpgsign=false", "commit", "-qm", "start"],
     ] {
-        let mut c = Command::new("git");
+        let mut c = crate::git::git_command();
         c.args(args).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         crate::proc::no_window(&mut c);
         if !c.status().map(|s| s.success()).unwrap_or(false) {
@@ -485,7 +485,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let ok = Command::new("git").args(["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"])
+        let ok = crate::git::git_command().args(["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"])
             .args(args).current_dir(dir).status().unwrap().success();
         assert!(ok, "git {args:?}");
     }

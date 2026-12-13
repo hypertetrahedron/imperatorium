@@ -43,7 +43,7 @@ fn closing_a_background_session_stops_it_rather_than_killing_it() {
     // Running, with this test's own pid: a kill would end the test.
     rig.agents(json!([bg_row(&rig, "blocked", Some(std::process::id()))]));
     assert!(listed(&rig));
-    let (_, got) = rig.post("/api/close", &json!({"session_id": SID}));
+    let (_, got) = rig.post_as_window("/api/close", &json!({"session_id": SID}));
     assert_eq!(got, json!({"ok": true, "how": "stopped"}), "{got}");
     assert_eq!(stops(&rig), vec!["stop b1abcde1"]);
     assert_eq!(rig.events()[0]["kind"], "close");
@@ -60,7 +60,7 @@ fn a_session_started_again_comes_back() {
     // (resumed from History, say).
     let rig = Rig::with_agents();
     rig.agents(json!([bg_row(&rig, "blocked", Some(std::process::id()))]));
-    rig.post("/api/close", &json!({"session_id": SID}));
+    rig.post_as_window("/api/close", &json!({"session_id": SID}));
     rig.agents(json!([bg_row(&rig, "stopped", None)]));
     assert!(!listed(&rig));
     rig.agents(json!([bg_row(&rig, "blocked", Some(std::process::id()))]));

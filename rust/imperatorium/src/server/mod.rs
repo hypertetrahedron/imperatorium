@@ -36,15 +36,19 @@ mod dispatch;
 mod fleet;
 mod helpers;
 mod hook;
+mod network;
 mod prefs;
 mod providers;
 mod relay;
+mod records;
 mod remote_setup;
+mod requests;
 mod route;
 mod snapshot;
 mod spawn;
 mod spend;
 mod stopall;
+mod taskmap;
 mod views;
 
 pub use self::conv::signature;
@@ -84,6 +88,9 @@ use self::snapshot::{matrix_active, remote_key, Snap};
 /// the per-session lock it hands out is held across one transcript parse
 /// and taken before `convs`, never while any other lock is held. `changes` is paired with
 /// the condvar `changed`, which waits on that mutex alone.
+/// The mods' unsettled prompts, beside the state (`save_mod_outbox`).
+const MOD_OUTBOX: &str = "mod-outbox.json";
+
 pub struct Shared {
     /// Pushes and speech: counters, and what is scheduled.
     notifier: Arc<crate::notify::Notifier>,
@@ -99,9 +106,12 @@ pub struct Shared {
     pending: crate::pending::Pending,
     /// Statusline readings and the account's windows (usage.Usage).
     usage: crate::usage::Usage,
-    /// The state this dispatcher writes, when it was given one (`--state`);
-    /// None is the read-only shadow, which reads the live state file.
-    store: Option<crate::store::Store>,
+    /// Usage from outside Imperatorium's view (unseen.rs).
+    unseen: Mutex<crate::unseen::Unseen>,
+    /// The state this dispatcher writes (`--state`, or the live file with
+    /// `--live`). The read-only shadow that ran beside the Python dispatcher
+    /// is gone: `serve` refuses to start without a state of its own.
+    store: crate::store::Store,
     /// Tool events from hooks (activity.Live).
     live: crate::live::Live,
     /// Control.cost_history: the spend ledger, read incrementally.
@@ -137,6 +147,9 @@ pub struct Shared {
     /// The dispatcher's snapshot cache, the rows still holding their tokens
     /// - only `public()` copies leave the process.
     snap: Mutex<Option<Arc<Snap>>>,
+    /// The last snapshot built, kept through invalidate(): for readers that
+    /// waited on its build (snapshot.rs snap_of).
+    snap_last: Mutex<Option<Arc<Snap>>>,
     /// Held while a snapshot is built, so callers that find the cache stale
     /// together wait for one `claude agents` rather than each running one.
     snap_build: Mutex<()>,
@@ -172,43 +185,62 @@ pub struct Shared {
     /// What the watch loop saw at its last look. A leaf lock, as is `book`;
     /// the two are never held together.
     watch_mem: Mutex<crate::fleet::Memory>,
+    /// Each Task Map node's states over the last two hours (taskmap.rs),
+    /// sampled with the watches. A leaf lock.
+    map_history: Mutex<crate::taskmap::History>,
+    /// The Network area (network.rs): what each session's tool calls named
+    /// and its processes connected to, the last hour. A leaf lock.
+    network: Mutex<crate::network::Book>,
+    /// Sessions started by a session's commands, not yet matched to one
+    /// listed (launches.rs). A leaf lock.
+    launches: Mutex<crate::launches::Book>,
+    /// A resolver thread is running for the hosts named here, and what it
+    /// found, taken in at the next sample.
+    net_resolving: Arc<std::sync::atomic::AtomicBool>,
+    net_found: Arc<Mutex<crate::network::Resolved>>,
     /// Provider profiles (providers.rs): each key's credit, and what failed.
     providers_live: Mutex<providers::ProviderLive>,
     /// Helpers: child sessions a session starts on another model
     /// (helpers.rs), and who waits for each.
     helpers: helpers::Helpers,
+    /// Requests between sessions (requests.rs).
+    requests: requests::Requests,
+    /// What `mod-outbox.json` last held: written only when it changes.
+    outbox_saved: Mutex<String>,
+    /// The record books' writer (records.rs).
+    written: records::Written,
+    /// The matrix as last worked out, and when (snapshot.rs matrix_shared).
+    matrix_cache: Mutex<Option<(f64, Value)>>,
+    /// policy.json as last read, by its (modified, size) (hook.rs policy).
+    #[allow(clippy::type_complexity)]
+    policy_cache: Mutex<Option<(Option<(Option<std::time::SystemTime>, u64)>, Value)>>,
+    /// Queue drains: the sessions one is delivering to now, and when each
+    /// last delivered (dispatch.rs drain_row). A leaf lock.
+    draining: Mutex<(std::collections::HashSet<String>, HashMap<String, f64>)>,
 }
 
 impl Shared {
-    pub fn new(home: Option<&str>, state: Option<&str>, live: bool) -> Self {
-        let store = state.map(
-            |p| match crate::store::Store::open_as(std::path::Path::new(p), live) {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("imperatorium: {e}");
-                    std::process::exit(2);
-                }
-            },
-        );
-        let has_store = store.is_some();
-        let book_path = store
-            .as_ref()
-            .and_then(|s| s.path.parent().map(crate::fleet::book_path));
+    pub fn new(home: Option<&str>, state: &str, live: bool) -> Self {
+        let store = match crate::store::Store::open_as(std::path::Path::new(state), live) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("imperatorium: {e}");
+                std::process::exit(2);
+            }
+        };
+        let book_path = store.path.parent().map(crate::fleet::book_path);
         let boot: String = {
             let t = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default();
             format!("{:x}{:x}", t.as_secs(), std::process::id())
         };
+        let dir = store.path.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
         let catalog = {
-            let dir = store
-                .as_ref()
-                .and_then(|s| s.path.parent().map(PathBuf::from))
-                .unwrap_or_else(paths::state_dir);
             // Only the dispatcher itself runs a real claude; a test copy
             // reads a catalog put in its folder, or asks with the variable.
             let asked = std::env::var("IMPERATORIUM_CLAUDE_PROBE").is_ok_and(|v| !v.is_empty());
-            crate::claude_catalog::Catalog::new(&dir, has_store && (live || asked))
+            crate::claude_catalog::Catalog::new(&dir, live || asked)
         };
         Shared {
             catalog,
@@ -216,20 +248,13 @@ impl Shared {
             pending: Default::default(),
             notifier: Default::default(),
             me: Default::default(),
-            modlink: store.as_ref().and_then(|s| {
-                let dir = s
-                    .path
-                    .parent()
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("."));
-                match crate::modlink::load_token(&dir) {
-                    Ok(t) => Some(crate::modlink::ModLink::new(t)),
-                    Err(e) => {
-                        eprintln!("imperatorium: no mod token: {e}");
-                        None
-                    }
+            modlink: match crate::modlink::load_token(&dir) {
+                Ok(t) => Some(crate::modlink::ModLink::new(t)),
+                Err(e) => {
+                    eprintln!("imperatorium: no mod token: {e}");
+                    None
                 }
-            }),
+            },
             usage: {
                 let cfg = load_config(home);
                 let thresholds: Vec<f64> = cfg
@@ -239,21 +264,9 @@ impl Shared {
                     .filter(|a| !a.is_empty())
                     .map(|a| a.iter().filter_map(Value::as_f64).collect())
                     .unwrap_or_else(|| crate::usage::DEFAULT_THRESHOLDS.to_vec());
-                let dir = match &store {
-                    Some(s) => s
-                        .path
-                        .parent()
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| PathBuf::from(".")),
-                    None => paths::state_dir(),
-                };
-                crate::usage::Usage::new(
-                    thresholds,
-                    Some(dir.join("limits.json")),
-                    store.is_some(),
-                    Self::now(),
-                )
+                crate::usage::Usage::new(thresholds, Some(dir.join("limits.json")), true, Self::now())
             },
+            unseen: Mutex::new(crate::unseen::Unseen::new(Some(dir.join("unseen.json")))),
             store,
             live: crate::live::Live::default(),
             cost_history: Mutex::new(costs::History::new()),
@@ -265,7 +278,7 @@ impl Shared {
             voice: {
                 let cfg = load_config(home);
                 match cfg.get("voice").filter(|v| v.is_object()) {
-                    Some(block) if has_store => {
+                    Some(block) => {
                         let settings = crate::voice::settings_from(Some(block));
                         let dir = paths::config_home(home);
                         if truthy(settings.get("enabled")) {
@@ -287,6 +300,7 @@ impl Shared {
             serves_live: live,
             boot,
             snap: Mutex::new(None),
+            snap_last: Mutex::new(None),
             snap_build: Mutex::new(()),
             changes: Mutex::new(0),
             changed: std::sync::Condvar::new(),
@@ -298,35 +312,123 @@ impl Shared {
             paths: Mutex::new(HashMap::new()),
             fleet: {
                 let hosts = crate::remote::load_hosts(&load_config(home));
-                (has_store && !hosts.is_empty())
+                (!hosts.is_empty())
                     .then(|| crate::remote::Fleet::new(hosts, crate::remote::poll_every()))
             },
             tunnels: Mutex::new(HashMap::new()),
             book: Mutex::new(crate::fleet::Book::open(book_path)),
             watch_mem: Mutex::new(crate::fleet::Memory::default()),
+            map_history: Mutex::new(crate::taskmap::History::new()),
+            network: Mutex::new(crate::network::Book::new()),
+            launches: Mutex::new(crate::launches::Book::new()),
+            net_resolving: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            net_found: Arc::new(Mutex::new(Vec::new())),
             providers_live: Mutex::new(providers::ProviderLive::default()),
             helpers: Default::default(),
+            requests: Default::default(),
+            outbox_saved: Mutex::new(String::new()),
+            written: Default::default(),
+            policy_cache: Mutex::new(None),
+            matrix_cache: Mutex::new(None),
+            draining: Default::default(),
         }
     }
 
-    /// The state as store.py holds it: the store's, or the live file read.
-    fn state(&self) -> Map<String, Value> {
-        match &self.store {
-            Some(s) => s.snapshot(),
-            None => registry::state(),
+    /// Everything kept for one session, dropped: what its SessionEnd hook
+    /// does, and the sweep for one that ended without one.
+    pub(super) fn forget_session(&self, key: &str) {
+        self.store.forget(key);
+        self.live.forget(key);
+        self.usage.forget(key);
+        if let Some(link) = &self.modlink {
+            link.forget(key);
         }
+        self.doing.lk().remove(key);
+        self.paths.lk().remove(key);
+        self.helpers.stopped_tasks.lk().remove(key);
+    }
+
+    /// Sessions that ended without a SessionEnd hook (a killed terminal, a
+    /// crash) were kept for good, and every state write carried them
+    /// (2026-12-12 review, P10): once an hour, one with no process on the
+    /// list and no hook for a week is forgotten.
+    fn sweep_gone(&self) {
+        static LAST: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+        {
+            // The first an hour after start: a dispatcher just started (a
+            // test's included) has not yet seen what is still running.
+            let mut last = LAST.lk();
+            if *last == 0.0 {
+                *last = Self::now();
+            }
+            if Self::now() - *last < 3600.0 {
+                return;
+            }
+            *last = Self::now();
+        }
+        let listed: std::collections::HashSet<String> = self.sessions(15.0).iter()
+            .filter_map(|r| r.get("key").and_then(Value::as_str).map(str::to_string)).collect();
+        let week_ago = Self::now() - 7.0 * 86400.0;
+        let st = self.store.parts(&["sessions"]);
+        let stale: Vec<String> = st.get("sessions").and_then(Value::as_object).into_iter().flatten()
+            .filter(|(k, _)| !listed.contains(*k))
+            .filter(|(_, r)| {
+                let at = |f: &str| r.get(f).and_then(Value::as_f64).unwrap_or(0.0);
+                at("seen_at").max(at("last_event_at")) < week_ago
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in &stale {
+            self.forget_session(k);
+        }
+        if !stale.is_empty() {
+            self.invalidate();
+        }
+    }
+
+    /// Keep the mods' unsettled prompts beside the state: a prompt drained
+    /// from the queue and offered to a session's mod is no longer queued, and
+    /// a restart before the mod submits it would lose it (2026-12-12 review).
+    pub(super) fn save_mod_outbox(&self) {
+        let Some(link) = &self.modlink else { return };
+        // The copy is taken under the writer's lock: two saves cannot write
+        // an older outbox over a newer one.
+        let mut saved = self.outbox_saved.lk();
+        let text = link.outbox_json().to_string();
+        if *saved == text {
+            return;
+        }
+        match paths::write_atomic(&self.state_dir().join(MOD_OUTBOX), text.as_bytes()) {
+            Ok(()) => *saved = text,
+            Err(e) => eprintln!("imperatorium: cannot write {MOD_OUTBOX}: {e}"),
+        }
+    }
+
+    /// What an earlier run had offered and no mod had settled, offered again,
+    /// but not a request already declared over at this start, and not twice:
+    /// a prompt also still queued (the restart came between the two writes)
+    /// leaves the queue, the outbox copy being the one handed on.
+    fn restore_mod_outbox(&self) {
+        let Some(link) = &self.modlink else { return };
+        let Ok(text) = std::fs::read_to_string(self.state_dir().join(MOD_OUTBOX)) else { return };
+        let Ok(Value::Object(mut saved)) = serde_json::from_str::<Value>(&text) else { return };
+        for (sid, items) in saved.iter_mut() {
+            let Some(list) = items.as_array_mut() else { continue };
+            list.retain(|i| {
+                let over = i.get("request").and_then(Value::as_str).is_some_and(|r| self.request_over(r));
+                if let Some(id) = i.get("id") {
+                    self.store.unqueue(sid, id);
+                }
+                !over
+            });
+        }
+        link.restore(&Value::Object(saved), Self::now(), 3600.0);
+        self.save_mod_outbox();
     }
 
     /// Where the state file is, and decisions.jsonl beside it.
     fn state_dir(&self) -> PathBuf {
-        match &self.store {
-            Some(s) => s
-                .path
-                .parent()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(".")),
-            None => paths::state_dir(),
-        }
+        self.store.path.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
     }
 
     fn now() -> f64 {
@@ -442,7 +544,7 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, live: bool) -> i32 {
+pub fn serve(host: &str, port: u16, home: Option<&str>, state: &str, live: bool) -> i32 {
     let addr = format!("{host}:{port}");
     let server = match tiny_http::Server::http(&addr) {
         Ok(s) => s,
@@ -459,15 +561,16 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
     let addr = format!("{host}:{port}");
     let shared = Arc::new(Shared::new(home, state, live));
     let _ = shared.me.set(Arc::downgrade(&shared));
+    shared.restore_mod_outbox();
     // Where the mod finds us, beside the token it reads (a test copy's in
     // its own folder, as its token is).
-    if let (Some(store), Some(_)) = (&shared.store, &shared.modlink) {
-        if let Some(dir) = store.path.parent() {
+    if shared.modlink.is_some() {
+        if let Some(dir) = shared.store.path.parent() {
             let url = crate::modlink::endpoint_url(host, port) + "\n";
             let _ = paths::write_atomic(&dir.join(crate::modlink::ENDPOINT_FILE), url.as_bytes());
         }
     }
-    if shared.store.is_some() {
+    {
         // Only once the port is ours, as in Python: a second dispatcher that
         // failed to bind never runs a second set of gh calls or a model.
         shared.prs.start();
@@ -496,7 +599,9 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
         });
         if crate::account_spend::wanted() {
             // A usage-based Team or Enterprise login has an admin's monthly
-            // budget that no statusline carries: ask Anthropic for it.
+            // budget that no statusline carries: ask Anthropic for it. A Pro
+            // or Max login is asked for its windows, to catch usage from
+            // outside Imperatorium's view (unseen.rs).
             let poller = Arc::clone(&shared);
             std::thread::spawn(move || {
                 let mut failures = 0u32;
@@ -504,7 +609,7 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
                     let wait = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         poller.poll_account_spend(&mut failures)
                     }))
-                    .unwrap_or(crate::account_spend::EVERY);
+                    .unwrap_or_else(|_| crate::account_spend::every());
                     std::thread::sleep(std::time::Duration::from_secs_f64(wait));
                 }
             });
@@ -513,7 +618,7 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
         // model list (daily) and credit (every few minutes) - only for a
         // profile with a key, so nothing is asked of a gateway nobody uses.
         shared.publish_cached_prices();
-        if shared.store.is_some() {
+        {
             let poller = Arc::clone(&shared);
             std::thread::spawn(move || loop {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poller.poll_providers(false)));
@@ -547,7 +652,10 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
             loop {
                 std::thread::sleep(std::time::Duration::from_secs_f64(crate::timing::secs(5.0)));
                 let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    watcher.check_watches()
+                    watcher.store.retry_failed();
+                    watcher.sweep_gone();
+                    watcher.check_watches();
+                    watcher.map_sample()
                 }));
                 if let Err(e) = got {
                     let text = panic_text(&*e);
@@ -557,6 +665,27 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
                 }
             }
         });
+        let netter = Arc::clone(&shared);
+        std::thread::Builder::new().name("network".into()).spawn(move || {
+            // The Network area's connections (network.rs): every 4 s, each
+            // second while a tool call that names a host runs here.
+            let mut seen = std::collections::HashSet::new();
+            let mut tick: u64 = 0;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs_f64(crate::timing::secs(1.0)));
+                tick += 1;
+                if !tick.is_multiple_of(4) && !netter.network.lk().busy_here() {
+                    continue;
+                }
+                let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| netter.network_sample()));
+                if let Err(e) = got {
+                    let text = panic_text(&*e);
+                    if seen.len() < 64 && seen.insert(text.clone()) {
+                        eprintln!("imperatorium: network_sample panicked: {text}");
+                    }
+                }
+            }
+        }).expect("network thread");
         if let Some(fleet) = &shared.fleet {
             // Each poll that lands wakes the window's streams.
             let me = Arc::downgrade(&shared);
@@ -620,7 +749,11 @@ pub fn serve(host: &str, port: u16, home: Option<&str>, state: Option<&str>, liv
             Some((&streams, MAX_STREAMS))
         } else if method == "POST" && path == "/permission/park" {
             Some((&parked, MAX_PARKED))
-        } else if method == "GET" && (path == "/api/helper" || path == "/api/helper/wait") && request.url().contains("wait=") {
+        } else if (method == "GET" && (path == "/api/helper" || path == "/api/helper/wait")
+                   // The query as the handler parses it: `w%61it=` is a wait too.
+                   && parse_query(request.url().split_once('?').map(|(_, q)| q).unwrap_or("")).contains_key("wait"))
+            || (method == "POST" && matches!(path.as_str(), "/api/x/send" | "/api/x/start" | "/api/x/wait")) {
+            // A request's caller may wait for its reply, as for a Helper's.
             // A caller waiting for a Helper's answer, for up to 25 minutes.
             Some((&helper_waits, MAX_HELPER_WAITS))
         } else {
@@ -662,6 +795,8 @@ const MAX_HELPER_WAITS: usize = 32;
 const MAX_TUNNEL_HOOKS: usize = 16;
 /// Permission requests one host may have waiting in the window at once.
 const MAX_TUNNEL_PARKS: usize = 32;
+/// Tool calls through a host's tunnel (requests.rs), which may wait long.
+const MAX_TUNNEL_TOOLS: usize = 16;
 
 /// A place in one of the capped counts, given back when dropped.
 struct Slot(Arc<AtomicUsize>);
@@ -742,6 +877,9 @@ fn answer(mut request: tiny_http::Request, shared: &Arc<Shared>, port: u16) {
         }
         return;
     }
+    // Who is on the other end, for the requests that act for a caller
+    // (requests.rs reads the connection's owning process from it).
+    crate::peer::set_current(request.remote_addr().map(|a| (*a, port)));
     let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if method == "POST" {
             let header = |name: &str| {
@@ -754,11 +892,12 @@ fn answer(mut request: tiny_http::Request, shared: &Arc<Shared>, port: u16) {
             let (origin, ctype) = (header("Origin"), header("Content-Type"));
             let window = header("X-Imperatorium-Window");
             let mod_token = header("X-Imperatorium-Mod");
+            // No more than the route takes, plus a byte to tell it was over:
+            // 32 MiB of audio for dictation, 4 MiB of JSON for anything else
+            // (32 workers reading 32 MiB each was a gigabyte).
+            let limit: u64 = if path.trim_end_matches('/') == "/api/transcribe" { 32 << 20 } else { 4 << 20 };
             let mut body = Vec::new();
-            let _ = std::io::Read::read_to_end(
-                &mut std::io::Read::take(request.as_reader(), 32 * 1024 * 1024 + 1),
-                &mut body,
-            );
+            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(request.as_reader(), limit + 1), &mut body);
             let p = if path.is_empty() {
                 "/".to_string()
             } else {

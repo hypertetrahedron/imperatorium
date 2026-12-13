@@ -818,7 +818,7 @@ const MISS_TRUSTED: Duration = Duration::from_secs(2);
 pub fn transcript_path(sid: &str) -> Option<PathBuf> {
     type Memo = HashMap<(PathBuf, String), (Instant, Option<PathBuf>)>;
     static MEMO: OnceLock<Mutex<Memo>> = OnceLock::new();
-    if sid.len() != 36 || !sid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+    if !crate::sessions::valid_uuid(sid) {
         return None;
     }
     let root = crate::paths::projects_dir();

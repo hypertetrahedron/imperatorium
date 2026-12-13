@@ -110,17 +110,36 @@ export default {
     });
 
     await d.step("open the chat matrix", "see every session's latest reply at once", async () => {
+      // Where the chat goes since 2026-12-12 (Pop out gives it a window).
       const t0 = Date.now();
-      const popup = page.context().waitForEvent("page", { timeout: 5000 }).catch(() => null);
       await d.click("#matrixbtn", { decide: true });
-      const p2 = await popup;
-      const where = p2 || page;
-      d.observe("opensNewWindow", !!p2);
-      await where.locator("#grid .tile").first().waitFor({ timeout: 15000 });
+      await page.locator("#matrixview #grid .tile").first().waitFor({ timeout: 15000 });
       const ms = Date.now() - t0; d.cur.waitMs += ms; d.cur.waits.push({ label: "matrix tiles", ms });
-      d.observe("matrixTiles", await where.locator("#grid .tile").count());
+      d.observe("matrixTiles", await page.locator("#matrixview #grid .tile").count());
+      d.observe("promptHidden", await page.locator("#ask").isHidden());
       d.observe("loadMs", ms);
-      if (p2) await p2.close(); else await d.click("#matrixbtn");
+      await d.click("#matrixbtn");
+      d.observe("viewAfterSecondClick", await page.evaluate(() => view));
+    });
+
+    await d.step("the matrix on another screen", "Pop out the matrix, then put it back in the main window", async () => {
+      await d.click("#matrixbtn");
+      await page.locator("#matrixview #grid .tile").first().waitFor({ timeout: 15000 });
+      await d.shot("matrix-here");
+      const popup = page.context().waitForEvent("page", { timeout: 8000 });
+      await d.click("#popbtn", { decide: true });
+      const p2 = await popup;
+      await p2.locator("#grid .tile").first().waitFor({ timeout: 15000 });
+      d.observe("popTiles", await p2.locator("#grid .tile").count());
+      await p2.screenshot({ path: d.outDir + "/tessa-matrix-popped.png" }).catch(() => {});
+      d.observe("mainAfterPop", await page.evaluate(() => view));
+      await d.waitFor("the button lit for the popped-out matrix", "#matrixbtn.on", { timeout: 5000 });
+      const closed = p2.waitForEvent("close", { timeout: 8000 });
+      await p2.locator("#mxdock").click();
+      await closed;
+      await d.waitFor("the matrix back here", { fn: () => view === "matrix", arg: null }, { timeout: 8000 });
+      d.observe("tilesBackHere", await page.locator("#matrixview #grid .tile").count());
+      await d.click("#matrixbtn");
     });
 
     await d.step("ask the fleet", "ask which sessions are stuck, in plain words", async () => {

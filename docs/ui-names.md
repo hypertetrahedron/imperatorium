@@ -23,7 +23,11 @@ the Chat Matrix; everything else is filled in by the script).
 **1. Sidebar** `#side`
 - **Sidebar Header** `#side h1` (no title text: the list speaks for itself)
   - Settings Button `#setbtn` (gear; opens the Settings window)
-  - Matrix Button `#matrixbtn`
+  - Matrix Button `#matrixbtn` (shows the Chat Matrix where the chat goes;
+    lit while it shows there or popped out, and then brings that window
+    forward)
+  - Map Button `#mapbtn` (the same for the Map; amber, `.attn`, while
+    something on it needs you)
   - **Sidebar Menu** `#sidemenu` (☰; 2026-11-16, in place of three buttons):
     - New Session Item `#new` (opens the New Session Dialog)
     - History Item `[data-view=history]` (opens the History Pop-up)
@@ -267,7 +271,22 @@ Reviews, Rounds, and where the work goes), a Warning when a model was not
 found, and Start Relay, Send as a message instead, Cancel (`[data-sb]`
 relay, send, cancel)
 
+## Chat Matrix and Map, where the chat goes (2026-12-12)
+
+- **Matrix View** `#matrixview` and **Map View** `#mapview`, in place of
+  the Session Pane while they show (`#app.sys`, with `.matrix` or `.map`);
+  the prompt box and the Header Controls step aside
+- **Pop Out Button** `#popbtn`, in `#sysctl` at the head's right: moves
+  the view to a window of its own (`/matrix`, `/map`)
+
 ## Chat Matrix window
+
+The same grid fills `#mx` in the Matrix View and in its own window
+(`body.mxpage`), whose Matrix Bar `#mxbar` has the Back Button `#mxdock`
+(back to the main window). The Map's own window (`/map`, `body.mappage`)
+has its Back Button `#mapdock` at the end of the Map Bar's toggles.
+
+The Map is laid out by depth (2026-12-13): a **Map Row** (`.mband`) per session you started, the **No-Starter Row** (`.mband.orphan`, labelled *No starter on the map*) on top; **Host Pills** (`.mcard.mnet`, `data-mapnode="net:..."`) at the end of each row; **Map Lines** (`#mapcanvas path`: `.start`, `.start.cmd`, `.req.open`, `.req.done`; `.far` when not joined to the card picked), each leaving its card at a **Line Dot** (`.mnetport`) and bridging where it crosses another. The Map Bar's *Network* and *Claude Code traffic* toggles (`data-mapopt=network`, `claude`) show the hosts and Claude Code's own traffic.
 
 - **Matrix Grid** `#grid`
 - **Matrix Tile** `.tile`

@@ -180,11 +180,14 @@ struct Req {
     c5: i64,
     c1: i64,
     turn: Option<usize>,
+    /// The gateway's host that served it, when the transcript names one.
+    host: Option<String>,
 }
 
 impl Req {
     fn cost(&self) -> (f64, bool) {
-        let (key, known) = crate::costs::resolve(Some(&json!(self.model)));
+        // As the ledger prices it, the host's price included (costs::price_key).
+        let (key, known) = crate::costs::price_key(Some(&json!(self.model)), self.host.as_deref());
         if !known {
             return (0.0, false);
         }
@@ -207,6 +210,7 @@ fn note_request(reqs: &mut HashMap<String, Req>, e: &Map<String, Value>, turn: O
     let cc = u.get("cache_creation").and_then(Value::as_object);
     r.t = at(e).unwrap_or(r.t);
     r.model = s(msg, "model").unwrap_or("?").to_string();
+    r.host = s(msg, "provider").map(str::to_string);
     r.effort = s(e, "effort").map(str::to_string);
     r.speed = s(u, "speed").map(|v| if v == "normal" { "standard".to_string() } else { v.to_string() });
     r.input = int(u.get("input_tokens"));

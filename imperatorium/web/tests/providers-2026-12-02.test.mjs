@@ -86,10 +86,10 @@ describe("Picker", () => {
   });
 
   it("badges a session on a provider, on its tile and in its header", () => {
-    assertIn('s.provider ? `<span class="hb prov"', SCRIPT);
+    assertIn('s.provider ? hb(" prov", providerTip(s), s.provider_label || s.provider) : ""', SCRIPT);
     assertIn('if (s.provider) parts.push(`<span class="hprov"', SCRIPT);
     assertIn('if (s.provider) cell("provider"', SCRIPT);
-    assertIn(".s .n .hb.prov{", CSS);
+    assertIn(".s .hb.prov{", CSS);
     assertIn("#sub .hprov{", CSS);
   });
 });

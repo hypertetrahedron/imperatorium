@@ -1,5 +1,5 @@
 // The window's press-hold redraw guards, task rows, awaited panel, reviewed
-// logic, log diff and teammate messages (app.js).
+// logic, log diff and teammate messages (the window script).
 // Ported from test_ui.py: SendLine, HeldRedraws, RedrawGuards, TileTasks,
 // AwaitedPanel, ReviewedTests, PermissionCardPlacementTests, WorkPulseTests,
 // LogDiff, TeammateMessages.
@@ -12,7 +12,7 @@ import {
 
 /** The press-hold helpers, say/showSaid, with a stub DOM; `expr` after them. */
 const pressesJs = (expr) => {
-  const body = between(SCRIPT, "const pressedIn", "\nfunction drawSessions");
+  const body = between(SCRIPT, "const pressedIn", "\nfunction drawSessions") + "\n" + between(SCRIPT, "function setText(", "\n");
   return evalJson(cat(
     "const line = {textContent: ''}; const $ = () => line;",
     " let selected = 'a'; const timers = []; const setTimeout = f => timers.push(f);\n", body,
@@ -71,8 +71,24 @@ describe("RedrawGuards", () => {
     }
     const start = find(js, "function drawLog(force){");
     assertIn('held("#log", () => drawLog(force))', js.slice(start, start + 200));
-    assertIn('["#sessions", "#status", "#log"].forEach(holdPresses)', js);
+    assertIn('["#sessions", "#status", "#log", "#decide"].forEach(holdPresses)', js);
+    // The Decision Bar too: a request list redrawn under a press could put
+    // a different request's Allow under the pointer (2026-12-12 review).
+    const pend = find(js, "async function drawPending(){");
+    assertIn('held("#decide", () => drawPending())', js.slice(pend, pend + 600));
     assertIn('window.addEventListener("pointerup", releasePresses, true)', js);
+  });
+
+  it("a ticking age does not count as a change to the session list (2026-12-12)", () => {
+    const line = SCRIPT.slice(find(SCRIPT, "const sansAges ="), find(SCRIPT, ";\n", find(SCRIPT, "const sansAges =")) + 1);
+    const got = evalJson(cat(line, "\nprocess.stdout.write(JSON.stringify([",
+      "sansAges('<div>x · <span class=\"age\" data-since=\"5\">3s</span></div>'),",
+      "sansAges('<div>x · <span class=\"age\" data-since=\"5\">4s</span></div>')]));"));
+    assert.equal(got[0], got[1]);
+    assert.equal(got[0], '<div>x · <span class="age" data-since="5"></span></div>');
+    const draw = SCRIPT.slice(find(SCRIPT, "function drawSessions(){"), find(SCRIPT, "\n}\n", find(SCRIPT, "function drawSessions(){")));
+    assertIn("const sig = sansAges(html);", draw);
+    assertIn("else tickAges($(\"#sessions\"));", draw);
   });
 
   it("timer panels compare against what they drew", () => {
@@ -376,6 +392,7 @@ describe("PermissionCards", () => {
     "const folder = c => String(c).split(/[\\\\/]/).pop();\n",
     "let pendingNow = []; const wireQuestion = () => {}, keepQuestions = () => {};\n",
     "const drawSessions = () => {}, sessions = [], selected = null;\n",
+    "const held = () => false, performance = {now: () => 0};\n",
     "const get = async () => ({pending: ", j(items), "});\n",
     between(SCRIPT, "let pendingSig = \"\";", "// An AskUserQuestion parked"),
     "\ndrawPending().then(() => process.stdout.write($('#decide').innerHTML));"));

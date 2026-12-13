@@ -42,7 +42,7 @@ fn s<'a>(row: &'a Row, k: &str) -> Option<&'a str> {
     row.get(k).and_then(Value::as_str).filter(|v| !v.is_empty())
 }
 
-fn cut(text: &str, n: usize) -> String {
+pub(crate) fn cut(text: &str, n: usize) -> String {
     let t = text.trim();
     if t.chars().count() <= n {
         return t.to_string();
@@ -52,24 +52,21 @@ fn cut(text: &str, n: usize) -> String {
     out
 }
 
-/// A session in one word or phrase, the way the sidebar groups it.
+/// A session in one word or phrase, from its category (registry::category):
+/// a turn that ended is "complete", never "waiting for you".
 pub fn state_word(row: &Row) -> &'static str {
-    if truthy(row.get("attention")) {
-        return "waiting for you";
+    match registry::category(row) {
+        "needs_you" => "waiting for you",
+        "failed" => "failed",
+        "complete" => "complete",
+        "waiting_at_terminal" => "waiting at its terminal",
+        "reviewed" => "reviewed",
+        "working" => "working",
+        "background" => "waiting on background work",
+        "finished" => "finished",
+        "unreachable" => "not answering",
+        _ => "idle",
     }
-    if registry::needs_attention(row) {
-        return "blocked";
-    }
-    if crate::matrix::working(row) {
-        return "working";
-    }
-    if registry::in_progress(row) {
-        return "waiting on background work";
-    }
-    if registry::finished(row) {
-        return "finished";
-    }
-    "idle"
 }
 
 /// The key a session is named by everywhere else (the row's `key`).
@@ -88,8 +85,7 @@ fn project_of(row: &Row) -> String {
     if let Some(p) = s(row, "project") {
         return p.to_string();
     }
-    let cwd = s(row, "cwd").unwrap_or("");
-    cwd.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").to_string()
+    registry::project_name(s(row, "cwd").unwrap_or("")).unwrap_or_default()
 }
 
 /// One session, as the summary shows it.
@@ -141,7 +137,7 @@ pub fn summary(rows: &[Row], costs: &HashMap<String, f64>, queued: &HashMap<Stri
         .map(|r| {
             let k = key_of(r);
             let sid = s(r, "sessionId").unwrap_or(&k).to_string();
-            let cost = costs.get(&sid).or_else(|| costs.get(&k)).copied();
+            let cost = costs.get(&k).or_else(|| costs.get(&sid)).copied();
             let v = summary_row(r, cost, queued.get(&k).copied().unwrap_or(0), now);
             let rank = match v["state"].as_str() {
                 Some("waiting for you") | Some("blocked") => 0,
@@ -359,6 +355,9 @@ pub fn describe_action(a: &Map<String, Value>) -> String {
     let who = a.get("label").and_then(Value::as_str).unwrap_or("the session");
     match a.get("action").and_then(Value::as_str) {
         Some("queue_prompt") => format!("queue a prompt for {who}"),
+        Some("request") => format!("send {who} a request from another session"),
+        Some("stop_all") => format!("stop everything {who} has going"),
+        Some("end") => format!("end {who}"),
         Some("stop") => format!("stop {who}'s turn"),
         Some("compact") => format!("compact {who}"),
         Some("open") => format!("open {who}'s terminal"),
@@ -378,6 +377,9 @@ pub struct Book {
     pub actions: Vec<Map<String, Value>>,
     pub fired: Vec<Map<String, Value>>,
     seq: u64,
+    /// Why changes are not reaching the file (it could not be read at start,
+    /// or the last save failed): shown by /api/health.
+    pub problem: Option<String>,
 }
 
 fn list_of(v: &Value, k: &str) -> Vec<Map<String, Value>> {
@@ -389,28 +391,68 @@ fn list_of(v: &Value, k: &str) -> Vec<Map<String, Value>> {
 
 impl Book {
     /// The book at `path` (None: kept in memory only, as a shadow does).
+    /// A book that cannot be read (held by a scanner, no permission) is kept
+    /// in memory only, so the first save cannot replace the person's watches
+    /// with an empty list; one that is not JSON is kept beside it first.
     pub fn open(path: Option<PathBuf>) -> Book {
         let mut b = Book { path, ..Default::default() };
-        if let Some(text) = b.path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
-            let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-            b.watches = list_of(&v, "watches");
-            b.actions = list_of(&v, "actions");
-            b.fired = list_of(&v, "fired");
-            b.seq = v.get("seq").and_then(Value::as_u64).unwrap_or(0);
+        let Some(p) = b.path.clone() else { return b };
+        let mut read = std::fs::read(&p);
+        for attempt in 0..4u64 {
+            match &read {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(100 * (attempt + 1)));
+                    read = std::fs::read(&p);
+                }
+                _ => break,
+            }
+        }
+        match read {
+            Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+                Ok(v) if v.is_object() => {
+                    b.watches = list_of(&v, "watches");
+                    b.actions = list_of(&v, "actions");
+                    b.fired = list_of(&v, "fired");
+                    b.seq = v.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                }
+                _ if bytes.iter().all(u8::is_ascii_whitespace) => {}
+                _ => {
+                    let stamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let kept = p.with_extension(format!("json.corrupt-{stamp}-{}", std::process::id()));
+                    let saved = std::fs::OpenOptions::new().write(true).create_new(true).open(&kept)
+                        .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes));
+                    if saved.is_err() {
+                        eprintln!("imperatorium: {} is not JSON and cannot be kept; not saving over it", p.display());
+                        b.problem = Some(format!("{} is not JSON and could not be kept: watches are not saved", p.display()));
+                        b.path = None;
+                    }
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                eprintln!("imperatorium: cannot read {}: {e}; watches kept in memory only", p.display());
+                b.problem = Some(format!("cannot read {}: {e}; watches are not saved until the dispatcher restarts", p.display()));
+                b.path = None;
+            }
         }
         b
     }
 
-    pub fn save(&self) {
+    pub fn save(&mut self) {
         let Some(path) = &self.path else { return };
         let v = json!({"watches": self.watches, "actions": self.actions,
                        "fired": self.fired, "seq": self.seq});
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap_or_default()).is_ok()
-            && std::fs::rename(&tmp, path).is_err()
-        {
-            let _ = std::fs::copy(&tmp, path);
-            let _ = std::fs::remove_file(&tmp);
+        match crate::paths::write_atomic(path, &serde_json::to_vec_pretty(&v).unwrap_or_default()) {
+            Ok(()) => self.problem = None,
+            Err(e) => {
+                if self.problem.is_none() {
+                    eprintln!("imperatorium: cannot write {}: {e}", path.display());
+                }
+                self.problem = Some(format!("cannot write {}: {e}", path.display()));
+            }
         }
     }
 
@@ -656,7 +698,7 @@ pub fn evaluate(
                 for r in &mine {
                     let k = key_of(r);
                     let sid = s(r, "sessionId").unwrap_or(&k).to_string();
-                    let Some(c) = costs.get(&sid).or_else(|| costs.get(&k)).copied() else {
+                    let Some(c) = costs.get(&k).or_else(|| costs.get(&sid)).copied() else {
                         continue;
                     };
                     if c >= limit && mem.done.insert((id.clone(), k.clone(), String::new())) {

@@ -141,7 +141,7 @@ fn write_beside_and_swap(body: &[u8], dst: &Path) -> Result<(), String> {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let r = crate::install::place_binary(&tmp, dst);
+    let r = crate::place::place_binary(&tmp, dst);
     let _ = std::fs::remove_file(&tmp);
     r
 }
@@ -183,7 +183,7 @@ fn rollback(prefix: &str) -> i32 {
     let hold = exe.with_file_name(format!("{}.rollback", prev.file_name().unwrap_or_default().to_string_lossy()));
     let swapped = std::fs::copy(&exe, &hold)
         .map_err(|e| format!("{}: {e}", hold.display()))
-        .and_then(|_| crate::install::place_binary(&prev, &exe))
+        .and_then(|_| crate::place::place_binary(&prev, &exe))
         .and_then(|_| std::fs::rename(&hold, &prev).map_err(|e| format!("{}: {e}", prev.display())));
     if let Err(e) = swapped {
         let _ = std::fs::remove_file(&hold);
@@ -247,14 +247,10 @@ pub enum Install {
     Rollback,
 }
 
-fn epoch() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
-
 /// One check of the release at `base`: its version, whether it is newer
 /// than this one, its notes, and whether it has a build for this machine.
 fn ask(base: &str) -> Value {
-    let mut next = serde_json::json!({"checked_at": epoch()});
+    let mut next = serde_json::json!({"checked_at": crate::timing::now()});
     match manifest(base) {
         Ok(m) => {
             let latest = m.get("version").and_then(Value::as_str).unwrap_or("").to_string();
@@ -347,7 +343,7 @@ impl Checker {
     /// moved on since. Its output goes to `update.log` in the state folder.
     pub fn apply(&self, log: &Path, what: Install) -> Value {
         let mut st = self.state.lk();
-        if st.get("applying").and_then(Value::as_f64).is_some_and(|t| epoch() - t < 600.0) {
+        if st.get("applying").and_then(Value::as_f64).is_some_and(|t| crate::timing::now() - t < 600.0) {
             return serde_json::json!({"ok": false, "error": "an update is already under way"});
         }
         let (args, latest): (Vec<String>, String) = match what {
@@ -406,7 +402,7 @@ impl Checker {
         }
         match c.spawn() {
             Ok(child) => {
-                st["applying"] = Value::from(epoch());
+                st["applying"] = Value::from(crate::timing::now());
                 st["applying_to"] = Value::from(latest.as_str());
                 serde_json::json!({"ok": true, "version": latest, "pid": child.id(), "log": log.to_string_lossy()})
             }
@@ -621,7 +617,7 @@ mod tests {
         assert!(c.apply(&log, Install::Preview)["error"].as_str().unwrap().contains("the preview has no build"));
         *c.state.lk() = serde_json::json!({"preview": {"newer": true, "latest": "garbage"}});
         assert!(c.apply(&log, Install::Preview)["error"].as_str().unwrap().contains("not a version"));
-        *c.state.lk() = serde_json::json!({"newer": true, "latest": "9.9.9", "applying": epoch(),
+        *c.state.lk() = serde_json::json!({"newer": true, "latest": "9.9.9", "applying": crate::timing::now(),
                                            "preview": {"newer": true, "latest": "9.9.9-preview.1"}});
         assert!(c.apply(&log, Install::Release)["error"].as_str().unwrap().contains("under way"));
         assert!(c.apply(&log, Install::Preview)["error"].as_str().unwrap().contains("under way"));

@@ -73,7 +73,7 @@ pub fn summarise(raw: &Value) -> Value {
 fn lookup(cwd: &str) -> Result<Option<Value>, String> {
     // gh itself, not a shim that starts it, and with the repository and
     // branch named so gh runs no git to find them: each would be a console
-    // program started by a console program (see changes::git_command). Where
+    // program started by a console program (see git::git_command). Where
     // they cannot be read from the repository's files, gh finds them as it
     // always did, with the real git ahead of Git for Windows' wrapper.
     let mut c = Command::new(crate::launch::which_real("gh").unwrap_or_else(|| "gh".into()));
@@ -82,7 +82,7 @@ fn lookup(cwd: &str) -> Result<Option<Value>, String> {
         Some((repo, branch)) => {
             c.arg(branch).arg("--repo").arg(repo);
         }
-        None => crate::changes::prefer_real_git(&mut c),
+        None => crate::git::prefer_real_git(&mut c),
     }
     c.args(["--json", FIELDS]).current_dir(cwd);
     let o = match crate::proc::run_timeout(&mut c, Duration::from_secs(20)) {
@@ -115,13 +115,6 @@ pub struct Tracker {
     inner: Mutex<Inner>,
 }
 
-fn now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 impl Tracker {
     /// What is known for `cwd` now; asks for it to be refreshed.
     pub fn get(&self, cwd: &str) -> Option<Value> {
@@ -130,7 +123,7 @@ impl Tracker {
         }
         let key = crate::paths::abs_normcase(cwd).unwrap_or_else(|| cwd.to_string());
         let mut inner = self.inner.lk();
-        inner.wanted.insert(cwd.to_string(), now());
+        inner.wanted.insert(cwd.to_string(), crate::timing::now());
         inner.cache.get(&key).and_then(|e| e.pr.clone())
     }
 
@@ -146,7 +139,7 @@ impl Tracker {
     /// Tracker.poll_once: refresh every wanted folder whose entry is older
     /// than REFRESH or was fetched for another branch.
     pub fn poll_once(&self) {
-        let t = now();
+        let t = crate::timing::now();
         let wanted: Vec<String> = {
             let mut inner = self.inner.lk();
             inner.wanted.retain(|_, asked| t - *asked <= 10.0 * crate::timing::t().pr_refresh);
@@ -253,7 +246,7 @@ mod features_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let d = dir.to_string_lossy().into_owned();
-        crate::changes::git(&d, &["init", "-q", "-b", "main"], true).unwrap();
+        crate::git::git(&d, &["init", "-q", "-b", "main"], true).unwrap();
         dir
     }
 
@@ -269,7 +262,7 @@ mod features_tests {
         let pr = json!({"number": 1, "state": "open"});
         tr.inner.lk().cache.insert(
             key,
-            Entry { at: now(), pr: Some(pr.clone()), branch: "main".into() },
+            Entry { at: crate::timing::now(), pr: Some(pr.clone()), branch: "main".into() },
         );
         assert_eq!(tr.get(&cwd), Some(pr.clone()));
         tr.poll_once();
@@ -283,7 +276,7 @@ mod features_tests {
     #[test]
     fn features_directories_nobody_asked_about_recently_are_dropped() {
         let tr = Tracker::default();
-        tr.inner.lk().wanted.insert("Z:/nobody".into(), now() - 1.0e6);
+        tr.inner.lk().wanted.insert("Z:/nobody".into(), crate::timing::now() - 1.0e6);
         tr.poll_once();
         assert!(tr.inner.lk().wanted.is_empty());
     }

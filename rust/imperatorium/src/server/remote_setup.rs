@@ -130,7 +130,6 @@ impl Shared {
     /// test's or a foreground copy would restart the machine's real one.
     pub(super) fn can_restart(&self) -> bool {
         self.serves_live
-            && self.store.is_some()
             && crate::service::Service::new("Imperatorium".into(), std::env::current_exe().unwrap_or_default(), paths::config_home(self.home.as_deref()), vec![])
                 .is_installed("Dispatcher")
     }

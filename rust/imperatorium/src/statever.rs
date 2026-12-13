@@ -45,7 +45,8 @@ fn read(dir: &Path) -> Result<(u64, String), String> {
 
 fn write(dir: &Path, n: u64, by: &str) -> Result<(), String> {
     let p = dir.join(FILE);
-    std::fs::write(&p, json!({"version": n, "by": by}).to_string() + "\n").map_err(|e| format!("{}: {e}", p.display()))
+    crate::paths::write_atomic(&p, (json!({"version": n, "by": by}).to_string() + "\n").as_bytes())
+        .map_err(|e| format!("{}: {e}", p.display()))
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {

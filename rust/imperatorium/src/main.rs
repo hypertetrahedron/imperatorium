@@ -29,12 +29,14 @@ mod activity;
 mod background;
 mod changes;
 mod claude_catalog;
+mod claude_settings;
 mod cli;
 mod closing;
 mod conversation;
 mod costs;
 mod deeplink;
 mod fleet;
+mod git;
 mod helpers;
 mod history;
 mod hotkey;
@@ -43,19 +45,24 @@ mod http;
 mod inbox;
 mod install;
 mod launch;
+mod launches;
 mod live;
 mod locks;
 mod matrix;
 mod mcp;
+mod network;
 mod modlink;
 mod models;
 mod notify;
 mod opener;
 mod overview;
 mod paths;
+mod place;
 mod proc;
 mod pending;
+mod peer;
 mod policy;
+mod preflight;
 mod procs;
 mod projects;
 mod providers;
@@ -66,6 +73,7 @@ mod registry;
 mod relay;
 mod release;
 mod remote;
+mod requests;
 mod remote_cli;
 mod server;
 mod service;
@@ -81,12 +89,14 @@ mod store;
 #[cfg(feature = "streamdeck")]
 mod streamdeck;
 mod taskout;
+mod taskmap;
 mod timeline;
 mod timer;
 mod timing;
 mod transcript;
 mod ui;
 mod update;
+mod unseen;
 mod usage;
 mod voice;
 // The voice worker's model choice: compiled into rust/voice, tested here.
@@ -294,6 +304,8 @@ fn main() {
         Some("remote-channel") => remote::channel_main(),
         Some("inbox-send") => remote::inbox_send_main(&args[1..]),
         Some("hook-relay") => remote::hook_relay_main(&args[1..]),
+        Some("host-tools") => remote::host_tools_main(),
+        Some("tunnel-check") => remote::tunnel_check_main(&args[1..]),
         Some("remote-probe") => remote::probe_main(&args[1..], home.as_deref()),
         // Setting a machine up from the binary alone (phase 6).
         Some("remote") => remote_cli::main(&args[1..], home.as_deref()),
@@ -341,7 +353,7 @@ fn main() {
                     std::process::exit(1);
                 }
             }
-            server::serve(&host, port, home.as_deref(), state.as_deref(), live)
+            server::serve(&host, port, home.as_deref(), state.as_deref().unwrap_or_default(), live)
         }
         Some("version") | Some("--version") => {
             println!("imperatorium {VERSION}");

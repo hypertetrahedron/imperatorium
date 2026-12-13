@@ -55,7 +55,7 @@ describe("StreamWatchdog", () => {
 // saves the conversation - prompts and replies under headings, tool calls as
 // a list (a failed one with its error), thinking and plain results left out.
 const MD = between(SCRIPT, "function convMarkdown(", "\nasync function exportMarkdown(");
-const mdRun = expr => evalJson(cat(SHARED, "\nconst nameOf = s => s.display_name || s.name || s.id || '(unnamed)';\n",
+const mdRun = expr => evalJson(cat(SHARED, "\n",
   MD, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
 
 describe("ExportMarkdown", () => {

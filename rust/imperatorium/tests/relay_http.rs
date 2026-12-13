@@ -51,8 +51,9 @@ fn a_relay_builds_reviews_fixes_and_is_approved() {
     let tmp = TempDir::new("relay");
     let p = repo(&tmp);
     let d = rig(&tmp, "CHANGES,APPROVE");
-    let (_, r) = d.post("/api/relay", &json!({"task": "Add a parse test", "implement": "sonnet", "review": "haiku",
-                                              "rounds": 3, "check": "exit 0", "cwd": p}));
+    // A check named in the request runs unprompted: the window names it.
+    let (_, r) = d.post_window("/api/relay", &json!({"task": "Add a parse test", "implement": "sonnet", "review": "haiku",
+                                              "rounds": 3, "check": "exit 0", "cwd": p}), &d.window_token());
     assert_eq!(r["ok"], true, "{r}");
     let id = r["id"].as_str().unwrap().to_string();
     let done = finished(&d, &id);

@@ -34,17 +34,8 @@ pub struct Pending {
     version: std::sync::atomic::AtomicU64,
 }
 
-fn now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 fn new_id() -> String {
-    let mut raw = [0u8; 6];
-    getrandom::getrandom(&mut raw).expect("random bytes");
-    raw.iter().map(|b| format!("{b:02x}")).collect()
+    crate::paths::random_hex(6)
 }
 
 impl Pending {
@@ -67,7 +58,7 @@ impl Pending {
         let id = new_id();
         let get = |k: &str| request.get(k).cloned().unwrap_or(Value::Null);
         let mut item = json!({
-            "id": id, "at": now(), "session_id": get("session_id"), "cwd": get("cwd"),
+            "id": id, "at": crate::timing::now(), "session_id": get("session_id"), "cwd": get("cwd"),
             "tool": get("tool_name"), "input": summarise(request.get("tool_input")),
             "reason": get("_reason"), "verdict": null, "decided_by": null,
         })

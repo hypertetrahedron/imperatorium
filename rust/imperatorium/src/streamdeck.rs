@@ -47,13 +47,6 @@ fn colours(state: &str) -> (Rgb, Rgb) {
     }
 }
 
-fn now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 fn s<'a>(row: &'a Row, k: &str) -> Option<&'a str> {
     row.get(k).and_then(Value::as_str)
 }
@@ -454,22 +447,24 @@ fn render(fonts: &Fonts, size: (u32, u32), look: &Look) -> image::DynamicImage {
 
 // -- talking to the dispatcher --------------------------------------------
 
+/// The dispatcher: IMPERATORIUM_URL like every client (cli::base), the old
+/// IMPERATORIUM_ENDPOINT_BASE only when that is not set.
 fn base() -> String {
-    crate::paths::env_nonempty("IMPERATORIUM_ENDPOINT_BASE").unwrap_or_else(|| "http://127.0.0.1:8792".into())
+    if crate::paths::env_nonempty("IMPERATORIUM_URL").is_none() {
+        if let Some(old) = crate::paths::env_nonempty("IMPERATORIUM_ENDPOINT_BASE") {
+            return old.trim_end_matches('/').to_string();
+        }
+    }
+    crate::cli::base()
 }
 
 fn api(path: &str, payload: Option<&Value>) -> Result<Value, String> {
-    let t = Duration::from_secs(6);
-    let agent = ureq::AgentBuilder::new().timeout_connect(t).timeout_read(t).build();
     let url = format!("{}{path}", base());
-    let resp = match payload {
-        Some(p) => agent
-            .post(&url)
-            .set("Content-Type", "application/json")
-            .send_string(&p.to_string()),
-        None => agent.get(&url).call(),
-    };
-    let text = resp.map_err(|e| e.to_string())?.into_string().map_err(|e| e.to_string())?;
+    let body = payload.map(Value::to_string);
+    let (code, text) = crate::http::call(&url, body.as_deref(), Duration::from_secs(6))?;
+    if code >= 400 {
+        return Err(format!("{path} answered {code}"));
+    }
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
@@ -548,10 +543,10 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
                 return 1;
             }
         };
-        surface.set_decision(&board.pending, now() - 10.0);
+        surface.set_decision(&board.pending, crate::timing::now() - 10.0);
         let slots = surface.layout(&board.sessions, &board.by_path);
         let _ = std::fs::create_dir_all(&dir);
-        for (key, look) in surface.paint(slots, now()) {
+        for (key, look) in surface.paint(slots, crate::timing::now()) {
             let path = std::path::Path::new(&dir).join(format!("key{key:02}.png"));
             if let Err(e) = render(&fonts, (72, 72), &look).save(&path) {
                 eprintln!("{}: {e}", path.display());
@@ -603,18 +598,18 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
             fresh = true;
             match got {
                 Ok(b) => {
-                    surface.set_decision(&b.pending, now());
+                    surface.set_decision(&b.pending, crate::timing::now());
                     slots = surface.layout(&b.sessions, &b.by_path);
                 }
                 Err(_) => {
                     // A decision that can no longer be delivered stops being offered.
-                    surface.set_decision(&[], now());
+                    surface.set_decision(&[], crate::timing::now());
                     slots = vec![];
                 }
             }
         }
         if fresh || surface.flashing() {
-            for (key, look) in surface.paint(slots.clone(), now()) {
+            for (key, look) in surface.paint(slots.clone(), crate::timing::now()) {
                 if let Err(e) = deck.set_button_image(key as u8, render(&fonts, size, &look)) {
                     eprintln!("key {key}: {e:?}");
                     surface.repaint_all();
@@ -629,7 +624,7 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
             Ok(elgato_streamdeck::StreamDeckInput::ButtonStateChange(states)) => {
                 for (key, pressed) in states.iter().enumerate().take(keys) {
                     if *pressed && !down[key] {
-                        if let Some((path, payload)) = surface.press(key, now()) {
+                        if let Some((path, payload)) = surface.press(key, crate::timing::now()) {
                             let label = surface.slots.get(key).map(|s| s.project.clone()).unwrap_or_default();
                             std::thread::spawn(move || match api(path, Some(&payload)) {
                                 Ok(r) => println!("press {key:<2} {label:<24} -> {}",

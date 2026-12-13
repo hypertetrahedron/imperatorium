@@ -15,13 +15,6 @@ const MAX_EVENTS: usize = 400;
 /// Sessions whose provider profile is remembered.
 const PROFILES_KEPT: usize = 2000;
 
-fn now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 pub struct Store {
     pub path: PathBuf,
     data: Mutex<Map<String, Value>>,
@@ -31,6 +24,15 @@ pub struct Store {
     /// writer skips a copy older than the one already on disk.
     written: Mutex<u64>,
     seq: std::sync::atomic::AtomicU64,
+    /// The newest copy whose write failed, and why: kept until a write
+    /// lands (`retry_failed`, or the next change's own copy), and shown by
+    /// `/api/health`. A leaf lock, taken after `written`.
+    failed: Mutex<Option<(u64, Vec<u8>, String)>>,
+    /// Each session's attention raises, counted (in memory: the state file's
+    /// format stays as it is). A snapshot that read the state before a newer
+    /// raise must not clear that raise (`clear_attention_seen`). A leaf lock,
+    /// taken inside `data`'s.
+    attention_revs: Mutex<std::collections::HashMap<String, u64>>,
 }
 
 fn empty() -> Map<String, Value> {
@@ -60,22 +62,28 @@ impl Store {
                 path.display()
             ));
         }
+        // Beside it is no better: the Helpers, requests, Relays and watches
+        // are kept in the state file's folder.
+        if !live_ok && path.parent().zip(live.parent()).is_some_and(|(a, b)| same(a, b)) {
+            return Err(format!(
+                "{} is in the live dispatcher's folder, whose records it would share; give this one a folder of its own",
+                path.display()
+            ));
+        }
         let mut data = empty();
-        if let Ok(text) = std::fs::read_to_string(path) {
-            if let Ok(Value::Object(loaded)) = serde_json::from_str::<Value>(&text) {
-                for key in [
-                    "tokens",
-                    "events",
-                    "sessions",
-                    "queue",
-                    "prefs",
-                    "dismissed",
-                    "reviewed",
-                    "profiles",
-                ] {
-                    if let Some(v) = loaded.get(key).filter(|v| v.is_object() || v.is_array()) {
-                        data.insert(key.into(), v.clone());
-                    }
+        if let Some(loaded) = Self::load(path)? {
+            for key in [
+                "tokens",
+                "events",
+                "sessions",
+                "queue",
+                "prefs",
+                "dismissed",
+                "reviewed",
+                "profiles",
+            ] {
+                if let Some(v) = loaded.get(key).filter(|v| v.is_object() || v.is_array()) {
+                    data.insert(key.into(), v.clone());
                 }
             }
         }
@@ -84,17 +92,99 @@ impl Store {
             data: Mutex::new(data),
             written: Mutex::new(0),
             seq: std::sync::atomic::AtomicU64::new(0),
+            failed: Mutex::new(None),
+            attention_revs: Mutex::new(Default::default()),
         })
     }
 
-    /// A copy of everything, as `registry::state()` reads the file.
+    /// The state file's contents for `open_as`. None only when there is no
+    /// file yet. A file that cannot be read (a virus scanner or backup
+    /// holding it, a permission error) is retried and then refused: starting
+    /// empty would overwrite the hook tokens, queue and profiles with the
+    /// first change. A file that is not a JSON object is kept beside it as
+    /// `state.json.corrupt-<time>` before starting fresh.
+    fn load(path: &Path) -> Result<Option<Map<String, Value>>, String> {
+        let mut last = None;
+        let mut bytes = None;
+        for attempt in 0..6u64 {
+            match std::fs::read(path) {
+                Ok(b) => {
+                    bytes = Some(b);
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => last = Some(e),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100 * (attempt + 1)));
+        }
+        let Some(bytes) = bytes else {
+            return Err(format!(
+                "cannot read {}: {}; not starting with an empty state over it",
+                path.display(),
+                last.map(|e| e.to_string()).unwrap_or_default()
+            ));
+        };
+        if let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&bytes) {
+            return Ok(Some(m));
+        }
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let kept = path.with_file_name(format!("{name}.corrupt-{}-{}", crate::timing::now() as u64, std::process::id()));
+        // create_new: an earlier kept copy is never overwritten.
+        std::fs::OpenOptions::new().write(true).create_new(true).open(&kept)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes)).map_err(|e| {
+            format!(
+                "{} is not a JSON object and could not be kept as {}: {e}",
+                path.display(),
+                kept.display()
+            )
+        })?;
+        eprintln!(
+            "imperatorium: {} was not a JSON object; kept as {} and started fresh",
+            path.display(),
+            kept.display()
+        );
+        Ok(None)
+    }
+
+    /// Why the newest change is not on disk, while it is not.
+    pub fn write_error(&self) -> Option<String> {
+        self.failed.lk().as_ref().map(|(_, _, e)| e.clone())
+    }
+
+    /// Writes the copy whose write failed, if no later one has landed since.
+    /// True when nothing is left unwritten.
+    pub fn retry_failed(&self) -> bool {
+        let copy = self.failed.lk().as_ref().map(|(seq, text, _)| (*seq, text.clone()));
+        match copy {
+            Some((seq, text)) => {
+                self.flush(seq, &text);
+                self.failed.lk().is_none()
+            }
+            None => true,
+        }
+    }
+
+    /// A copy of everything (the tests; the server reads `parts`).
+    #[cfg(test)]
     pub fn snapshot(&self) -> Map<String, Value> {
         self.data.lk().clone()
     }
 
-    /// Store._flush_locked: an atomic replace (`paths::write_atomic`); written
-    /// in place rather than lose the state. `text` is copy number `seq`;
-    /// nothing is written once a later copy is on disk (it has this change).
+    /// A copy of only these parts ("prefs", "queue", "events"...): a reader
+    /// that needs one does not copy the whole state each time.
+    pub fn parts(&self, keys: &[&str]) -> Map<String, Value> {
+        let data = self.data.lk();
+        keys.iter().filter_map(|k| data.get(*k).map(|v| (k.to_string(), v.clone()))).collect()
+    }
+
+    /// Store._flush_locked: an atomic replace (`paths::write_atomic`). `text`
+    /// is copy number `seq`; nothing is written once a later copy is on disk
+    /// (it has this change). A failed write is never patched over in place
+    /// (a torn file loses everything at the next start): the copy is kept in
+    /// `failed` and written by `retry_failed` or the next change.
     fn flush(&self, seq: u64, text: &[u8]) {
         let mut written = self.written.lk();
         if *written >= seq {
@@ -106,10 +196,24 @@ impl Store {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
         let _ = std::fs::create_dir_all(&dir);
-        if crate::paths::write_atomic(&self.path, text).is_err() {
-            let _ = std::fs::write(&self.path, text);
+        match crate::paths::write_atomic(&self.path, text) {
+            Ok(()) => {
+                *written = seq;
+                let mut failed = self.failed.lk();
+                if failed.as_ref().is_some_and(|(s, _, _)| *s <= seq) {
+                    *failed = None;
+                }
+            }
+            Err(e) => {
+                let mut failed = self.failed.lk();
+                if failed.as_ref().is_none_or(|(s, _, _)| *s < seq) {
+                    if failed.is_none() {
+                        eprintln!("imperatorium: cannot write {}: {e}", self.path.display());
+                    }
+                    *failed = Some((seq, text.to_vec(), e.to_string()));
+                }
+            }
         }
-        *written = seq;
     }
 
     /// Runs `f` on the state; when it says it changed something, the file
@@ -119,8 +223,10 @@ impl Store {
         let (r, copy) = {
             let mut data = self.data.lk();
             let (r, dirty) = f(&mut data);
+            // Compact: the whole state is written on every change, under
+            // this lock; indenting it only made that slower and the file larger.
             let copy = dirty
-                .then(|| serde_json::to_vec_pretty(&*data).ok())
+                .then(|| serde_json::to_vec(&*data).ok())
                 .flatten()
                 .map(|text| (self.seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, text));
             (r, copy)
@@ -161,7 +267,7 @@ impl Store {
                     rec.insert(k.clone(), v.clone());
                 }
             }
-            rec.insert("seen_at".into(), json!(now()));
+            rec.insert("seen_at".into(), json!(crate::timing::now()));
             ((), true)
         })
     }
@@ -179,12 +285,38 @@ impl Store {
                 }
             }
             if !rec.contains_key("attention_since") {
-                rec.insert("attention_since".into(), json!(now()));
+                rec.insert("attention_since".into(), json!(crate::timing::now()));
             }
             rec.insert("attention_reason".into(), json!(reason));
             rec.insert("attention_kind".into(), json!(kind));
-            rec.insert("seen_at".into(), json!(now()));
+            rec.insert("seen_at".into(), json!(crate::timing::now()));
+            *self.attention_revs.lk().entry(sid.to_string()).or_default() += 1;
             ((), true)
+        })
+    }
+
+    /// Every session's attention revision now. Read before the state a
+    /// decision is made on: a raise in between then shows as a change.
+    pub fn attention_revs(&self) -> std::collections::HashMap<String, u64> {
+        self.attention_revs.lk().clone()
+    }
+
+    /// `clear_attention`, only if no raise came since revision `seen` was read.
+    pub fn clear_attention_seen(&self, sid: &str, seen: u64) {
+        self.with(|data| {
+            if self.attention_revs.lk().get(sid).copied().unwrap_or(0) != seen {
+                return ((), false);
+            }
+            let Some(Value::Object(rec)) = Self::table(data, "sessions").get_mut(sid) else {
+                return ((), false);
+            };
+            let mut dropped = false;
+            for k in ["attention_since", "attention_reason", "attention_kind"] {
+                if let Some(v) = rec.shift_remove(k) {
+                    dropped |= !v.is_null();
+                }
+            }
+            ((), dropped)
         })
     }
 
@@ -244,7 +376,7 @@ impl Store {
 
     pub fn add_event(&self, mut event: Map<String, Value>) {
         if !event.contains_key("at") {
-            event.insert("at".into(), json!(now()));
+            event.insert("at".into(), json!(crate::timing::now()));
         }
         self.with(|data| {
             if !data.get("events").is_some_and(Value::is_array) {
@@ -333,6 +465,34 @@ impl Store {
         })
     }
 
+    /// Session `child` was started by a command of session `parent`
+    /// (launches.rs): kept apart from `sessions`, as profiles are, so the
+    /// Map still draws it after SessionEnd and a restart. Newest kept.
+    pub fn set_launched(&self, child: &str, parent: &str, probable: bool) {
+        if child.is_empty() || parent.is_empty() || child == parent {
+            return;
+        }
+        self.with(|data| {
+            let t = Self::table(data, "launched");
+            let want = json!({"parent": parent, "probable": probable, "at": crate::timing::now()});
+            if t.get(child).is_some_and(|v| v["parent"] == want["parent"] && v["probable"] == want["probable"]) {
+                return ((), false);
+            }
+            t.shift_remove(child);
+            t.insert(child.into(), want);
+            while t.len() > PROFILES_KEPT {
+                let Some(oldest) = t.keys().next().cloned() else { break };
+                t.shift_remove(&oldest);
+            }
+            ((), true)
+        })
+    }
+
+    /// Every recorded start by a command: {child: {parent, probable, at}}.
+    pub fn launched(&self) -> Map<String, Value> {
+        self.data.lk().get("launched").and_then(Value::as_object).cloned().unwrap_or_default()
+    }
+
     /// The session's recorded profile: Some("") for the login, None when
     /// nothing was ever recorded for it.
     pub fn profile(&self, sid: &str) -> Option<String> {
@@ -344,8 +504,19 @@ impl Store {
     }
 
     pub fn dismiss(&self, key: &str) {
+        self.dismiss_running(key, None)
+    }
+
+    /// Off the list though its process `pid` still runs (the tile's "Remove
+    /// anyway", 2026-12-08): it stays off while that process lives and
+    /// comes back only for another one (a resume). With no pid, as dismiss.
+    pub fn dismiss_running(&self, key: &str, pid: Option<&Value>) {
         self.with(|data| {
-            Self::table(data, "dismissed").insert(key.into(), json!(now()));
+            let mark = match pid.filter(|p| !p.is_null()) {
+                Some(p) => json!({"at": crate::timing::now(), "pid": p}),
+                None => json!(crate::timing::now()),
+            };
+            Self::table(data, "dismissed").insert(key.into(), mark);
             let prefs = Self::table(data, "prefs");
             if let Some(Value::Array(archived)) = prefs.get("archived") {
                 if archived.iter().any(|k| k.as_str() == Some(key)) {
@@ -382,7 +553,7 @@ impl Store {
         let mut raw = [0u8; 6];
         getrandom::getrandom(&mut raw).expect("random bytes");
         let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-        let mut item = json!({"id": id, "prompt": prompt, "at": now()});
+        let mut item = json!({"id": id, "prompt": prompt, "at": crate::timing::now()});
         if as_user {
             item["as_user"] = json!(true);
         }
@@ -398,9 +569,29 @@ impl Store {
         })
     }
 
+    /// A request's prompt (requests.rs), queued like any other and tagged so
+    /// the queue says which request it delivers.
+    pub fn enqueue_request(&self, sid: &str, prompt: &str, request: &str) -> Value {
+        let mut raw = [0u8; 6];
+        getrandom::getrandom(&mut raw).expect("random bytes");
+        let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        let item = json!({"id": id, "prompt": prompt, "at": crate::timing::now(), "request": request});
+        self.with(|data| {
+            let queue = Self::table(data, "queue");
+            match queue.get_mut(sid) {
+                Some(Value::Array(q)) => q.push(item.clone()),
+                _ => {
+                    queue.insert(sid.into(), json!([item.clone()]));
+                }
+            }
+            (item, true)
+        })
+    }
+
     /// Store.queued(sid): one session's queue.
     pub fn queued(&self, sid: &str) -> Vec<Value> {
-        self.snapshot()
+        self.data
+            .lk()
             .get("queue")
             .and_then(|q| q.get(sid))
             .and_then(Value::as_array)
@@ -410,7 +601,8 @@ impl Store {
 
     /// Store.queued(): every non-empty queue's key, in order.
     pub fn queued_keys(&self) -> Vec<String> {
-        self.snapshot()
+        self.data
+            .lk()
             .get("queue")
             .and_then(Value::as_object)
             .map(|q| {
@@ -423,6 +615,7 @@ impl Store {
     }
 
     /// Store.take_queued: pop the oldest queued prompt.
+    #[cfg(test)]
     pub fn take_queued(&self, sid: &str) -> Option<Value> {
         self.with(|data| {
             let queue = Self::table(data, "queue");
@@ -441,6 +634,7 @@ impl Store {
     }
 
     /// Store.requeue_front: put back a prompt whose delivery failed, saying why.
+    #[cfg(test)]
     pub fn requeue_front(&self, sid: &str, item: &Value, error: Option<&str>) {
         let mut item = item.clone();
         if let Some(e) = error.filter(|e| !e.is_empty()) {
@@ -454,6 +648,18 @@ impl Store {
                     queue.insert(sid.into(), json!([item]));
                 }
             }
+            ((), true)
+        })
+    }
+
+    /// Why the queued prompt `item_id` could not be handed on (it stays
+    /// where it is, at the head).
+    pub fn queue_error(&self, sid: &str, item_id: &Value, error: &str) {
+        self.with(|data| {
+            let queue = Self::table(data, "queue");
+            let Some(Value::Array(q)) = queue.get_mut(sid) else { return ((), false) };
+            let Some(item) = q.iter_mut().find(|i| i.get("id") == Some(item_id)) else { return ((), false) };
+            item["error"] = json!(error);
             ((), true)
         })
     }
@@ -676,6 +882,46 @@ mod core_tests {
         assert!(s.snapshot()["tokens"].as_object().unwrap().is_empty());
         // and it is usable afterwards
         s.register("a", Some(&json!("t")), &Map::new());
+        assert_eq!(Store::open(&d.state()).unwrap().snapshot()["tokens"]["a"], "t");
+    }
+
+    #[test]
+    fn a_corrupt_state_file_is_kept_beside_it_before_starting_fresh() {
+        let d = Dir::new("kept");
+        std::fs::write(d.state(), "{\"tokens\": {\"a\": \"t\"").unwrap();
+        let s = Store::open(&d.state()).unwrap();
+        assert!(s.snapshot()["tokens"].as_object().unwrap().is_empty());
+        let kept: Vec<_> = std::fs::read_dir(&d.0)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("state.json.corrupt-"))
+            .collect();
+        assert_eq!(kept.len(), 1, "the unreadable state is kept, not overwritten");
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "{\"tokens\": {\"a\": \"t\"");
+    }
+
+    #[test]
+    fn a_state_file_that_cannot_be_read_is_refused_not_replaced() {
+        // A folder where the file should be: reading fails with something
+        // other than "not found", as a sharing violation would.
+        let d = Dir::new("unreadable");
+        std::fs::create_dir_all(d.state()).unwrap();
+        let err = Store::open(&d.state()).err().expect("refused");
+        assert!(err.contains("not starting with an empty state"), "{err}");
+    }
+
+    #[test]
+    fn a_failed_write_is_kept_and_written_later_not_marked_done() {
+        let d = Dir::new("failed");
+        let s = Store::open(&d.state()).unwrap();
+        // The rename cannot land on a folder: every write fails.
+        std::fs::create_dir_all(d.state()).unwrap();
+        s.register("a", Some(&json!("t")), &Map::new());
+        assert!(s.write_error().is_some(), "the failure is reported");
+        assert!(!s.retry_failed(), "still failing");
+        std::fs::remove_dir_all(d.state()).unwrap();
+        assert!(s.retry_failed(), "written once the path is free");
+        assert!(s.write_error().is_none());
         assert_eq!(Store::open(&d.state()).unwrap().snapshot()["tokens"]["a"], "t");
     }
 

@@ -39,6 +39,13 @@ pub fn read_first(root: &Path, sid: &str) -> Option<(PathBuf, Vec<u8>)> {
     None
 }
 
+/// Where `read_first` reads, without reading it: the first project folder
+/// (directory order) holding a non-empty `<sid>.jsonl`.
+pub fn locate_first(root: &Path, sid: &str) -> Option<PathBuf> {
+    let name = format!("{sid}.jsonl");
+    folders(root).into_iter().map(|d| d.join(&name)).find(|p| fs::metadata(p).is_ok_and(|m| m.len() > 0))
+}
+
 /// sessionstat's look: the newest (by mtime; the first of equals) of
 /// `<root>/*/<sid>.jsonl`.
 pub fn locate_newest(root: &Path, sid: &str) -> Option<PathBuf> {

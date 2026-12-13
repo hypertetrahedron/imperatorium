@@ -20,7 +20,7 @@ describe("PromptHighlight", () => {
 describe("GroupToolCalls", () => {
   const body = () => {
     const a = find(SCRIPT, "function renderBlock(b)");
-    return between(SCRIPT, "const attr =", "// -- end highlighting --") + "\n" +
+    return between(SCRIPT, "const link =", "// -- end highlighting --") + "\n" +
       SCRIPT.slice(a, find(SCRIPT, "let logItems", a));
   };
   const TURN = { speaker: "claude", blocks: [
@@ -306,7 +306,8 @@ describe("ProjectChanges", () => {
   // pop-up, with the files more than one of them changes first.
   const pure = (code) => evalJson(cat(
     "const key = s => s.sessionId;\n",
-    between(SCRIPT, "const normDir =", "function openProject("),
+    between(SCRIPT, "const normDir =", "\n"), "\n",
+    between(SCRIPT, "// Pure: the projects there are sessions on this machine in", "function openProject("),
     "\nprocess.stdout.write(JSON.stringify(", code, "));"));
 
   const LINES = [

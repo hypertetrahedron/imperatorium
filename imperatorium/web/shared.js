@@ -165,38 +165,93 @@ const RUNNING = {busy: "working", shell: "running a command"};
 // item's `note` says which.
 const SPEAKER = {you: "you", claude: "Claude", tool: "tool result", system: "Claude Code"};
 
+// -- formatters: one per kind (2026-12-12) -------------------------------------
+// Every panel says tokens, money, durations, clock times and folder names
+// through these, so 1500 tokens is "1.5k" and $0.5 is "$0.50" wherever it
+// shows. Where a narrow cell wants the short form it asks for it by option.
+// A token count: "950", "1.5k", "12k", "3.4M", "1.2B". `none` is said for a
+// missing count (default "0").
+function fmtTokens(n, none = "0"){
+  if (n == null) return none;
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k";
+  return String(Math.round(n));
+}
+// Dollars: "$0.42", "$123"; "" when it is not a number. `fine` gives
+// three places under $1 (a turn's cost), `est` says "~" for an estimate.
+function fmtMoney(v, o = {}){
+  if (typeof v !== "number" || isNaN(v)) return "";
+  const body = v >= 100 ? String(Math.round(v)) : v.toFixed(o.fine && v < 1 ? 3 : 2);
+  return (o.est ? "~$" : "$") + body;
+}
+// A length of time, in seconds. Default: "45s", "12m", "2h 5m", "3d 4h".
+// style "minutes": the same at minute resolution ("0m", "59m", "2h 5m"), for
+// how long until a reset. style "age": the one largest unit, rounded down
+// ("5s", "3m", "2h"), for a tile's age. style "gap": the one largest unit,
+// rounded, with days ("12m", "3h", "2d"), for a narrow bar. `none` is said
+// for a missing value.
+function fmtDuration(sec, o = {}){
+  if (sec == null || isNaN(sec)) return o.none == null ? "" : o.none;
+  if (o.style === "age"){
+    const d = Math.max(0, Math.floor(sec));
+    return d < 60 ? d + "s" : d < 3600 ? Math.floor(d / 60) + "m" : Math.floor(d / 3600) + "h";
+  }
+  if (o.style === "gap")
+    return sec >= 86400 ? Math.round(sec / 86400) + "d" : sec >= 3600 ? Math.round(sec / 3600) + "h" : Math.round(sec / 60) + "m";
+  if (o.style === "minutes"){
+    const m = Math.max(0, Math.round(sec / 60));
+    if (m < 60) return m + "m";
+    const h = Math.floor(m / 60);
+    return h < 24 ? h + "h" + (m % 60 ? " " + (m % 60) + "m" : "") : Math.floor(h / 24) + "d " + (h % 24) + "h";
+  }
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) return sec + "s";
+  if (sec < 3600) return Math.round(sec / 60) + "m";
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  if (h < 24) return h + "h" + (m ? " " + m + "m" : "");
+  return Math.floor(h / 24) + "d " + (h % 24) + "h";
+}
+// A clock time, from epoch seconds: "09:05" as this machine's locale has it.
+// `zone` ("local", "utc" or "both", the Times shown in setting) says UTC too:
+// "14:05 UTC", "09:05 · 14:05 UTC". `bare` is the fixed-width 24-hour form
+// for a chart's axis and tooltips, with no zone words: UTC when the zone is
+// "utc", else local.
+function clock(t, o = {}){
+  const d = new Date(t * 1000);
+  if (isNaN(d)) return "";
+  const p = n => String(n).padStart(2, "0");
+  const utc = p(d.getUTCHours()) + ":" + p(d.getUTCMinutes());
+  if (o.bare) return o.zone === "utc" ? utc : p(d.getHours()) + ":" + p(d.getMinutes());
+  const local = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  return o.zone === "utc" ? utc + " UTC" : o.zone === "both" ? local + " · " + utc + " UTC" : local;
+}
+// The last part of a folder path; `none` when there is none.
+const folder = (cwd, none = "(no folder)") => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || none;
+// -- end formatters -----------------------------------------------------------
+
 // -- spend ------------------------------------------------------------------
 // Global is everything sent from this machine in the account's windows (5h
 // and 7d on a subscription, the month otherwise); current is the sessions
 // open now, each over its whole life. Both are estimates at API list prices.
 const SPAN_NAMES = {five_hour: "5h", seven_day: "7d", month: "month"};
 const SPAN_TITLES = {five_hour: "5-hour window", seven_day: "7-day window", month: "This month"};
-const usd = v => typeof v !== "number" ? "" : "$" + (v >= 100 ? Math.round(v) : v.toFixed(2));
-function tok(n){
-  n = n || 0;
-  if (n >= 1e9) return (n / 1e9).toFixed(1) + "B";
-  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
-  if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k";
-  return String(Math.round(n));
-}
-const hhmm = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 // One block of spend, spelled out for a tooltip.
 function spendDetail(x){
   const t = x.tokens || {};
-  return `${tok(x.total_tokens)} tokens: in ${tok(t.input)}, out ${tok(t.output)}, ` +
-    `cache read ${tok(t.cache_read)}, cache write ${tok(t.cache_write)} · ≈${usd(x.cost_usd || 0)}` +
-    (x.unpriced_tokens ? ` (${tok(x.unpriced_tokens)} tokens on models with no known price)` : "");
+  return `${fmtTokens(x.total_tokens)} tokens: in ${fmtTokens(t.input)}, out ${fmtTokens(t.output)}, ` +
+    `cache read ${fmtTokens(t.cache_read)}, cache write ${fmtTokens(t.cache_write)} · ≈${fmtMoney(x.cost_usd || 0)}` +
+    (x.unpriced_tokens ? ` (${fmtTokens(x.unpriced_tokens)} tokens on models with no known price)` : "");
 }
 function windowTitle(w){
-  const since = w.since ? (w.name === "month" ? "" : ` since ${hhmm(w.since)}`) : "";
-  return (SPAN_TITLES[w.name] || w.name) + (w.resets_at ? `${since}, resets ${hhmm(w.resets_at)}`
+  const since = w.since ? (w.name === "month" ? "" : ` since ${clock(w.since)}`) : "";
+  return (SPAN_TITLES[w.name] || w.name) + (w.resets_at ? `${since}, resets ${clock(w.resets_at)}`
     : w.name === "month" ? "" : " (the last " + (w.name === "five_hour" ? "5 hours" : "7 days") + ", reset time not known yet)");
 }
 const SPEND_NOTE = "Estimated at API list prices from the transcripts on this machine; " +
   "usage elsewhere (claude.ai, other machines) shows only in the meters' percentages.";
 
 // -- usage meter ---------------------------------------------------------
-const clock = t => new Date(t * 1000).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
 const LIMIT_NAMES = {five_hour: "5h", seven_day: "7d", spend_limit: "spend",
                      seven_day_opus: "7d opus", seven_day_sonnet: "7d sonnet"};
 const LIMIT_TITLES = {five_hour: "5-hour window", seven_day: "7-day window", spend_limit: "Spend limit",
@@ -216,20 +271,13 @@ const timeTick = (name, resets) => {
   const done = Math.max(0, Math.min(1, 1 - (resets - Date.now() / 1000) / len));
   return `<b style="left:${(done * 100).toFixed(1)}%"></b>`;
 };
-// "2h 5m", "3d 4h": how long until a reset, for the Meter Tip.
-const until = t => {
-  const m = Math.max(0, Math.round((t - Date.now() / 1000) / 60));
-  if (m < 60) return m + "m";
-  const h = Math.floor(m / 60);
-  return h < 24 ? h + "h" + (m % 60 ? " " + (m % 60) + "m" : "") : Math.floor(h / 24) + "d " + (h % 24) + "h";
-};
 // The Meter Tip: what a row's numbers mean and when its window resets.
 const meterTip = (name, w, spent) => {
   if (w.waiting) {
     // The window reset and no session has reported the new one yet.
     const lines = [esc(LIMIT_TITLES[name] || name), "reset at " + esc(resetLabel(w.reset_at)) +
       ", waiting for a new reading", "shows 0% until a session reports the new window"];
-    if (spent) lines.push("from this machine: " + tok(spent.total_tokens) + " tokens · ≈" + usd(spent.cost_usd || 0));
+    if (spent) lines.push("from this machine: " + fmtTokens(spent.total_tokens) + " tokens · ≈" + fmtMoney(spent.cost_usd || 0));
     return `<div class="tip">${lines.map(l => `<div>${l}</div>`).join("")}</div>`;
   }
   if (name === "spend_limit")
@@ -237,12 +285,12 @@ const meterTip = (name, w, spent) => {
   const lines = [esc(LIMIT_TITLES[name] || name), Math.round(w.used) + "% used" +
     // Kept across restarts, so it can be from before this dispatcher started.
     (w.at && Date.now() / 1000 - w.at > 600 ? ` (reading from ${esc(resetLabel(w.at))})` : "")];
-  if (w.resets_at) lines.push("resets " + esc(resetLabel(w.resets_at)) + " (in " + until(w.resets_at) + ")");
+  if (w.resets_at) lines.push("resets " + esc(resetLabel(w.resets_at)) + " (in " + fmtDuration(w.resets_at - Date.now() / 1000, {style: "minutes"}) + ")");
   const len = LIMIT_SECONDS[name];
   if (len && w.resets_at)
     lines.push(Math.round(Math.max(0, Math.min(1, 1 - (w.resets_at - Date.now() / 1000) / len)) * 100)
                + "% of the window elapsed (the tick)");
-  if (spent) lines.push("from this machine: " + tok(spent.total_tokens) + " tokens · ≈" + usd(spent.cost_usd || 0));
+  if (spent) lines.push("from this machine: " + fmtTokens(spent.total_tokens) + " tokens · ≈" + fmtMoney(spent.cost_usd || 0));
   return `<div class="tip">${lines.map(l => `<div>${l}</div>`).join("")}</div>`;
 };
 
@@ -261,15 +309,15 @@ function spendLines(w, spent){
   const leftPct = Math.max(0, Math.min(100, 100 - w.used));
   const leftUsd = dollars ? Math.max(0, w.limit_usd - usedUsd) : null;
   const lines = [LIMIT_TITLES.spend_limit, dollars
-    ? `${usd(leftUsd)} of ${usd(w.limit_usd)} left` + (PERIOD_WORDS[w.period] ? ` (${PERIOD_WORDS[w.period]})` : "")
+    ? `${fmtMoney(leftUsd)} of ${fmtMoney(w.limit_usd)} left` + (PERIOD_WORDS[w.period] ? ` (${PERIOD_WORDS[w.period]})` : "")
     : Math.round(leftPct) + "% left (the dollars have not come yet)"];
-  if (dollars) lines.push(`${usd(usedUsd)} used (${Math.round(w.used)}%)`);
+  if (dollars) lines.push(`${fmtMoney(usedUsd)} used (${Math.round(w.used)}%)`);
   // Kept across restarts, so it can be from before this dispatcher started.
   if (w.at && Date.now() / 1000 - w.at > 600) lines.push(`reading from ${esc(resetLabel(w.at))}`);
-  if (w.resets_at) lines.push("refills " + esc(resetLabel(w.resets_at)) + " (in " + until(w.resets_at) + ")");
+  if (w.resets_at) lines.push("refills " + esc(resetLabel(w.resets_at)) + " (in " + fmtDuration(w.resets_at - Date.now() / 1000, {style: "minutes"}) + ")");
   if (dollars && spent && spent.cost_usd > 0 && spent.total_tokens > 0)
-    lines.push(`≈${tok(leftUsd * spent.total_tokens / spent.cost_usd)} tokens at this machine's ` +
-               `recent mix (${tok(spent.total_tokens / spent.cost_usd)} per $)`);
+    lines.push(`≈${fmtTokens(leftUsd * spent.total_tokens / spent.cost_usd)} tokens at this machine's ` +
+               `recent mix (${fmtTokens(spent.total_tokens / spent.cost_usd)} per $)`);
   lines.push("an estimate from token counts, not a bill");
   return lines;
 }
@@ -279,16 +327,16 @@ function spendHtml(sp){
   if (!sp || !sp.global) return "";
   const wins = sp.global.windows || [];
   const more = sp.complete === false ? " · counting…" : "";
-  const g = wins.map(w => `${SPAN_NAMES[w.name] || w.name} ≈${usd(w.cost_usd || 0)}`).join(" · ");
+  const g = wins.map(w => `${SPAN_NAMES[w.name] || w.name} ≈${fmtMoney(w.cost_usd || 0)}`).join(" · ");
   const gt = wins.map(w => windowTitle(w) + ": " + spendDetail(w)).join("\n") + "\n\n" + SPEND_NOTE;
   const c = sp.current || {};
   const ct = "The sessions open in Imperatorium, each over its whole life, subagents included:\n" +
-    (c.each || []).map(e => `${e.name || e.sessionId}: ${tok(e.total_tokens)} tokens · ≈${usd(e.cost_usd || 0)}`).join("\n") +
+    (c.each || []).map(e => `${e.name || e.sessionId}: ${fmtTokens(e.total_tokens)} tokens · ≈${fmtMoney(e.cost_usd || 0)}`).join("\n") +
     "\n\nTotal " + spendDetail(c) + "\n\n" + SPEND_NOTE;
   return `<div class="spend extra">` +
     (wins.length ? `<span class="k">global</span><span class="v" title="${esc(gt)}">${esc(g + more)}</span>` : "") +
     `<span class="k">open</span><span class="v" title="${esc(ct)}">${
-      c.sessions || 0} session${c.sessions === 1 ? "" : "s"} · ≈${usd(c.cost_usd || 0)} · ${tok(c.total_tokens)} tokens</span></div>`;
+      c.sessions || 0} session${c.sessions === 1 ? "" : "s"} · ≈${fmtMoney(c.cost_usd || 0)} · ${fmtTokens(c.total_tokens)} tokens</span></div>`;
 }
 
 // -- model mix ---------------------------------------------------------
@@ -322,12 +370,12 @@ function mixRow(label, title, models){
     `<i class="${slot}" style="width:${(100 * fams[n].output / total).toFixed(2)}%"></i>`).join("");
   const lines = [esc(title) + ": output tokens by model"].concat(have.map(([n]) => {
     const f = fams[n];
-    return `${n}: ${tok(f.output)} out (${total ? Math.round(100 * f.output / total) : 0}%) · ` +
-      `${tok(f.total_tokens)} tokens in all · ≈${usd(f.cost_usd)}`;
+    return `${n}: ${fmtTokens(f.output)} out (${total ? Math.round(100 * f.output / total) : 0}%) · ` +
+      `${fmtTokens(f.total_tokens)} tokens in all · ≈${fmtMoney(f.cost_usd)}`;
   }));
   if (!have.length) lines.push("nothing sent");
   return `<div class="row mix extra"><span>${esc(label)}</span><span class="stack">${segs}</span>` +
-    `<span class="pct">${tok(total)}</span><div class="tip">${lines.map(l => `<div>${l}</div>`).join("")}</div></div>`;
+    `<span class="pct">${fmtTokens(total)}</span><div class="tip">${lines.map(l => `<div>${l}</div>`).join("")}</div></div>`;
 }
 // One row per global window, then the open sessions; a legend of the
 // families that appear.
@@ -363,19 +411,31 @@ function planHtml(plan){
 function providerMeterRow(p){
   const pct = typeof p.percent === "number" ? Math.max(0, Math.min(100, p.percent)) : null;
   const cls = pct >= 95 ? "over" : pct >= 80 ? "hi" : "";
-  const money = v => typeof v === "number" ? usd(v) : null;
   const lines = [esc(p.label) + " key", typeof p.limit === "number" && p.limit > 0
-    ? `${money(p.limit_remaining) || "?"} of ${money(p.limit)} left (${Math.round(pct || 0)}% used)`
+    ? `${fmtMoney(p.limit_remaining) || "?"} of ${fmtMoney(p.limit)} left (${Math.round(pct || 0)}% used)`
     : "no limit on this key"];
   const spentOn = [["today", p.usage_daily], ["this month", p.usage_monthly], ["in all", p.usage]]
-    .filter(([, v]) => typeof v === "number").map(([k, v]) => `${usd(v)} ${k}`);
+    .filter(([, v]) => typeof v === "number").map(([k, v]) => `${fmtMoney(v)} ${k}`);
   if (spentOn.length) lines.push(spentOn.join(" · "));
   // Read from the provider every few minutes.
   if (p.at && Date.now() / 1000 - p.at > 600) lines.push(`reading from ${esc(resetLabel(p.at))}`);
   return `<div class="row prov"><span>${esc(p.label)}</span><span class="bar">${
     pct != null ? `<i class="${cls}" style="width:${pct}%"></i>` : ""}</span><span class="pct">${
-    pct != null ? Math.round(pct) + "%" : esc(usd(p.usage || 0))}</span>` +
+    pct != null ? Math.round(pct) + "%" : esc(fmtMoney(p.usage || 0))}</span>` +
     `<div class="tip">${lines.map(l => `<div>${l}</div>`).join("")}</div></div>`;
+}
+
+// Usage from outside Imperatorium's view (2026-12-10): a plan window rising
+// much faster than the sessions it sees explain - a container, another
+// machine, a script with the login, claude.ai. Shown folded or not.
+function unseenHtml(list){
+  return (list || []).map(f => {
+    const win = LIMIT_NAMES[f.window] || f.window;
+    const tip = `${f.text}. Seen here: ${fmtMoney(f.seen_usd || 0)} over ${Math.round(f.minutes || 0)} min` +
+      (f.learned ? "" : " (judged with a generous rate until Imperatorium has learned this plan's)");
+    return `<div class="pace bad unseen" title="${esc(tip)}">&#9888; ${esc(win)}: +${(f.risen || 0).toFixed(1)}% in ${
+      Math.round(f.minutes || 0)} min from outside Imperatorium (~${Math.round(f.per_hour || 0)}%/h)</div>`;
+  }).join("");
 }
 
 // The meters: a row per window the account reports - a verified Ultra
@@ -408,8 +468,9 @@ function meterHtml(u, opts){
       <span class="pct">${Math.round(w.used)}%</span>${meterTip(name, w, name === "spend_limit" ? wins[wins.length - 1] : spent[name])}</div>${pace}`;
   }).join("") + provs.map(providerMeterRow).join("");
   const rest = (lines ? spendHtml(u.spend) : "") + mixHtml(u.spend);
-  if (!bars && !rest) return planHtml(u.plan);
-  return `<div class="rows">` + bars + planHtml(u.plan) + rest + `</div>`;
+  const elsewhere = unseenHtml(u.unseen);
+  if (!bars && !rest && !elsewhere) return planHtml(u.plan);
+  return `<div class="rows">` + bars + elsewhere + planHtml(u.plan) + rest + `</div>`;
 }
 
 // What an idle session is still waiting on, in words: "waiting on 1 shell ·
@@ -430,6 +491,25 @@ function tasksLabel(s){
 // "complete"), or ready (never given work). Needs you is a session blocked
 // on you - a permission prompt, a question.
 function stateOf(s){
+  // The dispatcher sends the category (registry::category, 2026-12-12): only
+  // the words and the dot are decided here. A row without one (an older
+  // dispatcher, a test) goes down the same ladder below.
+  switch (s.category){
+    case "unreachable": return ["d-done", "not answering"];
+    case "failed": return ["d-fail", s.attention_reason || "failed"];
+    case "complete": return ["d-comp", "complete"];
+    case "needs_you":
+      if (s.resumable) return ["d-attn", "resume to answer"];
+      return ["d-attn", s.attention_reason || s.waitingFor ||
+        WAITING[s.last_notification] || s.last_notification || "waiting for you"];
+    case "waiting_at_terminal": return ["d-attn", "waiting at its terminal?"];
+    case "reviewed": return [s.attention_kind === "complete" ? "d-revc" : "d-rev", "reviewed"];
+    case "finished": return ["d-done", "finished"];
+    case "ready": return ["d-ready", "ready"];
+    case "other": return ["d-done", s.state];
+    case "working": return ["d-busy", RUNNING[s.status] || "working"];
+    case "background": return ["d-idle", tasksLabel(s)];
+  }
   // Its host stopped answering: the last thing known about it, kept on the
   // list rather than dropped (2026-11-24).
   if (s.unreachable) return ["d-done", "not answering"];
@@ -443,6 +523,9 @@ function stateOf(s){
     return ["d-attn", s.attention_reason || s.waitingFor ||
       WAITING[s.last_notification] || s.last_notification || "waiting for you"];
   }
+  // Started but not one hook since: most likely at a question in its
+  // terminal that the window cannot show (2026-12-08). It needs you.
+  if (s.terminal_wait) return ["d-attn", "waiting at its terminal?"];
   // Wanted you, but you have already looked (its chat read to the end).
   if (s.reviewed) return [s.attention_kind === "complete" ? "d-revc" : "d-rev", "reviewed"];
   // `done` is a background job that ran to completion: nothing to wait for.
@@ -480,8 +563,7 @@ function cells(line){
 // them is read as emphasis; underscores only count at word edges, so
 // snake_case names and paths come through untouched. Only http(s) links are
 // made clickable - a session's output is not trusted to pick a scheme.
-const attr = esc; // esc() escapes quotes itself since 2026-11-25
-const link = (href, text) => `<a href="${attr(href)}" target="_blank" rel="noopener">${text}</a>`;
+const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener">${text}</a>`;
 
 // -- highlighting -------------------------------------------------------------
 // Every mark is always drawn; the html.hl-<name> classes (Settings >
@@ -534,7 +616,7 @@ const CMD_RE = new RegExp("^(?:\\$\\s+)?(?:\\S*[\\\\/])?(?:git|gh|python3?|py|pi
   "(?:\\.exe)?(?:\\s|$)|^[A-Z][a-z]+-[A-Z]\\w+");
 
 const pathSpan = (p, extra) =>
-  `<span class="pth${extra ? " " + extra : ""}" data-copy="${attr(p)}" title="click to open, show in its folder or copy">${esc(p)}</span>`;
+  `<span class="pth${extra ? " " + extra : ""}" data-copy="${esc(p)}" title="click to open, show in its folder or copy">${esc(p)}</span>`;
 function markWith(s, hold, sigs){
   s = s.replace(PATH_RE, m => hold(pathSpan(m)));
   s = s.replace(REF_RE, m => hold(`<span class="ref">${esc(m)}</span>`));
@@ -787,7 +869,7 @@ function emph(s){
 // Then paths, references, signals and amounts are marked (see highlighting);
 // a code span that is a path or a command says so.
 const codeSpan = c => PATH_ONLY.test(c)
-  ? `<code class="pth" data-copy="${attr(c)}" title="click to open, show in its folder or copy">${esc(c)}</code>`
+  ? `<code class="pth" data-copy="${esc(c)}" title="click to open, show in its folder or copy">${esc(c)}</code>`
   : `<code${CMD_RE.test(c) ? ' class="cmd"' : ""}>${esc(c)}</code>`;
 function inline(s){
   const {hold, back} = holder();
@@ -965,3 +1047,95 @@ function renderText(text){
   return out.join("");
 }
 
+// -- sessions and redraws, for every page that lists sessions ------------------
+// The main window, and the Map in its own window (mappage.js).
+function key(s){ return s.sessionId || s.id; }
+// The store's key: host-qualified for a remote session. Pins and archive
+// are kept against this so a local and a remote session never share one.
+function pkey(s){ return s.key || key(s); }
+// What a tile calls a session. The server turns a worktree session's
+// made-up "<worktree>-<id>" into "<project>-<worktree>"; a chosen name stays.
+const nameOf = s => s.display_name || s.name || s.id || "(unnamed)";
+// Pure: a folder as the window compares them.
+const normDir = p => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+// textContent replaced only when it differs: the same text set again still
+// swaps the node, and drops a selection in it.
+function setText(el, text){ if (el.textContent !== text) el.textContent = text; }
+function setHtml(sel, html){ const el = $(sel); if (el.dataset.sig !== html){ el.innerHTML = html; el.dataset.sig = html; } }
+
+// The dialog: resolves with the button's name, or "cancel".
+function spawnDialog(title, ask){
+  return new Promise(done => {
+    const box = $("#spawnbox");
+    $("#sbtitle").textContent = title;
+    $("#sbbody").innerHTML = ask.body;
+    $("#sbfoot").textContent = ask.foot; $("#sbfoot").hidden = !ask.foot;
+    $("#sbbar").innerHTML = ask.buttons.map(([k, label, cls]) =>
+      `<button data-sb="${k}"${cls ? ` class="${cls}"` : ""}>${esc(label)}</button>`).join("");
+    const finish = k => { box.hidden = true; box.onclick = null; box.onkeydown = null; done(k); };
+    box.onclick = e => {
+      const b = e.target.closest("[data-sb]");
+      if (b) finish(b.dataset.sb);
+      else if (e.target === box || e.target.closest("[data-sbclose]")) finish("cancel");
+    };
+    box.onkeydown = e => {
+      if (e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); finish("cancel"); return; }
+      // The arrow keys move between its buttons (2026-12-07), wrapping.
+      if (/^Arrow(Left|Right|Up|Down)$/.test(e.key) && e.target.closest("#sbbar")){
+        const bs = arrowItems($("#sbbar"), "button");
+        e.preventDefault();
+        bs[wrapStep(bs.indexOf(e.target), e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1, bs.length)].focus();
+      }
+    };
+    box.hidden = false;
+    const first = $("#sbbar button");
+    if (first) first.focus();
+  });
+}
+
+// -- a view popped out of the main window (2026-12-12) ---------------------------
+// The Chat Matrix and the Map show where the chat goes in the main window,
+// or popped out in a window of their own (/matrix, /map) that can sit on
+// another screen. The popped-out window says it is up once a second on its
+// channel, "imperatorium-matrix" or "imperatorium-map", so the main window's
+// button lights - which still works after the main window reloads and loses
+// the handle it opened it with. `which` is "matrix" or "map".
+function poppedOut(which){
+  const channel = "BroadcastChannel" in window ? new BroadcastChannel("imperatorium-" + which) : null;
+  let answered = null, docked = false;
+  if (channel){
+    channel.onmessage = e => {
+      if (e.data && e.data.selected) answered = e.data.selected;
+      else if (e.data && e.data.docked){ docked = true; window.close(); }
+    };
+    const beat = () => channel.postMessage("open");
+    beat();
+    // Not paused when hidden: the main window takes a silence of 2.5 s for
+    // this window being closed, and a covered window is still open.
+    setInterval(beat, 1000);
+    addEventListener("pagehide", () => channel.postMessage("closed"));
+  }
+  // Raising a window needs a click, so the main window is raised from here;
+  // it does the rest when asked on the channel. If none answers, one is
+  // opened at `url`.
+  const toMain = (msg, isAnswered, url) => {
+    try { if (window.opener && !window.opener.closed) window.opener.focus(); } catch (e) {}
+    if (channel) channel.postMessage(msg);
+    setTimeout(() => { if (!isAnswered()) url(); }, channel ? 400 : 0);
+  };
+  return {
+    // A double click: that session's conversation in the main window.
+    open(sid){
+      answered = null;
+      toMain({select: sid}, () => answered === sid,
+        () => window.open("/?session=" + encodeURIComponent(sid), "imperatorium-main"));
+    },
+    // Back to the main window: it shows the view where the chat goes, and
+    // this window closes.
+    dock(){
+      docked = false;
+      toMain({dock: true}, () => docked,
+        () => { window.open("/?view=" + which, "imperatorium-main"); window.close(); });
+    },
+  };
+}

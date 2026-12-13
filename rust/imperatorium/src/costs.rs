@@ -38,6 +38,7 @@ const FAMILIES: &[(&str, &str)] = &[
     ("opus", "claude-opus-5-5"),
     ("sonnet", "claude-sonnet-5-5"),
     ("haiku", "claude-haiku-5-5"),
+    ("mythos", "claude-mythos-5-1"),
 ];
 const WRITE_5M: f64 = 1.25;
 const WRITE_1H: f64 = 2.0;
@@ -58,6 +59,7 @@ pub fn resolve(model: Option<&Value>) -> (String, bool) {
     if crate::providers::price_of(&name).is_some() {
         return (name, true);
     }
+    let name = cloud_id(&name);
     let mut best: Option<&str> = None;
     for (known, _, _) in PRICES {
         let hit = name == *known || name.starts_with(&format!("{known}-"));
@@ -81,6 +83,47 @@ pub fn resolve(model: Option<&Value>) -> (String, bool) {
         },
         false,
     )
+}
+
+/// A cloud's spelling of an Anthropic model id, as the API spells it:
+/// Bedrock's `us.anthropic.claude-opus-4-1-20250805-v1:0` and Vertex's
+/// `claude-opus-5-5@20260801` are `claude-opus-4-1-20250805` and
+/// `claude-opus-5-5`. Left as they were, a Vertex id matched an older
+/// model's prefix (opus-5-5@ priced as opus-5) and an unknown one fell to
+/// the family's newest (haiku-4-5@ priced ten times too low).
+pub fn cloud_id(name: &str) -> String {
+    let mut n = name;
+    if let Some(i) = n.find("anthropic.") {
+        n = &n[i + "anthropic.".len()..];
+    }
+    if let Some(i) = n.find('@') {
+        n = &n[..i];
+    }
+    // Bedrock's "-v1:0" version suffix.
+    if let Some(i) = n.rfind("-v") {
+        let tail = &n[i + 2..];
+        if tail.contains(':') && tail.chars().all(|c| c.is_ascii_digit() || c == ':') {
+            n = &n[..i];
+        }
+    }
+    n.to_string()
+}
+
+/// The price key for one message: the model as `resolve` reads it, at the
+/// price of the gateway's host that served it when the transcript names one
+/// (2026-12-02: Kimi on Moonshot AI billed at twice the listed price). Every
+/// place that turns usage into dollars goes through this (2026-12-12, D3).
+pub fn price_key(model: Option<&Value>, host: Option<&str>) -> (String, bool) {
+    let (name, priced) = resolve(model);
+    if priced {
+        if let Some(host) = host.filter(|h| !h.is_empty()) {
+            let k = crate::providers::host_key(&name, host);
+            if crate::providers::price_of(&k).is_some() {
+                return (k, true);
+            }
+        }
+    }
+    (name, priced)
 }
 
 /// Dollars to write `tokens` of context back into the cache; None for a
@@ -111,7 +154,6 @@ pub fn rewrite_cost(model: Option<&Value>, tokens: Option<&Value>, ttl: Option<&
 const READ_DEFAULT: f64 = 0.1;
 const SLACK: f64 = 86400.0;
 const HEAD: usize = 256;
-const WORKTREE: &str = "/.claude/worktrees/";
 
 fn read_ratio(key: &str) -> f64 {
     match key {
@@ -172,18 +214,14 @@ pub fn transcript_cost(text: &str) -> (f64, bool) {
         if !truthy(Some(model)) || model.as_str() == Some("<synthetic>") {
             continue;
         }
-        let (mut name, priced) = resolve(Some(model));
+        let (name, priced) = price_key(Some(model), msg["provider"].as_str());
         if !priced {
             all_priced = false;
             continue;
         }
-        if let Some(host) = msg["provider"].as_str().filter(|h| !h.is_empty()) {
-            let k = crate::providers::host_key(&name, host);
-            if crate::providers::price_of(&k).is_some() {
-                name = k;
-            }
-        }
-        let id = msg["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("line{n}"));
+        // One message once, by the id the ledger uses (File::entry).
+        let id = [msg["id"].as_str(), entry["uuid"].as_str()].into_iter().flatten().find(|i| !i.is_empty())
+            .map(str::to_string).unwrap_or_else(|| format!("line{n}"));
         last.insert(id, (name, vector(usage)));
     }
     (last.values().fold(0.0, |sum, (k, v)| sum + price(k, v)), all_priced)
@@ -213,21 +251,9 @@ fn vector(usage: &serde_json::Map<String, Value>) -> [i64; 5] {
 
 /// costs.project_of: the repository a working directory belongs to.
 pub fn project_of(cwd: Option<&str>) -> String {
-    let mut path = cwd.unwrap_or("").replace('\\', "/");
-    let with = format!("{path}/");
-    if with.contains(WORKTREE) {
-        path = with.split(WORKTREE).next().unwrap_or("").to_string();
-    }
-    let path = path.trim_end_matches('/');
-    if path.is_empty() {
-        return UNKNOWN.into();
-    }
-    let leaf = path.rsplit('/').next().unwrap_or("");
-    if leaf.is_empty() {
-        UNKNOWN.into()
-    } else {
-        leaf.into()
-    }
+    // The registry's rule (registry::project_name), so the ledger names a
+    // worktree's spend as the tile and the error view do.
+    crate::registry::project_name(cwd.unwrap_or("")).unwrap_or_else(|| UNKNOWN.into())
 }
 
 /// (date, project, model) - "?"+name for an unpriced model.
@@ -329,18 +355,7 @@ impl File {
             return;
         };
         let day = crate::paths::ymd(crate::paths::local_date(at));
-        let (mut name, priced) = resolve(Some(model));
-        // A gateway's request at the price of the host that served it, when
-        // the transcript names one: OpenRouter's hosts charge differently
-        // (2026-12-02: Kimi on Moonshot AI billed at twice the listed price).
-        if priced {
-            if let Some(host) = msg.get("provider").and_then(Value::as_str).filter(|h| !h.is_empty()) {
-                let k = crate::providers::host_key(&name, host);
-                if crate::providers::price_of(&k).is_some() {
-                    name = k;
-                }
-            }
-        }
+        let (name, priced) = price_key(Some(model), msg.get("provider").and_then(Value::as_str));
         let key: Key = (
             day,
             project_of(self.cwd.as_deref()),
@@ -415,6 +430,9 @@ pub struct History {
     pinned: std::collections::HashSet<String>,
 }
 
+/// A transcript as listed: (path, session, mtime, size).
+type Candidate = (String, String, f64, u64);
+
 impl History {
     pub fn new() -> Self {
         History {
@@ -425,15 +443,15 @@ impl History {
     }
 
     /// (path, session, mtime, size) of transcripts touched since `since`.
-    fn candidates(&self, since: f64) -> Vec<(String, String, f64, u64)> {
-        let found = crate::transcript::list_files(&self.root);
-        found
+    /// Every transcript changed since `since`. (Each is statted every time:
+    /// an append changes no folder, so a cached listing would miss it.)
+    fn candidates(&self, since: f64) -> Vec<Candidate> {
+        crate::transcript::list_files(&self.root)
             .into_iter()
             .filter_map(|(path, session)| {
                 let meta = std::fs::metadata(&path).ok()?;
-                let path = path.to_string_lossy().into_owned();
                 let m = mtime_of(&meta);
-                (m >= since).then_some((path, session, m, meta.len()))
+                (m >= since).then(|| (path.to_string_lossy().into_owned(), session, m, meta.len()))
             })
             .collect()
     }
@@ -490,17 +508,22 @@ impl History {
             self.files.retain(|p, _| keep.contains(p));
         }
         found.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+        let mut read = 0usize;
         for (path, session, mtime, size) in found {
             if let Some(known) = self.files.get(&path) {
                 if known.size == size && known.mtime == mtime {
                     continue;
                 }
             }
-            if started.elapsed().as_secs_f64() >= budget {
+            // At least one file per call with a budget at all: a listing that
+            // alone outlasts it must not leave every slice with nothing
+            // parsed. A budget of 0 asks for the cached answer only.
+            if (read > 0 || budget <= 0.0) && started.elapsed().as_secs_f64() >= budget {
                 complete = false;
                 continue;
             }
             self.refresh(&path, &session, mtime, size);
+            read += 1;
         }
         complete
     }
@@ -717,7 +740,7 @@ impl History {
 
 /// costs.session_files: a session's transcript and its subagents'.
 fn session_files(sid: &str, root: &std::path::Path) -> Vec<String> {
-    if sid.len() != 36 || !sid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+    if !crate::sessions::valid_uuid(sid) {
         return vec![];
     }
     let mut out = Vec::new();
@@ -742,6 +765,20 @@ fn session_files(sid: &str, root: &std::path::Path) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cloud_ids_are_priced_as_the_model_they_name() {
+        let key = |m: &str| resolve(Some(&serde_json::json!(m)));
+        // Vertex: was claude-opus-5 ($5/$25) by prefix; is opus-5-5.
+        assert_eq!(key("claude-opus-5-5@20260801"), ("claude-opus-5-5".to_string(), true));
+        // Was the family's newest (haiku-5-5, ten times too low).
+        assert_eq!(key("claude-haiku-4-5@20251001"), ("claude-haiku-4-5".to_string(), true));
+        // Bedrock, with its region and version.
+        assert_eq!(key("us.anthropic.claude-opus-4-1-20250805-v1:0"), ("claude-opus-4-1".to_string(), true));
+        assert_eq!(key("anthropic.claude-sonnet-4-5-20250929-v2:0"), ("claude-sonnet-4-5".to_string(), true));
+        assert_eq!(key("claude-mythos-5-9"), ("claude-mythos-5-1".to_string(), true));
+        assert_eq!(cloud_id("claude-opus-5-5"), "claude-opus-5-5");
+    }
+
     use super::*;
 
     #[test]

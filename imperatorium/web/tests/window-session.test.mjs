@@ -1,4 +1,4 @@
-// The window's session list, tiles, status panel and page shell (app.js).
+// The window's session list, tiles, status panel and page shell (the window script).
 // Ported from test_ui.py: Drafts, SessionTree, Shape, WorkAtAGlance,
 // StatusPanel, LogWindow, Controls, FollowNewSession.
 import { describe, it } from "node:test";
@@ -10,6 +10,9 @@ import {
   between, tail, find, evalJs, evalJson, evalJsLater, j, cat, count, renderShell,
   assertIn, assertNotIn, assertLess,
 } from "./load.mjs";
+
+// The formatters the panels share (shared.js, "formatters: one per kind").
+const FORMATTERS = between(SHARED, "// -- formatters", "// -- end formatters") + "\n";
 
 describe("Drafts", () => {
   /** The prompt box keeps one unsent draft per session. */
@@ -61,7 +64,7 @@ describe("SessionTree", () => {
       "const localStorage = {getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; }};\n",
       "const drawSessions = () => {};\n",
       between(s, "const esc =", "\n\n"), "\n", between(s, "const folder =", "\n"), "\n",
-      between(s, "const nameOf =", "\nfunction groupOf"), "\n",
+      between(s, "const nameOf =", "\n"), "\n", between(s, "// The project a session belongs to", "\nfunction groupOf"), "\n",
       between(s, "function key(", "\n"), "\n",
       between(s, "function forkOrder(", "\nfunction drawSessions"), "\n",
       "const stateOf = s => [s.attention ? 'd-attn' : 'd-idle', 'x'];\n",
@@ -183,6 +186,11 @@ describe("SessionTree", () => {
     // Opened by a click only (2026-11-14: no longer by the pointer passing).
     assertIn(".s:not(.on) :is(.m,.stl,.x,.tk){display:none}", CSS);
     assertIn(".s.on .why{display:none}", CSS);
+    // 2026-12-13: a closed tile's reason takes only the room left over and
+    // shows whole or not at all, never "f…".
+    assertIn('`<span class="why" title="${esc(label)}"><span>${esc(label)}</span></span>`', SCRIPT);
+    assertIn(".s .why{flex:1 1 0;min-width:0;display:flex;flex-wrap:wrap;", CSS);
+    assertIn('.s .why::before{content:"";height:100%}', CSS);
     assertNotIn(":not(:hover) :is(.m", CSS);
     assertNotIn(".s:hover .acts", CSS);
     // 2026-11-16: pin and close in the open tile's first line (its top right
@@ -255,7 +263,7 @@ describe("Shape", () => {
 
   const runJs = (shape, opened = []) => {
     const a = find(SCRIPT, "function renderBlock(b)");
-    const body = between(SCRIPT, "const attr =", "// -- end highlighting --") + "\n" +
+    const body = between(SCRIPT, "const link =", "// -- end highlighting --") + "\n" +
       SCRIPT.slice(a, find(SCRIPT, "function drawShape"));
     return evalJson(cat(
       "const renderText = t => '[' + t + ']';\n",
@@ -307,7 +315,7 @@ describe("DisplayTimes", () => {
   /** View > Display Times: each block says when it was written. */
   const body = () => {
     const a = find(SCRIPT, "function renderBlock(b)");
-    return between(SCRIPT, "const attr =", "// -- end highlighting --") + "\n" +
+    return between(SCRIPT, "const link =", "// -- end highlighting --") + "\n" +
       SCRIPT.slice(a, find(SCRIPT, "let logItems", a));
   };
   // Local noon on 2026-11-15, and the same clock a day earlier.
@@ -392,13 +400,8 @@ describe("DisplayTimes", () => {
 describe("WorkAtAGlance", () => {
   /** The tile's cache countdown, its signals, and what the open tile adds. */
   const runTileJs = (call) => {
-    const kfmt = between(SCRIPT, "function kfmt", "function span");
-    let span = tail(SCRIPT, "function span");
-    span = span.slice(0, span.indexOf("\n}\n") + 3);
-    let usd = tail(SCRIPT, "const usd =");
-    usd = usd.slice(0, usd.indexOf("\n") + 1);
     return evalJson(cat(
-      ESC, "\n", kfmt, span, usd,
+      ESC, "\n", FORMATTERS,
       "const stateOf = s => [s.status === 'busy' ? 'd-busy' : 'd-idle', s.status];\n",
       "const isUnread = s => !!s.unread; const heavyWarnings = () => [];\n",
       "const prBadge = pr => '[PR]'; const age = t => 'AGE';\n",
@@ -537,7 +540,7 @@ describe("WorkAtAGlance", () => {
 describe("StatusPanel", () => {
   /** The panel under the send buttons, rendered from a row and its status. */
   const runJs = (row, status, folded = false, mcp = null) => {
-    const body = between(SCRIPT, "function kfmt(", "function drawStatus");
+    const body = FORMATTERS + between(SCRIPT, "const plural =", "function drawStatus");
     const work = between(SCRIPT, "const CACHE_SOON", "function tile(");
     return evalJs(cat(
       ESC, "\nconst age = t => 'AGE';\nDate.now = () => 1000 * 1000;\n",
@@ -625,8 +628,15 @@ describe("StatusPanel", () => {
              head(runJs(row, st, true)));
     assertIn("opus-5-5", head(runJs(row, st, true)));
     assertNotIn("bypass permissions</span>", head(runJs(row, st, true)));
+    // Neither known yet: a muted placeholder for each, never a blank
+    // (2026-12-08: a blank read as a broken session).
     const bare = head(runJs({ label: "idle" }, { ok: true }, true));
-    assertNotIn("mode", bare);
+    assertIn('<span class="unk"', bare);
+    assertIn("model …", bare);
+    assertIn("mode …", bare);
+    // The model it was started on, until a reply names one.
+    assertIn("sonnet-5-5", head(runJs({ label: "idle", start_model: "claude-sonnet-5-5" }, { ok: true }, true)));
+    assertNotIn("model …", head(runJs({ label: "idle", start_model: "claude-sonnet-5-5" }, { ok: true }, true)));
     // statusHtml runs at the top level, so shortModel must live there too,
     // not inside the timeline's closure (the first deploy drew an empty panel).
     assertLess(SCRIPT.indexOf("function shortModel("), SCRIPT.indexOf("const TLX = (() => {"));

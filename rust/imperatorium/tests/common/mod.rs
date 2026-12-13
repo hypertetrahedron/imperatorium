@@ -884,7 +884,29 @@ impl Dispatcher {
         reply(self.agent.get(&self.url(path)).call())
     }
 
+    /// A POST. Two kinds of route go as the window's:
+    /// - the person's own (answering a permission request, starting or
+    ///   resuming a session): this test's process can sit inside a Claude
+    ///   Code session - when Claude runs the tests - which they refuse;
+    /// - those only the window has called since 2026-12-12 (Close, a
+    ///   worktree's merge, Settings), which the twins and earlier tests drive
+    ///   as the window did;
+    /// - acting on a Helper or Relay the test started (follow-up, stop): a
+    ///   session may only act on its own, and this test is the person.
+    ///
+    /// A test of a gate itself uses `post_raw`.
     pub fn post(&self, path: &str, body: &Value) -> (u16, Value) {
+        const AS_WINDOW: &[&str] = &["/api/decide", "/api/new", "/api/resume", "/api/close", "/api/worktree",
+                                     "/api/settings", "/api/update/check", "/api/helper/send", "/api/helper/stop",
+                                     "/api/relay/stop"];
+        if AS_WINDOW.contains(&path) {
+            return self.post_as_window(path, body);
+        }
+        self.post_raw(path, body)
+    }
+
+    /// A POST with no window token, whatever the route.
+    pub fn post_raw(&self, path: &str, body: &Value) -> (u16, Value) {
         self.request(
             path,
             Some(serde_json::to_vec(body).unwrap()),
@@ -923,6 +945,13 @@ impl Dispatcher {
         let key = "<meta name=imp-window content=\"";
         let start = page.find(key).expect("window token") + key.len();
         page[start..start + page[start..].find('"').unwrap()].to_string()
+    }
+
+    /// POST as the window, reading its token first (for a route only the
+    /// window may call: Settings, Close, a worktree's merge...).
+    pub fn post_as_window(&self, path: &str, body: &Value) -> (u16, Value) {
+        let token = self.window_token();
+        self.post_window(path, body, &token)
     }
 
     /// POST as the window does: its Origin and token.

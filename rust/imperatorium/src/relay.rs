@@ -227,8 +227,9 @@ pub fn check_text(code: Option<i32>, output: &str) -> String {
 }
 
 /// A Relay's id: `r-` and six hex digits.
+/// A new Relay id (24 random bits: the caller checks it is not taken).
 pub fn new_id() -> String {
-    format!("r-{}", &crate::helpers::uuid4().replace('-', "")[..6])
+    format!("r-{}", crate::paths::random_hex(3))
 }
 
 pub fn valid_id(id: &str) -> bool {

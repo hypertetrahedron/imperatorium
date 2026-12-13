@@ -23,7 +23,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use crate::changes::git;
+use crate::git::git;
 
 /// What is being started.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

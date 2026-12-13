@@ -120,6 +120,11 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 .flh{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:4px}
 #app.fleet #headctl,#app.fleet #status,#app.fleet #heavy,#app.fleet #queued,
 #app.fleet #queue,#app.fleet #bg,#app.fleet #sendmore,#app.fleet #stop{display:none!important}
+/* The Chat Matrix and the Map where the chat goes (views.js): system-wide,
+   so no prompt box and no session controls - Pop out in their place. */
+#sysctl{display:none}
+#app.sys #sysctl{display:flex;align-items:center;gap:6px}
+#app.sys #headctl,#app.sys #ask,#app.sys #decide,#app.sys #coldbar{display:none!important}
 #flchat{margin-top:8px}
 .flans{font-size:13px;line-height:1.5}
 .flans a.cite{color:var(--busy);text-decoration:none;border-bottom:1px dotted var(--busy)}
@@ -175,20 +180,29 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 .s:hover{background:var(--panel)}
 .s.on{background:var(--sel)}
 .s.attn{border-left:3px solid var(--warn);padding-left:10px}
-/* First line: dot, name, why (when the dot does not say it), then the
-   signals in fixed order on the right. The name keeps its room; the reason
-   gives way first. Every tile has a second line, so closed tiles are all
-   one height. */
+/* First line: dot, name, its badges, why (when the dot does not say it),
+   then the signals in fixed order on the right. The name keeps its room;
+   a long badge (.cut) gives way before it, truncating in its own box but
+   never below a few letters; a short one stays whole. Every tile has a
+   second line, so closed tiles are all one height. */
 .s .t1{display:flex;align-items:center;gap:6px;min-width:0}
 .s .t1 .dot{margin-right:0}
 .s .n{flex:0 1 auto;min-width:3em;font-weight:600;font-size:13.5px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.s .n .hb{display:inline-block;margin-left:6px;padding:0 4px;border:1px solid var(--line);border-radius:3px;font-size:12px;font-weight:500;color:var(--muted);vertical-align:1px}
-.s .n .hb.adm{color:var(--warn);border-color:var(--warn)}
-/* A session on a provider profile (OpenRouter), not the Claude login. */
-.s .n .hb.prov{color:var(--prov);border-color:var(--prov)}
-.s .why{flex:0 100 auto;min-width:0;color:var(--muted);font-size:12px;
+.s .hb{flex:none;padding:0 4px;border:1px solid var(--line);border-radius:3px;font-size:12px;font-weight:500;color:var(--muted);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.s .hb.cut{flex:0 4 auto;min-width:4em}
+.s .hb.adm{color:var(--warn);border-color:var(--warn)}
+/* A session on a provider profile (OpenRouter), not the Claude login. */
+.s .hb.prov{color:var(--prov);border-color:var(--prov)}
+/* The reason takes only the room left over (basis 0: it never squeezes the
+   name or badges) and shows whole or not at all: the empty ::before holds
+   the first line, so a reason too wide for it wraps to the clipped second
+   line instead of showing as "f…" (2026-12-13, user report). */
+.s .why{flex:1 1 0;min-width:0;display:flex;flex-wrap:wrap;align-content:flex-start;
+  height:17px;line-height:17px;overflow:hidden;color:var(--muted);font-size:12px}
+.s .why::before{content:"";height:100%}
+.s .why>span{flex:none;white-space:nowrap}
 .s.attn .why{color:var(--warn)}
 .s.comp{border-left:3px solid var(--comp);padding-left:10px}
 .s.comp .why{color:var(--comp)}
@@ -399,6 +413,8 @@ button.tiny.icon{padding:2px 4px;line-height:0}
 button.tiny.icon svg{fill:none;stroke:currentColor;stroke-width:1.3}
 button.tiny.icon.on{color:var(--busy);border-color:var(--busy)}
 button.tiny.icon.on svg{fill:var(--sel)}
+/* Something on the Map needs you. */
+button.tiny.icon.attn{color:var(--warn);border-color:var(--warn)}
 /* Prose is held to a readable line (~110 characters); code, tables and tool
    output are not prose and may use the whole width. A short code block or
    result still lines up with the text, and a long one grows to the edge
@@ -562,6 +578,7 @@ button:disabled{opacity:.45;cursor:default}
 #status .c span{color:var(--ink)}
 #status .c span.hot{color:var(--busy)}#status .c span.ok{color:var(--ok)}
 #status .c span.warn{color:var(--warn)}
+#status .c span.unk,#status .unk{color:var(--muted);font-style:italic}
 /* A cell that does something: the mode opens its picker. */
 /* Bypass permissions, as a chip in the status bar in place of its words:
    it never stops to ask, the mode most worth seeing (2026-12-03). */
@@ -684,6 +701,10 @@ button:disabled{opacity:.45;cursor:default}
 #hostline b{font-weight:600}
 .s .w.unr{color:var(--fail);white-space:normal}
 .s .w.unr button{margin-left:6px}
+.s .w.cf{height:auto;min-height:17px;font-style:normal}
+.s .w.tw{height:auto;min-height:17px;font-style:normal;color:var(--warn)}
+#sbbody ul.expect{margin:4px 0 8px 18px;padding:0}
+#sbbody ul.expect li{margin:3px 0}
 #filter{flex:1;min-width:0;background:var(--panel);color:var(--ink);
   border:1px solid var(--line);border-radius:5px;padding:4px 7px;font-size:12.5px;font-family:inherit}
 #filter:focus{outline:none;border-color:var(--busy)}
@@ -760,7 +781,7 @@ select.tiny{background:var(--panel);color:var(--muted);border:1px solid var(--li
 .s .acts span{cursor:pointer;color:var(--muted);font-size:12px;padding:0 3px;
   border-radius:3px;background:var(--side)}
 .s .acts span:hover{color:var(--ink)}
-.s .pin{color:var(--warn);font-size:12px;margin-left:4px}
+.s .pin{color:var(--warn);font-size:12px;flex:none}
 .badge{display:inline-block;font-size:12px;border-radius:3px;padding:0 4px;
   margin-left:4px;border:1px solid var(--line);color:var(--muted);font-style:normal}
 .badge.passing{color:var(--ok);border-color:var(--ok)}
@@ -1078,3 +1099,7 @@ label.sw{display:flex;gap:7px;align-items:center;font-size:13px;margin:4px 0}
 .turn.helper-turn .who.helper{font-weight:600}
 .turn.helper-turn .ht,.turn.helper-turn .hc,.turn.helper-turn .hid{color:var(--muted)}
 .turn.helper-turn .hs.bad{color:var(--danger)}
+/* A page that lost the dispatcher (the Chat Matrix, the Map in their own
+   windows or in this one) says so at its top. */
+#gone{position:absolute;left:50%;top:10px;transform:translateX(-50%);background:var(--warnbg);
+  color:var(--warn);border:1px solid var(--warn);border-radius:5px;padding:3px 10px;font-size:12px}

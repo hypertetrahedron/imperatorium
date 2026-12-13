@@ -36,11 +36,16 @@ fn settings_saves_answer_and_write_as_python_did() {
         match kind {
             "save" => {
                 let body = places.put(&s["body"]);
-                let (code, answer) = if s["window"] == true {
-                    d.post_window("/api/settings", &body, &token)
-                } else {
-                    d.post("/api/settings", &body)
-                };
+                // Since 2026-12-12 only the window changes settings: every
+                // step is sent as the window's, and the one that turned Send
+                // As Typed on from elsewhere is now refused outright.
+                if s["window"] != true && s["label"] == "send as typed, not from the window" {
+                    let (code, answer) = d.post_raw("/api/settings", &body);
+                    f.check(|| "POST /api/settings from elsewhere is refused".to_string(),
+                            (code != 403).then(|| format!("{code} {answer}")));
+                    continue;
+                }
+                let (code, answer) = d.post_window("/api/settings", &body, &token);
                 let got = neutral(&serde_json::json!([code, answer]));
                 f.check(
                     || format!("POST /api/settings: {}", s["label"].as_str().unwrap_or("")),

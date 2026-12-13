@@ -62,7 +62,7 @@ pub fn temp_roots() -> Vec<PathBuf> {
 }
 
 fn valid_id(s: &str) -> bool {
-    s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    crate::sessions::valid_uuid(s)
 }
 
 fn mtime(p: &Path) -> Option<f64> {
@@ -403,7 +403,7 @@ pub fn subagent_view(session_id: &str, agent: &str, now: f64) -> Value {
     let model = s.get("model_id").cloned().unwrap_or(Value::Null);
     let t = s.get("tokens").cloned().unwrap_or(json!({}));
     let n = |k: &str| t.get(k).and_then(Value::as_i64).unwrap_or(0);
-    let (key, known) = crate::costs::resolve(Some(&model));
+    let (key, known) = crate::costs::price_key(Some(&model), None);
     // Cache writes priced at the 5-minute rate: a subagent's are not split.
     let cost = if known {
         json!(crate::costs::price(&key, &[n("input"), n("output"), n("cache_read"), n("cache_write"), 0]))

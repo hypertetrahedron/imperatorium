@@ -46,8 +46,28 @@ pub fn write_raw(socket: &str, payload: &[u8]) -> Result<(), String> {
     write(socket, payload)
 }
 
+/// How long a send to a session may take (the Unix socket's write timeout).
+#[cfg(windows)]
+const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A named-pipe write blocks for as long as the reader does not read, and a
+/// pipe has no write timeout: it runs on a thread and is waited on. A write
+/// still stuck at the timeout is left to that thread (it ends with the pipe).
 #[cfg(windows)]
 fn write(path: &str, payload: &[u8]) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (p, body) = (path.to_string(), payload.to_vec());
+    std::thread::spawn(move || {
+        let _ = tx.send(write_pipe(&p, &body));
+    });
+    match rx.recv_timeout(WRITE_TIMEOUT) {
+        Ok(r) => r,
+        Err(_) => Err(format!("write to {path} timed out after {}s", WRITE_TIMEOUT.as_secs())),
+    }
+}
+
+#[cfg(windows)]
+fn write_pipe(path: &str, payload: &[u8]) -> Result<(), String> {
     use std::io::Write;
     if !path.starts_with("\\\\") {
         return Err(format!(

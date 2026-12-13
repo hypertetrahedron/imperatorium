@@ -20,10 +20,20 @@ pub fn no_window(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
-/// SIGKILL `pid`; on Windows `taskkill /T /F`, so its children go too.
+/// End `pid` and everything beneath it. On Windows the children first, each
+/// by TerminateProcess, then `pid`, and `taskkill /T /F` only for what that
+/// could not reach: taskkill alone left an administrator session running
+/// (2026-11-24, closing.rs). The one tree kill (2026-12-12 review, D8).
 pub fn kill_pid_tree(pid: u32) {
     #[cfg(windows)]
     {
+        let below = crate::procs::descendants(pid, &crate::procs::process_table());
+        for p in below.iter().rev() {
+            let _ = crate::procs::kill(*p);
+        }
+        if crate::procs::kill(pid).is_ok() {
+            return;
+        }
         let mut tk = Command::new("taskkill");
         tk.args(["/PID", &pid.to_string(), "/T", "/F"])
             .stdin(Stdio::null())
@@ -47,7 +57,9 @@ pub fn pid_alive(pid: u32) -> bool {
         };
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
-            return false;
+            // Not ours to open (an administrator's process, from here): it
+            // is there. Only "no such process" means gone.
+            return windows_sys::Win32::Foundation::GetLastError() == windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
         }
         let mut code = 0u32;
         let running = GetExitCodeProcess(h, &mut code) != 0 && code == STILL_ACTIVE as u32;

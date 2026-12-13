@@ -1,4 +1,4 @@
-// The window's text rendering (shared.js / app.js), run against the real script.
+// The window's text rendering (shared.js / the window script), run against the real script.
 // Ported from test_ui.py: TableTests, MarkdownTests, Highlighting.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";

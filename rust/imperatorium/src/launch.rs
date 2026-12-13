@@ -23,10 +23,22 @@ pub const SESSION_ENV: &[&str] = &[
 ];
 
 /// history.launch_env: this process's environment without SESSION_ENV.
+/// And, unless the person set them, Claude Code's dialogs that ask in its
+/// terminal for nothing the window needs: the session feedback survey and
+/// the API-cost warning (a provider profile bills by key). Names checked in
+/// claude.exe 2.1.339 (2026-12-08).
+pub const QUIET_ENV: &[(&str, &str)] = &[("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "1"), ("DISABLE_COST_WARNINGS", "1")];
+
 pub fn launch_env() -> Vec<(String, String)> {
-    std::env::vars()
+    let mut env: Vec<(String, String)> = std::env::vars()
         .filter(|(k, _)| !SESSION_ENV.iter().any(|s| s.eq_ignore_ascii_case(k)))
-        .collect()
+        .collect();
+    for (k, v) in QUIET_ENV {
+        if !env.iter().any(|(e, _)| e.eq_ignore_ascii_case(k)) {
+            env.push((k.to_string(), v.to_string()));
+        }
+    }
+    env
 }
 
 /// shutil.which: the first `name` (with each PATHEXT extension on Windows)
@@ -66,7 +78,7 @@ pub fn which(name: &str) -> Option<String> {
 /// [`which`], seen through a scoop shim: scoop puts `<name>.exe` on PATH, a
 /// program that starts the real one (named in `<name>.shim`) and waits for
 /// it - a console program started by a console program, which Windows 11
-/// 25H2 leaks a token for (see `changes::git_command`). The real program
+/// 25H2 leaks a token for (see `git::git_command`). The real program
 /// where the shim names one that exists; what `which` found otherwise.
 pub fn which_real(name: &str) -> Option<String> {
     let found = which(name)?;
@@ -136,6 +148,13 @@ pub fn find_wt() -> Option<String> {
 const NO_WT: &str = "Windows Terminal (wt.exe) was not found - install it, or turn on its alias \
     (Settings > Apps > Advanced app settings > App execution aliases)";
 
+/// Windows Terminal reads an unescaped `;` anywhere on its command line as
+/// the separator between subcommands (its command-line docs: write `\;` for
+/// a literal one), so a path or argument holding one would be cut in two.
+fn wt_arg(a: &str) -> String {
+    a.replace(';', "\\;")
+}
+
 /// history.terminal_command: a new tab in the most recent window, in `cwd`.
 pub fn terminal_command(cwd: &str, cmd: &[String]) -> Result<Vec<String>, String> {
     let wt = find_wt().ok_or(NO_WT)?;
@@ -145,9 +164,9 @@ pub fn terminal_command(cwd: &str, cmd: &[String]) -> Result<Vec<String>, String
         "0".into(),
         "new-tab".into(),
         "-d".into(),
-        cwd.to_string(),
+        wt_arg(cwd),
     ];
-    out.extend(cmd.iter().cloned());
+    out.extend(cmd.iter().map(|a| wt_arg(a)));
     Ok(out)
 }
 
@@ -379,6 +398,21 @@ pub fn new_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_semicolon_is_escaped_for_windows_terminal() {
+        assert_eq!(wt_arg("C:\\a;b"), "C:\\a\\;b");
+        assert_eq!(wt_arg("plain"), "plain");
+    }
+
+    #[test]
+    fn a_launched_session_has_the_survey_and_cost_warning_off() {
+        let env = launch_env();
+        for (k, _) in QUIET_ENV {
+            assert_eq!(env.iter().filter(|(e, _)| e.eq_ignore_ascii_case(k)).count(), 1, "{k}");
+        }
+        assert!(!env.iter().any(|(k, _)| SESSION_ENV.iter().any(|s| s.eq_ignore_ascii_case(k))));
+    }
 
     #[test]
     fn a_new_session_starts_in_the_mode_asked_for() {

@@ -21,6 +21,12 @@ pub(super) fn unreachable_why(row: &Row) -> String {
 /// The modes `/api/dispatch` takes (README); anything else is refused.
 const DISPATCH_MODES: &[&str] = &["auto", "inject", "launch", "background", "dry-run"];
 
+/// The most prompts one session's queue holds.
+pub(super) const QUEUE_MAX: usize = 100;
+
+/// How long the queue sweep leaves a session after delivering to it.
+const DRAIN_GAP_S: f64 = 10.0;
+
 impl Shared {
     /// Control.resume: resume or fork a local session, in a new tab or in
     /// the background.
@@ -167,6 +173,9 @@ impl Shared {
             Err(e) => return json!({"ok": false, "error": e}),
         };
         store.set_profile(&sid, profile.as_deref());
+        let named = start.model.filter(|m| !m.is_empty() && *m != "default").map(str::to_string)
+            .or_else(|| if profile.is_none() { cwd.as_deref().and_then(crate::preflight::settings_model) } else { None });
+        self.live.note_start(&sid, start.permission_mode, named.as_deref());
         let e = json!({"kind": "new", "cwd": cwd, "summary": got["command"], "session_id": got["session_id"]});
         store.add_event_json(e);
         if close {
@@ -183,9 +192,20 @@ impl Shared {
             return json!({"ok": false, "error": format!("closing a session on {} is not supported yet",
                 crate::pyish::py_str(r.get("host").unwrap_or(&Value::Null)))});
         }
-        let Some(row) = row.filter(|r| truthy(r.get("pid"))) else {
+        // Nothing left to end (2026-12-08): the ✕ was meant to take the tile
+        // away, so a row with no process goes the way a dismiss would, and
+        // one no longer listed at all is already gone.
+        let Some(row) = row else {
+            if session_id.is_some_and(|s| !s.is_empty()) {
+                return json!({"ok": true, "how": "gone"});
+            }
             return json!({"ok": false, "error": NOT_RUNNING});
         };
+        if !truthy(row.get("pid")) {
+            let id = row.get("key").cloned().unwrap_or(Value::Null);
+            let got = self.dismiss_session(store, Some(&id), false);
+            return if got.get("ok") == Some(&json!(true)) { json!({"ok": true, "how": "gone"}) } else { got };
+        }
         // A `claude --bg` session is run by Claude Code's supervisor, which
         // starts a killed one again (~20 s later, seen 2026-11-23 on
         // 2.1.330): it is stopped through `claude stop`, which it honours.
@@ -264,7 +284,8 @@ impl Shared {
     /// working session read as blocked, and `n` went to it first (persona
     /// runs, 2026-11-24). A wait of any other kind is left alone.
     fn answered(&self, p: &Map<String, Value>) {
-        let (Some(store), Some(sid)) = (&self.store, p.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty())) else {
+        let store = &self.store;
+        let Some(sid) = p.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
             return;
         };
         let key = match p.get("_host").and_then(Value::as_str).filter(|h| !h.is_empty()) {
@@ -359,11 +380,19 @@ impl Shared {
         let Some(row) = self.row(session_id) else {
             return json!({"ok": false, "error": "no such session"});
         };
+        // Each queued prompt is rewritten with the whole state on every
+        // change: a queue that only grows makes every write slower.
+        let key = row.get("key").and_then(Value::as_str).unwrap_or(session_id);
+        if store.queued(key).len() >= QUEUE_MAX {
+            return json!({"ok": false, "error": format!("its queue already holds {QUEUE_MAX} prompts; let some run or remove some first")});
+        }
         if crate::slash::is_command(prompt) {
             // Refuse now what could never be typed, rather than leave it at
             // the head of the queue failing on every sweep.
-            if let Some(why) =
-                crate::slash::refusal_in(prompt, Some(&self.known_for(session_id))).or_else(|| crate::slash::unreachable(&row))
+            // A remote session whose mod runs commands takes them through
+            // it (2026-12-09); without one, nothing can type there.
+            if let Some(why) = crate::slash::refusal_in(prompt, Some(&self.known_for(session_id)))
+                .or_else(|| if self.ops_mod(&row).is_some() { None } else { crate::slash::unreachable(&row) })
             {
                 return json!({"ok": false, "error": why});
             }
@@ -398,6 +427,30 @@ impl Shared {
         if store.queued(key).is_empty() {
             return None;
         }
+        // One drain at a time per session; and the sweep, which judges
+        // "idle" from a snapshot that can be seconds old, leaves a session
+        // alone for a while after a delivery (the Stop hook's drain does not
+        // wait: it comes after the turn). One queued prompt per turn.
+        {
+            let mut d = self.draining.lk();
+            let recent = d.1.get(key).is_some_and(|t| Self::now() - t < DRAIN_GAP_S);
+            if d.0.contains(key) || (row.is_some() && recent) {
+                return None;
+            }
+            d.0.insert(key.to_string());
+        }
+        struct Done<'a>(&'a Mutex<(std::collections::HashSet<String>, HashMap<String, f64>)>, String, bool);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                let mut d = self.0.lk();
+                d.0.remove(&self.1);
+                if self.2 {
+                    d.1.insert(self.1.clone(), std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH).map(|x| x.as_secs_f64()).unwrap_or(0.0));
+                }
+            }
+        }
+        let mut done = Done(&self.draining, key.to_string(), false);
         let row = match row {
             Some(r) => r.clone(),
             None => {
@@ -411,7 +464,11 @@ impl Shared {
         if !truthy(row.get("dispatchable")) {
             return None; // the sweep retries once it registers
         }
-        let item = store.take_queued(key)?;
+        // The head of the queue, left there until it is handed on: through a
+        // mod it goes into the kept outbox under its own id first, so a
+        // restart in between finds it in one place or the other - and the
+        // mod, which knows the id, never submits it twice.
+        let item = store.queued(key).into_iter().next()?;
         let prompt = item.get("prompt").and_then(Value::as_str).unwrap_or("");
         let error = if crate::slash::is_command(prompt) {
             let got = self.run_command(store, &row, prompt, false);
@@ -421,12 +478,17 @@ impl Shared {
                 Some(crate::pyish::py_str(&got["error"]))
             }
         } else {
-            self.deliver(store, &row, prompt, truthy(item.get("as_user")))
+            self.deliver_item(store, &row, prompt, truthy(item.get("as_user")), Some(&item))
         };
         if let Some(e) = error {
-            store.requeue_front(key, &item, Some(&e));
+            store.queue_error(key, item.get("id").unwrap_or(&Value::Null), &e);
             return None;
         }
+        store.unqueue(key, item.get("id").unwrap_or(&Value::Null));
+        if let Some(req) = item.get("request").and_then(Value::as_str) {
+            self.request_delivered(req);
+        }
+        done.2 = true;
         self.invalidate();
         item.get("id").cloned()
     }
@@ -435,9 +497,8 @@ impl Shared {
     /// waiting on you - a prompt queued before the session had a token, or a
     /// missed Stop.
     pub(super) fn sweep_queue(&self) -> Vec<Value> {
-        let Some(store) = &self.store else {
-            return vec![];
-        };
+        let store = &self.store;
+        self.requests_sweep();
         let keys = store.queued_keys();
         if keys.is_empty() {
             return vec![];
@@ -465,8 +526,7 @@ impl Shared {
 
     /// Whether `deliver` hands this row's prompts to its mod (else its inbox).
     fn via_mod(&self, row: &Row) -> bool {
-        let sid = row.get("sessionId").and_then(Value::as_str).unwrap_or("");
-        !truthy(row.get("remote")) && self.modlink.as_ref().is_some_and(|l| l.live(sid, Self::now()))
+        self.modlink.as_ref().is_some_and(|l| l.live(&mod_key(row), Self::now()))
     }
 
     /// Control._deliver: put the prompt in the session's inbox. None, or the
@@ -479,20 +539,43 @@ impl Shared {
         prompt: &str,
         as_user: bool,
     ) -> Option<String> {
+        self.deliver_item(store, row, prompt, as_user, None)
+    }
+
+    /// [`deliver`](Self::deliver) of a queued prompt: through a mod it keeps
+    /// the queue item's id (and its request's), see drain_row.
+    fn deliver_item(
+        &self,
+        store: &crate::store::Store,
+        row: &Row,
+        prompt: &str,
+        as_user: bool,
+        item: Option<&Value>,
+    ) -> Option<String> {
         let sid = row.get("sessionId").and_then(Value::as_str).unwrap_or("");
+        let mk = mod_key(row);
         if let Some(link) = self
             .modlink
             .as_ref()
-            .filter(|l| !truthy(row.get("remote")) && l.live(sid, Self::now()))
+            .filter(|l| l.live(&mk, Self::now()))
         {
             // The mod submits it once the session is idle: as the person's
             // own words only when they sent it from the window.
-            let text = if as_user {
+            // A request between sessions (requests.rs) says who sent it and
+            // how its reply goes back; the generic note ("no sending session
+            // behind it") would contradict it.
+            let text = if as_user || prompt.starts_with(crate::requests::MARK_PREFIX) {
                 prompt.to_string()
             } else {
                 crate::conversation::with_origin(prompt)
             };
-            let id = link.offer(sid, &text, as_user, Self::now());
+            let queued = item.and_then(|i| i.get("id")).and_then(Value::as_str);
+            let request = item.and_then(|i| i.get("request")).and_then(Value::as_str);
+            let id = match queued {
+                Some(q) => link.offer_with_id(&mk, q, &text, as_user, Self::now(), request),
+                None => link.offer(&mk, &text, as_user, Self::now()),
+            };
+            self.save_mod_outbox();
             let e = json!({"kind": "dispatch_mod", "session_id": sid,
                            "cwd": row.get("cwd").cloned().unwrap_or(Value::Null), "as_user": as_user,
                            "mod_prompt": id, "summary": crate::pyish::take(prompt, 280)});
@@ -577,12 +660,8 @@ impl Shared {
         }
         if let (Some(sid), Some(pr)) = (&session_id, &prompt) {
             if mode == "auto" || mode == "inject" {
-                let Some(row) = self
-                    .sessions(2.0)
-                    .iter()
-                    .find(|r| r.get("sessionId").and_then(Value::as_str) == Some(sid))
-                    .cloned()
-                else {
+                // As the dry run reads it (row): by key, or an id only one has.
+                let Some(row) = self.row(sid) else {
                     return json!({"ok": false, "error": "no such session"});
                 };
                 if truthy(row.get("unreachable")) {
@@ -1056,7 +1135,7 @@ impl Shared {
         };
         if truthy(session_id) {
             let sid = session_id.unwrap();
-            row = rows.iter().find(|r| r.get("sessionId") == Some(sid)).cloned();
+            row = sid.as_str().and_then(|k| self.row(k)).or_else(|| rows.iter().find(|r| r.get("sessionId") == Some(sid)).cloned());
             if let Some(r) = &row {
                 if truthy(r.get("remote")) {
                     // Its pid is a process on another machine.
@@ -1135,14 +1214,11 @@ impl Shared {
         crate::slash::Known { text, builtin }
     }
 
-    /// The live mod of a local session, when it runs ops.
+    /// The live mod of a session, when it runs ops (a remote session's
+    /// beats through its host's tunnel, 2026-12-09).
     pub(super) fn ops_mod(&self, row: &Row) -> Option<&crate::modlink::ModLink> {
-        if truthy(row.get("remote")) {
-            return None;
-        }
-        let sid = row.get("sessionId").and_then(Value::as_str)?;
         let link = self.modlink.as_ref()?;
-        let st = link.state(sid, Self::now())?;
+        let st = link.state(&mod_key(row), Self::now())?;
         crate::modlink::can_ops(st.get("mod_version")).then_some(link)
     }
 
@@ -1169,7 +1245,7 @@ impl Shared {
         if let Some(link) = self.ops_mod(row) {
             let (name, rest) = crate::slash::parse(text).unwrap_or_default();
             let t = crate::pyish::strip(text);
-            let id = link.request_op(&sid_s, "command", json!({"command": name, "args": rest}), Self::now());
+            let id = link.request_op(&mod_key(row), "command", json!({"command": name, "args": rest}), Self::now());
             store.add_event_json(json!({"kind": "command", "session_id": sid_s,
                 "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
                 "summary": crate::pyish::take(t, 280)}));
@@ -1274,8 +1350,8 @@ impl Shared {
         let mod_live = self
             .modlink
             .as_ref()
-            .is_some_and(|l| l.live(&sid, Self::now()));
-        if !truthy(row.get("remote")) && mod_live {
+            .is_some_and(|l| l.live(&mod_key(&row), Self::now()));
+        if mod_live {
             self.deliver(store, &row, &clean, true);
             return json!({"ok": true, "action": "typed", "via": "mod", "cleaned": changed,
                           "session": sid, "session_name": name});
@@ -1301,19 +1377,25 @@ impl Shared {
     /// otherwise Esc is pressed in its console, never twice within a few
     /// seconds (Esc Esc there opens the rewind menu). Only while it works:
     /// at an idle prompt Esc has nothing to stop. Local sessions only.
-    pub(super) fn stop_turn(&self, store: &crate::store::Store, session_id: Option<&Value>) -> Value {
+    /// `expected`: only this turn (an `expected_turn`, a request's own turn);
+    /// then only through a mod, which can check it - the console cannot.
+    pub(super) fn stop_turn(&self, store: &crate::store::Store, session_id: Option<&Value>, expected: Option<&str>) -> Value {
         let id = session_id.filter(|v| truthy(Some(v))).map(crate::pyish::py_str);
         let Some(row) = id.and_then(|i| self.row(&i)) else {
             return json!({"ok": false, "error": "no such session"});
         };
-        if truthy(row.get("remote")) {
-            return json!({"ok": false, "error": format!("stopping a session on {} is not supported yet",
-                crate::pyish::py_str(row.get("host").unwrap_or(&Value::Null)))});
-        }
+        let remote = truthy(row.get("remote"));
         let sid = row.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
+        let mk = mod_key(&row);
         let now = Self::now();
         let link = self.modlink.as_ref();
-        let state = link.and_then(|l| l.state(&sid, now));
+        let state = link.and_then(|l| l.state(&mk, now));
+        // A remote session stops only through its mod: there is no console
+        // of it here (its pid is the host's).
+        if remote && !state.as_ref().is_some_and(|s| crate::modlink::can_stop(s.get("mod_version"))) {
+            return json!({"ok": false, "error": format!("{} has no live Imperatorium mod to stop it with (restart it after the host's setup)",
+                crate::pyish::py_str(row.get("host").unwrap_or(&Value::Null)))});
+        }
         let working = matches!(row.get("status").and_then(Value::as_str), Some("busy") | Some("shell"))
             || row.get("state").and_then(Value::as_str) == Some("working")
             || state.as_ref().is_some_and(|s| truthy(s.get("busy")));
@@ -1326,17 +1408,31 @@ impl Shared {
         let event = |via: &str| json!({"kind": "stop", "session_id": sid,
             "cwd": row.get("cwd").cloned().unwrap_or(Value::Null), "summary": format!("asked to stop (via {via})")});
         if let (Some(l), Some(s)) = (link, state.as_ref()) {
+            // A guarded stop only to a mod that checks the turn (0.6.1): an
+            // older one would abort whatever runs.
+            if expected.is_some() && !crate::modlink::can_stop_turn(s.get("mod_version")) {
+                return json!({"ok": false, "error": "its mod is older than 0.6.1 and cannot tell which turn a stop is for; restart the session to load the new one"});
+            }
             if crate::modlink::can_stop(s.get("mod_version")) {
-                let stop = l.request_stop(&sid, now);
+                let stop = l.request_stop_turn(&mk, now, expected);
+                // A request its turn waited on now answers to its inbox - for
+                // a guarded stop once its mod says it aborted that turn.
+                if expected.is_none() {
+                    self.requests_detach_session(row.get("key").and_then(Value::as_str).unwrap_or(&sid), &sid);
+                }
                 store.add_event_json(event("mod"));
                 return json!({"ok": true, "via": "mod", "stop_id": stop});
             }
+        }
+        if expected.is_some() {
+            return json!({"ok": false, "error": "only its mod can tell which turn is running, and it has none live: nothing was stopped"});
         }
         let Some(pid) = row.get("pid").and_then(Value::as_u64) else {
             return json!({"ok": false, "error": "it has no terminal here to press Esc in"});
         };
         match crate::closing::press_escape(pid as u32) {
             Ok(()) => {
+                self.requests_detach_session(row.get("key").and_then(Value::as_str).unwrap_or(&sid), &sid);
                 store.add_event_json(event("console"));
                 self.invalidate();
                 json!({"ok": true, "via": "console"})
@@ -1354,7 +1450,10 @@ impl Shared {
     }
 
     /// Control.dismiss_session: take a session with no process off the list.
-    pub(super) fn dismiss_session(&self, store: &crate::store::Store, session_id: Option<&Value>) -> Value {
+    /// `force` (the tile's "Remove anyway" after a close failed, or for a
+    /// host that stopped answering, 2026-12-08) takes it off even with a
+    /// process: hidden while that process runs, nothing ended.
+    pub(super) fn dismiss_session(&self, store: &crate::store::Store, session_id: Option<&Value>, force: bool) -> Value {
         let id = session_id
             .filter(|v| truthy(Some(v)))
             .map(crate::pyish::py_str)
@@ -1363,6 +1462,21 @@ impl Shared {
             return json!({"ok": false, "error": "no such session"});
         };
         let remote = truthy(row.get("remote"));
+        if force && (truthy(row.get("pid")) || remote) {
+            let key = row.get("key").and_then(Value::as_str).unwrap_or("");
+            if key.is_empty() {
+                return json!({"ok": false, "error": "no such session"});
+            }
+            // Its store records stay: a process still running reports in
+            // under them, and SessionEnd forgets them as usual.
+            store.dismiss_running(key, row.get("pid"));
+            let e = json!({"kind": "dismiss", "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
+                           "session_id": row.get("sessionId").cloned().unwrap_or(Value::Null),
+                           "name": row.get("name").cloned().unwrap_or(Value::Null), "summary": "removed anyway"});
+            store.add_event_json(e);
+            self.invalidate();
+            return json!({"ok": true, "how": "removed", "pid": row.get("pid").cloned().unwrap_or(Value::Null)});
+        }
         // A host's session leaves the list only once nothing of it runs
         // there: stopped, done or failed, with no process (2026-11-24: a
         // stopped job on a host could not be taken off the list at all).
@@ -1487,13 +1601,12 @@ impl Shared {
             return json!({"ok": false, "error": "config_set needs a key"});
         }
         let sid = row.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
-        let opid = link.request_op(&sid, op, args.clone(), Self::now());
+        let opid = link.request_op(&mod_key(&row), op, args.clone(), Self::now());
         if op == "config_set" {
-            if let Some(store) = &self.store {
-                store.add_event_json(json!({"kind": "config", "session_id": sid,
-                    "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
-                    "summary": crate::pyish::take(&format!("{} = {}", crate::pyish::py_str(&args["key"]), args["value"]), 280)}));
-            }
+            let store = &self.store;
+            store.add_event_json(json!({"kind": "config", "session_id": sid,
+                "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
+                "summary": crate::pyish::take(&format!("{} = {}", crate::pyish::py_str(&args["key"]), args["value"]), 280)}));
         }
         match link.wait_result(&opid, std::time::Duration::from_secs(8)) {
             Some(r) => r,
@@ -1549,22 +1662,7 @@ fn run_claude_stop(id: &str) -> Value {
     }
 }
 
-/// str(uuid.uuid4()).
-pub(super) fn uuid4() -> String {
-    let mut b = [0u8; 16];
-    getrandom::getrandom(&mut b).expect("random bytes");
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &h[0..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..32]
-    )
-}
+pub(super) use crate::paths::uuid4;
 
 /// What Stop says to a session whose turn is over while a background shell
 /// it started still runs: Esc would end nothing.
@@ -1595,6 +1693,15 @@ pub(super) fn background_only(row: &Row, mod_state: Option<&Map<String, Value>>)
         .and_then(|t| t.get("id").cloned())
         .filter(|id| truthy(Some(id)));
     Some(shell.unwrap_or_else(|| json!("processes")))
+}
+
+/// Who a row's mod beats as: its key - the session id here, `host/sid` for
+/// a session on a remote host, whose beats come through that host's tunnel
+/// under that name only (hook.rs tunnel_mod_call).
+pub(super) fn mod_key(row: &Row) -> String {
+    row.get("key").and_then(Value::as_str).filter(|k| !k.is_empty())
+        .or_else(|| row.get("sessionId").and_then(Value::as_str))
+        .unwrap_or("").to_string()
 }
 
 #[cfg(test)]
@@ -1642,3 +1749,4 @@ mod background_only_tests {
         assert_eq!(background_only(&bg, Some(&row(json!({"busy": false})))), None);
     }
 }
+

@@ -86,8 +86,9 @@ fn the_window_reaches_it() {
 #[test]
 fn only_the_window_turns_it_on() {
     let rig = Rig::start();
-    let (_, body) = call(&rig, "/api/settings", json!({"changes": {"chat.send_as_typed": true}}), false, None);
-    assert!(body["errors"]["chat.send_as_typed"].is_string(), "{body}");
+    // Nothing but the window changes settings at all (2026-12-12).
+    let (code, body) = call(&rig, "/api/settings", json!({"changes": {"chat.send_as_typed": true}}), false, None);
+    assert_eq!(code, 403, "{body}");
     // And it is still off for the window itself.
     let token = rig.window_token();
     let (_, got) = call(&rig, "/api/typed", json!({"session_id": SID, "prompt": "hi"}), true, Some(&token));

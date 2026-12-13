@@ -153,6 +153,14 @@ fn a_cancelled_wait_stops_its_helper() {
         env: vec![("FAKE_PRINT_SECONDS".into(), "60".into())],
         ..Options::new()
     });
+    // This test process is the asking session: the MCP server below is its
+    // child, so the dispatcher finds the session by the connection's owner.
+    d.session_record("dddddddd-4444-4444-8444-000000000004",
+                     json!({"cwd": proj.to_string_lossy(), "name": "asker", "kind": "interactive", "status": "idle"}));
+    wait_until(Duration::from_secs(15), || {
+        let (_, l) = d.get("/api/sessions");
+        l["sessions"].as_array()?.iter().any(|r| r["name"] == "asker").then_some(())
+    }).expect("the asking session is listed");
     let mut mcp = std::process::Command::new(bin())
         .arg("mcp")
         .current_dir(&proj)
@@ -164,7 +172,7 @@ fn a_cancelled_wait_stops_its_helper() {
         .spawn()
         .unwrap();
     let mut stdin = mcp.stdin.take().unwrap();
-    let call = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "helper_start",
+    let call = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "start",
         "arguments": {"model": "haiku", "brief": "think hard", "access": "none", "wait": 120}}});
     writeln!(stdin, "{call}").unwrap();
     let running = wait_until(Duration::from_secs(15), || {
@@ -177,8 +185,8 @@ fn a_cancelled_wait_stops_its_helper() {
     let id = running["id"].as_str().unwrap();
     let (_, h) = d.get(&format!("/api/helper?id={id}&wait=20"));
     assert_eq!(h["state"], "stopped", "{h}");
-    assert_eq!(h["stopped_because"], "the turn waiting for it was interrupted", "{h}");
-    assert_eq!(h["delivered"], "none", "{h}");
+    assert!(h["stopped_because"].as_str().is_some_and(|w| w.contains("cancelled")), "{h}");
+    assert_eq!(h["delivered"], "request", "{h}");
     // The cancelled call still gets its reply line (Claude Code drops it).
     let mut line = String::new();
     std::io::BufReader::new(mcp.stdout.take().unwrap()).read_line(&mut line).unwrap();

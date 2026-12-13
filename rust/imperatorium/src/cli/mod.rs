@@ -16,6 +16,17 @@ use crate::pyish::{float_repr, json_dumps, json_dumps_indent, py_repr, py_str, t
 use crate::service::Service;
 use crate::service_ctl::{Op, Outcome};
 
+mod helper;
+mod relay;
+mod service;
+mod testrun;
+
+use helper::cmd_helper;
+use relay::cmd_relay;
+use service::{cmd_restart, cmd_run, cmd_service, cmd_start, cmd_stop, prefix_args};
+pub use service::restart_dispatcher;
+use testrun::cmd_test;
+
 pub const DEFAULT_URL: &str = "http://127.0.0.1:8792";
 const PROG: &str = "imperatorium";
 
@@ -150,18 +161,8 @@ pub fn api(base: &str, path: &str, body: Option<&Value>, timeout: u64) -> Res<Va
     }
 }
 
-/// urllib.parse.quote(value, safe="").
-pub fn quote(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"_.-~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
+/// urllib.parse.quote(value, safe=""): deeplink owns it.
+pub use crate::deeplink::quote;
 
 fn get<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
     v.get(k)
@@ -191,6 +192,10 @@ pub fn find_session(base: &str, spec: &str) -> Res<Value> {
 }
 
 fn pick_session(rows: &[Value], spec: &str) -> Res<Value> {
+    if spec.trim().is_empty() {
+        // "" is a prefix and a substring of everything.
+        return fail(format!("name a session: its id, a prefix of it, or part of its name - see `{PROG} sessions`"));
+    }
     let spec_l = spec.to_lowercase();
     let exact: Vec<&Value> = rows
         .iter()
@@ -269,10 +274,6 @@ fn result(out: &Value, json_mode: bool, ok_text: impl Fn(&Value) -> String) -> i
     i32::from(refused)
 }
 
-fn now_secs() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
-
 /// How long ago `ts` was: `12d`, `3h`, `5m`, `40s`; empty for none.
 pub fn ago(ts: Option<&Value>, now: f64) -> String {
     let Some(v) = ts.filter(|v| truthy(Some(v))) else { return String::new() };
@@ -330,7 +331,7 @@ fn cmd_sessions(a: &Args, base: &str) -> Res<i32> {
         return Ok(0);
     }
     println!("{} {} {} {} folder", pad("id", 8), pad("name", 28), pad("status", 10), pad("since", 6));
-    let now = now_secs();
+    let now = crate::timing::now();
     for r in &rows {
         println!("{}", sessions_line(r, now));
     }
@@ -384,194 +385,6 @@ fn cmd_send(a: &Args, base: &str) -> Res<i32> {
         };
         if target.is_empty() { action } else { format!("{action} -> {target}") }
     }))
-}
-
-/// `imperatorium helper ...`: start a Helper, read one, list, follow up, stop.
-fn cmd_helper(a: &Args, base: &str) -> Res<i32> {
-    let Some(action) = a.pos.first().map(String::as_str) else {
-        return Err(Fail("\u{1}the following arguments are required: action (start, show, list, send, stop)".into()));
-    };
-    let json_mode = a.flag("json");
-    let wait: f64 = match a.opt("wait") {
-        None => 0.0,
-        Some(w) => w.parse::<f64>().ok().filter(|w| w.is_finite() && *w >= 0.0)
-            .ok_or_else(|| Fail(format!("\u{1}argument --wait: not a number of seconds: {w}")))?
-            .min(crate::helpers::MAX_WAIT_S),
-    };
-    let show = |rec: &Value| -> i32 {
-        result(rec, json_mode, |r| {
-            let mut out = format!("{}  {}  {}  {}", s_or_empty(r, "id"), s_or_empty(r, "state"), s_or_empty(r, "label"),
-                                  get(r, "cost").and_then(Value::as_f64).map(crate::helpers::money).unwrap_or_default());
-            if let Some(e) = get(r, "error").and_then(Value::as_str).filter(|e| !e.is_empty()) {
-                out.push_str(&format!("\n{e}"));
-            }
-            if let Some(ans) = get(r, "answer").and_then(Value::as_str) {
-                out.push_str(&format!("\n\n{ans}"));
-            }
-            out
-        })
-    };
-    let one = |id: &str| -> Res<Value> {
-        if wait > 0.0 {
-            api(base, &format!("/api/helper?id={}&wait={wait}", quote(id)), None, wait.ceil() as u64 + 60)
-        } else {
-            api(base, &format!("/api/helper?id={}", quote(id)), None, 15)
-        }
-    };
-    match action {
-        "start" => {
-            let brief = a.pos[1..].join(" ");
-            if brief.trim().is_empty() {
-                return fail("helper start needs the brief");
-            }
-            let cwd = match a.opt("cwd") {
-                Some(c) => c.to_string(),
-                None => std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
-            };
-            let mut body = json!({"model": a.opt("model").unwrap_or(""), "brief": brief, "cwd": cwd});
-            for k in ["access", "provider", "title", "attach"] {
-                if let Some(v) = a.opt(k) {
-                    body[k] = json!(v);
-                }
-            }
-            if let Some(b) = a.opt("budget") {
-                body["budget"] = json!(b.parse::<f64>().map_err(|_| Fail(format!("\u{1}argument --budget: not a number: {b}")))?);
-            }
-            if let Some(s) = a.opt("session") {
-                body["parent"] = json!(sid(&find_session(base, s)?));
-            }
-            let started = api(base, "/api/helper", Some(&body), 30)?;
-            if get(&started, "ok") != Some(&json!(true)) || wait <= 0.0 {
-                return Ok(result(&started, json_mode, |o| format!("started {} on {}", s_or_empty(o, "id"), s_or_empty(o, "label"))));
-            }
-            Ok(show(&one(&s_or_empty(&started, "id"))?))
-        }
-        "show" => {
-            let id = a.pos.get(1).ok_or_else(|| Fail("\u{1}helper show needs an id".into()))?;
-            Ok(show(&one(id)?))
-        }
-        "list" => {
-            let path = match a.opt("session") {
-                Some(s) => format!("/api/helpers?parent={}", quote(&sid(&find_session(base, s)?))),
-                None => "/api/helpers".into(),
-            };
-            let got = api(base, &path, None, 15)?;
-            if json_mode {
-                println!("{}", dumps2(&got));
-            } else {
-                for h in get(&got, "helpers").and_then(Value::as_array).cloned().unwrap_or_default() {
-                    println!("{}  {:<11} {:<40} {:>7}  {}", s_or_empty(&h, "id"), s_or_empty(&h, "state"),
-                             take(&s_or_empty(&h, "label"), 40),
-                             get(&h, "cost").and_then(Value::as_f64).map(crate::helpers::money).unwrap_or_default(),
-                             take(&s_or_empty(&h, "title"), 60));
-                }
-            }
-            Ok(0)
-        }
-        "send" => {
-            let id = a.pos.get(1).ok_or_else(|| Fail("\u{1}helper send needs an id".into()))?;
-            let text = a.pos.get(2..).unwrap_or(&[]).join(" ");
-            let sent = api(base, "/api/helper/send", Some(&json!({"id": id, "text": text})), 30)?;
-            if get(&sent, "ok") != Some(&json!(true)) || wait <= 0.0 {
-                return Ok(result(&sent, json_mode, |_| format!("sent to {id}")));
-            }
-            Ok(show(&one(id)?))
-        }
-        "stop" => {
-            let id = a.pos.get(1).ok_or_else(|| Fail("\u{1}helper stop needs an id".into()))?;
-            let out = api(base, "/api/helper/stop", Some(&json!({"id": id})), 15)?;
-            Ok(result(&out, json_mode, |_| format!("stopping {id}")))
-        }
-        other => Err(Fail(format!("\u{1}argument action: invalid choice: {} (choose from 'start', 'show', 'list', 'send', 'stop')",
-                                  pystr_repr(other)))),
-    }
-}
-
-/// `imperatorium relay ...`: start a Relay, read one, list, stop, or see
-/// what a sentence would start.
-fn cmd_relay(a: &Args, base: &str) -> Res<i32> {
-    let Some(action) = a.pos.first().map(String::as_str) else {
-        return Err(Fail("\u{1}the following arguments are required: action (start, plan, show, list, stop)".into()));
-    };
-    let json_mode = a.flag("json");
-    let show = |r: &Value| -> i32 {
-        result(r, json_mode, |r| {
-            let steps: Vec<String> = get(r, "steps").and_then(Value::as_array).cloned().unwrap_or_default().iter()
-                .map(|s| format!("{}{}", s_or_empty(s, "kind"),
-                    match get(s, "approved").and_then(Value::as_bool) { Some(true) => " (approve)", Some(false) => " (changes)", None => "" }))
-                .collect();
-            let mut out = format!("{}  {}  round {}/{}  {} builds, {} reviews  {}\n{}", s_or_empty(r, "id"), s_or_empty(r, "state"),
-                get(r, "round").and_then(Value::as_u64).unwrap_or(0), get(r, "rounds").and_then(Value::as_u64).unwrap_or(0),
-                s_or_empty(r, "implement_label"), s_or_empty(r, "review_label"),
-                get(r, "cost").and_then(Value::as_f64).map(crate::helpers::money).unwrap_or_default(), steps.join(" > "));
-            if let Some(b) = get(r, "branch").and_then(Value::as_str) {
-                out.push_str(&format!("\nbranch {b}"));
-            }
-            if let Some(e) = get(r, "error").and_then(Value::as_str).filter(|e| !e.is_empty()) {
-                out.push_str(&format!("\n{e}"));
-            }
-            out
-        })
-    };
-    match action {
-        "start" => {
-            let task = a.pos[1..].join(" ");
-            if a.opt("review").is_none() && a.opt("recipe").is_none() {
-                return fail("relay start needs --review MODEL (or --recipe NAME)");
-            }
-            if task.trim().is_empty() {
-                return fail("relay start needs the task");
-            }
-            let cwd = match a.opt("cwd") {
-                Some(c) => c.to_string(),
-                None => std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
-            };
-            let mut body = json!({"task": task, "cwd": cwd});
-            if let Some(r) = a.opt("review") {
-                body["review"] = json!(r.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>());
-            }
-            for k in ["implement", "check", "recipe", "plan"] {
-                if let Some(v) = a.opt(k) {
-                    body[k] = json!(v);
-                }
-            }
-            if let Some(n) = a.opt("rounds") {
-                body["rounds"] = json!(n.parse::<u64>().map_err(|_| Fail(format!("\u{1}argument --rounds: not a number: {n}")))?);
-            }
-            let out = api(base, "/api/relay", Some(&body), 30)?;
-            Ok(result(&out, json_mode, |o| format!("started {}: {} builds, {} reviews, up to {} rounds",
-                s_or_empty(o, "id"), s_or_empty(o, "implement"), s_or_empty(o, "review"), get(o, "rounds").and_then(Value::as_u64).unwrap_or(0))))
-        }
-        "plan" => {
-            let out = api(base, "/api/relay/plan", Some(&json!({"text": a.pos[1..].join(" ")})), 15)?;
-            println!("{}", dumps2(&out));
-            Ok(i32::from(get(&out, "ok") != Some(&json!(true))))
-        }
-        "show" => {
-            let id = a.pos.get(1).ok_or_else(|| Fail("\u{1}relay show needs an id".into()))?;
-            Ok(show(&api(base, &format!("/api/relay?id={}", quote(id)), None, 15)?))
-        }
-        "list" => {
-            let got = api(base, "/api/relays", None, 15)?;
-            if json_mode {
-                println!("{}", dumps2(&got));
-            } else {
-                for r in get(&got, "relays").and_then(Value::as_array).cloned().unwrap_or_default() {
-                    println!("{}  {:<10} {:>3}/{:<3} {}", s_or_empty(&r, "id"), s_or_empty(&r, "state"),
-                             get(&r, "round").and_then(Value::as_u64).unwrap_or(0), get(&r, "rounds").and_then(Value::as_u64).unwrap_or(0),
-                             take(&s_or_empty(&r, "task"), 70));
-                }
-            }
-            Ok(0)
-        }
-        "stop" => {
-            let id = a.pos.get(1).ok_or_else(|| Fail("\u{1}relay stop needs an id".into()))?;
-            let out = api(base, "/api/relay/stop", Some(&json!({"id": id})), 15)?;
-            Ok(result(&out, json_mode, |_| format!("stopping {id}")))
-        }
-        other => Err(Fail(format!("\u{1}argument action: invalid choice: {} (choose from 'start', 'plan', 'show', 'list', 'stop')",
-                                  pystr_repr(other)))),
-    }
 }
 
 fn cmd_queue(a: &Args, base: &str) -> Res<i32> {
@@ -704,7 +517,7 @@ fn cmd_pending(a: &Args, base: &str) -> Res<i32> {
     if items.is_empty() {
         println!("no permission requests waiting");
     }
-    let now = now_secs();
+    let now = crate::timing::now();
     for i in &items {
         let text = ["summary", "tool"]
             .iter()
@@ -815,156 +628,6 @@ fn cmd_open(base: &str) -> Res<i32> {
     Ok(0)
 }
 
-// -- the service ---------------------------------------------------------------------
-
-const COMPONENTS: [(&str, &str); 3] = [("dispatcher", "Dispatcher"), ("streamdeck", "StreamDeck"), ("hotkey", "Hotkey")];
-
-/// The components a command names, in start order.
-fn pick_components(a: &Args) -> Result<Vec<(&'static str, &'static str)>, String> {
-    match a.pos.first().map(String::as_str) {
-        None | Some("all") => Ok(COMPONENTS.to_vec()),
-        Some(c) => COMPONENTS
-            .iter()
-            .find(|(k, _)| *k == c)
-            .map(|x| vec![*x])
-            .ok_or_else(|| format!("argument component: invalid choice: {} (choose from 'all', 'dispatcher', 'streamdeck', 'hotkey')", pystr_repr(c))),
-    }
-}
-
-fn service_for(a: &Args, home: Option<&str>) -> Service {
-    let prefix = a.opt("task-prefix").unwrap_or("Imperatorium").to_string();
-    // --port and --state only for a second, separate copy (a test's): without
-    // them the dispatcher unit runs `serve --live`.
-    let mut serve_args = Vec::new();
-    for key in ["port", "state"] {
-        if let Some(v) = a.opt(key) {
-            serve_args.extend([format!("--{key}"), v.to_string()]);
-        }
-    }
-    Service::new(prefix, std::env::current_exe().unwrap_or_default(), crate::paths::config_home(home), serve_args)
-}
-
-/// `--task-prefix P` as the install commands take it.
-fn prefix_args(a: &Args) -> Vec<String> {
-    a.opt("task-prefix").map(|p| vec!["--task-prefix".to_string(), p.to_string()]).unwrap_or_default()
-}
-
-fn svc_stop(svc: &Service, names: &[(&str, &str)], only: Option<&str>) {
-    for (c, unit) in names.iter().rev() {
-        if svc.control(unit, Op::Stop, only) == Outcome::Done {
-            println!("stopped {c}");
-        }
-    }
-}
-
-fn svc_start(svc: &Service, names: &[(&str, &str)], only: Option<&str>) {
-    for (i, (c, unit)) in names.iter().enumerate() {
-        match svc.control(unit, Op::Start, only) {
-            Outcome::Skipped => continue,
-            Outcome::Missing => {
-                let what = if cfg!(windows) { "no task registered" } else { "not installed" };
-                println!("{c}: {what} - run `{PROG} service install`");
-                continue;
-            }
-            Outcome::Done => {}
-        }
-        if cfg!(windows) && *c == "dispatcher" && i + 1 < names.len() {
-            std::thread::sleep(Duration::from_secs(2)); // let it bind the port before the others look for it
-        }
-        println!("started {c}");
-    }
-}
-
-fn cmd_start(a: &Args, home: Option<&str>) -> Res<i32> {
-    let names = pick_components(a).map_err(|e| Fail(format!("\u{1}{e}")))?;
-    svc_start(&service_for(a, home), &names, a.opt("task-prefix"));
-    Ok(0)
-}
-
-fn cmd_stop(a: &Args, home: Option<&str>) -> Res<i32> {
-    let names = pick_components(a).map_err(|e| Fail(format!("\u{1}{e}")))?;
-    svc_stop(&service_for(a, home), &names, a.opt("task-prefix"));
-    Ok(0)
-}
-
-fn cmd_restart(a: &Args, base: &str, home: Option<&str>) -> Res<i32> {
-    let names = pick_components(a).map_err(|e| Fail(format!("\u{1}{e}")))?;
-    let (svc, only) = (service_for(a, home), a.opt("task-prefix"));
-    svc_stop(&svc, &names, only);
-    std::thread::sleep(Duration::from_secs(1));
-    svc_start(&svc, &names, only);
-    if names.iter().any(|(c, _)| *c == "dispatcher") {
-        for _ in 0..10 {
-            std::thread::sleep(Duration::from_secs(1));
-            if let Ok(h) = api(base, "/api/health", None, 2) {
-                println!("dispatcher back, pid {}", py_str(get(&h, "pid").unwrap_or(&Value::Null)));
-                return Ok(0);
-            }
-        }
-        println!("dispatcher has not answered yet - check `{PROG} status`");
-        return Ok(1);
-    }
-    Ok(0)
-}
-
-/// Restart the dispatcher's unit (what `remote add` offers after a config change).
-pub fn restart_dispatcher(home: Option<&str>) -> i32 {
-    let a = Args { pos: vec!["dispatcher".into()], ..Default::default() };
-    match cmd_restart(&a, &base(), home) {
-        Ok(code) => code,
-        Err(Fail(m)) => {
-            eprintln!("{PROG}: {}", m.trim_start_matches('\u{1}'));
-            1
-        }
-    }
-}
-
-/// Run the dispatcher in this terminal, for debugging.
-fn cmd_run(a: &Args, home: Option<&str>) -> Res<i32> {
-    let host = a.opt("host").unwrap_or("127.0.0.1").to_string();
-    let port: u16 = match a.opt("port") {
-        None => 8792,
-        Some(p) => p.parse().map_err(|_| Fail(format!("\u{1}argument --port: invalid int value: {}", pystr_repr(p))))?,
-    };
-    if !a.all("root").is_empty() {
-        eprintln!("{PROG}: --root is ignored; the folders of projects come from `roots` in config.json");
-    }
-    println!(
-        "dispatcher in the foreground on {host}:{port} - ctrl+c stops it. Stop the service first (`{PROG} stop dispatcher`) or the port is taken."
-    );
-    let state = crate::paths::state_dir().join("state.json").to_string_lossy().into_owned();
-    Ok(crate::server::serve(&host, port, home, Some(&state), true))
-}
-
-/// `service install|uninstall|restart|status`: the start-at-logon units.
-fn cmd_service(a: &Args, base: &str, home: Option<&str>) -> Res<i32> {
-    let Some(action) = a.pos.first().map(String::as_str) else {
-        return Err(Fail("\u{1}the following arguments are required: action".into()));
-    };
-    let svc = service_for(a, home);
-    let mut say = |s: String| println!("{s}");
-    match action {
-        "install" => {
-            let deck = a.flag("streamdeck") && !a.flag("no-streamdeck");
-            let hotkey = cfg!(windows) && !a.flag("no-hotkey");
-            match svc.install(deck, hotkey, a.flag("dry-run"), &mut say) {
-                Ok(()) => Ok(0),
-                Err(e) => fail(e),
-            }
-        }
-        "uninstall" => {
-            if !a.flag("dry-run") && !confirmed("Remove the start-at-logon service", a.flag("yes")) {
-                return Ok(1);
-            }
-            svc.uninstall(a.flag("dry-run"), &mut say);
-            Ok(0)
-        }
-        "restart" => cmd_restart(&Args { pos: vec![], ..a.clone() }, base, home),
-        "status" => Ok(crate::install::status_main(&prefix_args(a), home)),
-        other => Err(Fail(format!("\u{1}argument action: invalid choice: {} (choose from 'install', 'uninstall', 'restart', 'status')", pystr_repr(other)))),
-    }
-}
-
 /// Ask before removing; with no terminal to ask in, only --yes proceeds.
 pub fn confirmed(what: &str, yes: bool) -> bool {
     use std::io::{IsTerminal, Write};
@@ -983,82 +646,6 @@ pub fn confirmed(what: &str, yes: bool) -> bool {
         return false;
     }
     matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
-}
-
-// -- test ----------------------------------------------------------------------------
-
-/// The Cargo workspace the tests live in: `rust/` of a checkout, found from
-/// the working directory, then from this exe (a cargo target dir sits inside it).
-pub fn find_checkout() -> Option<std::path::PathBuf> {
-    let mut starts: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(d) = std::env::current_dir() {
-        starts.push(d);
-    }
-    if let Ok(e) = std::env::current_exe() {
-        starts.extend(e.parent().map(|p| p.to_path_buf()));
-    }
-    for start in starts {
-        for dir in start.ancestors() {
-            for rel in ["rust", "."] {
-                let ws = dir.join(rel);
-                if ws.join("imperatorium").join("Cargo.toml").is_file() || is_our_crate(&ws.join("Cargo.toml")) {
-                    return Some(ws);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn is_our_crate(manifest: &std::path::Path) -> bool {
-    std::fs::read_to_string(manifest).is_ok_and(|t| t.contains("name = \"imperatorium\""))
-}
-
-fn cargo_program() -> String {
-    if let Some(c) = crate::launch::which("cargo") {
-        return c;
-    }
-    let home = crate::paths::user_home().join(".cargo").join("bin").join(if cfg!(windows) { "cargo.exe" } else { "cargo" });
-    if home.is_file() { home.to_string_lossy().into_owned() } else { "cargo".into() }
-}
-
-/// The lines of `cargo test` output worth showing: each suite's result and any failures.
-pub fn test_summary(output: &str) -> Vec<String> {
-    output
-        .lines()
-        .filter(|l| l.starts_with("test result:") || l.starts_with("failures:") || (l.starts_with("test ") && l.ends_with("FAILED")))
-        .map(str::to_string)
-        .collect()
-}
-
-fn cmd_test(a: &Args) -> Res<i32> {
-    let Some(ws) = find_checkout() else {
-        println!("tests need a checkout: run this from a clone of the repository (the folder holding rust/), or `cargo test` in it");
-        return Ok(1);
-    };
-    let mut cmd = std::process::Command::new(cargo_program());
-    cmd.arg("test").current_dir(&ws);
-    if !a.pos.is_empty() {
-        cmd.arg("--").args(&a.pos);
-    }
-    crate::proc::no_window(&mut cmd);
-    let got = match cmd.output() {
-        Ok(o) => o,
-        Err(e) => return fail(format!("could not run cargo: {e}")),
-    };
-    let text = String::from_utf8_lossy(&got.stdout).into_owned() + &String::from_utf8_lossy(&got.stderr);
-    let lines = test_summary(&text);
-    for l in &lines {
-        println!("{l}");
-    }
-    if lines.is_empty() {
-        println!("{}", text.lines().rev().take(15).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"));
-    }
-    let code = got.status.code().unwrap_or(1);
-    if code != 0 {
-        println!("failed (run `cargo test` in {} for the detail)", ws.display());
-    }
-    Ok(i32::from(code != 0))
 }
 
 // -- the table of commands -------------------------------------------------------------
@@ -1117,6 +704,8 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("Run by the binary itself, and for conformance", "remote-channel", "", "On a host, over SSH: the dispatcher's read/stats channel (JSON lines)"),
     ("Run by the binary itself, and for conformance", "inbox-send", "SOCKET < frames", "On a host, over SSH: write frames into a session's inbox socket"),
     ("Run by the binary itself, and for conformance", "hook-relay", "...", "On a host: relay a hook's event through the tunnel to the dispatcher"),
+    ("Run by the binary itself, and for conformance", "tunnel-check", "[--port N]", "On a host, over SSH: whether its end of the tunnel (127.0.0.1:N) reaches this dispatcher"),
+    ("Run by the binary itself, and for conformance", "host-tools", "", "On a host, over SSH: keep the dispatcher's token and register `imperatorium mcp` (through the tunnel) with Claude Code, so the host's sessions can use Helpers"),
     ("Run by the binary itself, and for conformance", "type-into", "PID ...", "Type into a session's console (how a queued prompt is delivered on Windows)"),
     ("Run by the binary itself, and for conformance", "settings-check", "", "Conformance: settings.check over JSON lines"),
     ("Run by the binary itself, and for conformance", "slash-check", "", "Conformance: slash-command parsing over JSON lines"),
@@ -1311,15 +900,6 @@ mod tests {
     }
 
     #[test]
-    fn components_default_to_all_in_start_order() {
-        let names = |args: &[&str]| pick_components(&parse(&v(args), &spec_of("start")).unwrap()).map(|c| c.iter().map(|x| x.0).collect::<Vec<_>>());
-        assert_eq!(names(&[]).unwrap(), ["dispatcher", "streamdeck", "hotkey"]);
-        assert_eq!(names(&["all"]).unwrap(), ["dispatcher", "streamdeck", "hotkey"]);
-        assert_eq!(names(&["hotkey"]).unwrap(), ["hotkey"]);
-        assert!(names(&["nope"]).unwrap_err().contains("invalid choice: 'nope'"));
-    }
-
-    #[test]
     fn quoting_is_urllibs() {
         assert_eq!(quote("a b/c?d=é~_.-"), "a%20b%2Fc%3Fd%3D%C3%A9~_.-");
     }
@@ -1359,6 +939,7 @@ mod tests {
         assert_eq!(ok("bbb").unwrap(), "bbb222");
         assert_eq!(ok("nope").unwrap_err().0, "no live session matches 'nope' - see `imperatorium sessions`");
         assert_eq!(ok("alph").unwrap_err().0, "'alph' matches 2 sessions: Alpha, alphabet");
+        assert!(ok("").is_err(), "an empty spec is every session's prefix");
     }
 
     #[test]
@@ -1404,7 +985,7 @@ mod tests {
 
     #[test]
     fn every_subcommand_of_main_is_listed() {
-        let main = include_str!("main.rs");
+        let main = include_str!("../main.rs");
         let re = regex::Regex::new(r#"Some\("([a-z][a-z-]*)"\)"#).unwrap();
         let mut seen = 0;
         for c in re.captures_iter(main) {
@@ -1417,12 +998,6 @@ mod tests {
             assert!(COMMANDS.iter().any(|c| c.1 == name), "`{name}` is a subcommand of main.rs but not in the help");
         }
         assert!(seen > 25, "{seen}");
-    }
-
-    #[test]
-    fn cargo_test_output_is_summarised() {
-        let out = "running 2 tests\ntest a ... ok\ntest b ... FAILED\n\nfailures:\n\ntest result: FAILED. 1 passed; 1 failed;\n";
-        assert_eq!(test_summary(out), ["test b ... FAILED", "failures:", "test result: FAILED. 1 passed; 1 failed;"]);
     }
 }
 

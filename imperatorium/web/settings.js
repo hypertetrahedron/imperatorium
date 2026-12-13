@@ -381,9 +381,20 @@ function drawAddJob(j){
     if (!d.ok) rb.disabled = false;
   };
 }
-async function followAdd(){
+// A poll that fails is tried again after a growing wait, and given up after
+// POLL_RETRIES failures in a row (2026-12-12 review: it retried for ever).
+const POLL_RETRIES = 10;
+// Pure: ms to wait before retry `n` (1 for the first) of a failed poll:
+// 2 s, doubling to 15 s; null once `n` is past the cap.
+const pollBackoff = n => n > POLL_RETRIES ? null : Math.min(2000 * 2 ** (n - 1), 15000);
+async function followAdd(tries = 0){
   let j;
-  try { j = await get("/api/remote/job"); } catch (e) { setTimeout(followAdd, 2000); return; }
+  try { j = await get("/api/remote/job"); } catch (e) {
+    const wait = pollBackoff(tries + 1);
+    if (wait == null) say("The dispatcher stopped answering, so this page cannot follow the add - reload it to look again.", true);
+    else setTimeout(() => followAdd(tries + 1), wait);
+    return;
+  }
   drawAddJob(j);
   if (j.running) { setTimeout(followAdd, 1000); return; }
   if (j.added && !document.querySelector(`#set .hst[data-host="${CSS.escape(j.host)}"]`)) {
@@ -607,9 +618,16 @@ function confirmIn(btn, question, yes, onYes, extra){
 }
 
 // A job (`GET /api/job?kind=`): its lines in `pre` as it goes, then `onDone`.
-async function followJob(kind, pre, onDone){
+async function followJob(kind, pre, onDone, tries = 0){
   let j;
-  try { j = await get("/api/job?kind=" + encodeURIComponent(kind)); } catch (e) { setTimeout(() => followJob(kind, pre, onDone), 2000); return; }
+  try { j = await get("/api/job?kind=" + encodeURIComponent(kind)); } catch (e) {
+    const wait = pollBackoff(tries + 1);
+    if (wait == null){
+      pre.hidden = false;
+      pre.textContent += (pre.textContent ? "\n" : "") + "(stopped waiting: the dispatcher did not answer - reload this page to look again)";
+    } else setTimeout(() => followJob(kind, pre, onDone, tries + 1), wait);
+    return;
+  }
   if (!j || !j.job) return;
   pre.hidden = false;
   pre.textContent = (j.log || []).join("\n") + (j.running ? "\n…" : "");
@@ -1042,9 +1060,26 @@ async function load(){
     draw(d); say("");
   } catch (e) { say("dispatcher not answering", true); }
 }
+// Pure: the fields whose value now differs from `sent` ({key: value} each):
+// what was typed while a save was in flight.
+const typedSince = (sent, now) => {
+  const out = {};
+  for (const k in now) if (String(now[k]) !== String(sent[k])) out[k] = now[k];
+  return out;
+};
+const readAll = () => Object.fromEntries(form.fields.filter(f => !f.locked).map(f => [f.key, read(f)]));
+let saving = false;
+// One save at a time: Ctrl+S while one is in flight would send the same
+// changes twice.
 async function save(){
+  if (saving) return;
+  saving = true;
+  try { await saveNow(); } finally { saving = false; }
+}
+async function saveNow(){
   const ch = changes();
   if (!Object.keys(ch).length) return;
+  const sent = readAll();
   $("#save").disabled = true; say("saving…");
   let d;
   try {
@@ -1066,7 +1101,17 @@ async function save(){
     if (in_ && in_.dataset.cat !== cat && !$("#find").value) showCat(in_.dataset.cat);
     say(d.error || "not saved", true); $("#save").disabled = false; return;
   }
+  // What was typed while the save was away stays typed: the redraw below
+  // shows the saved values, and those fields are put back after it.
+  const late = typedSince(sent, readAll());
   draw(d);
+  for (const f of form.fields) {
+    if (!(f.key in late)) continue;
+    const el = document.getElementById("f-" + f.key.replace(/\W/g, "_"));
+    if (!el) continue;
+    if (f.type === "bool") el.checked = late[f.key]; else el.value = late[f.key];
+  }
+  if (Object.keys(late).length) mark();
   say("Saved." + ((d.restart || []).length ? " Some changes need a restart (see the top)." : " Applied."));
 }
 // A new dispatcher holds a new window token, so saving from the old page

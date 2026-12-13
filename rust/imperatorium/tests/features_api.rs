@@ -498,16 +498,25 @@ fn features_resume_of_running_and_dead_sessions_and_new_beside_one() {
 fn features_close_and_dismiss_refuse_what_has_no_process_or_still_runs() {
     let fx = Fx::start("dismiss", vec!["wt.exe", "claude.exe"], vec![], &[]);
     // Unknown sessions: answered 200, not ok.
-    for path in ["/api/resume", "/api/close", "/api/dismiss"] {
+    for path in ["/api/resume", "/api/dismiss"] {
         let out = fx.post(path, json!({"session_id": "nope-nope"}));
         assert_eq!(out["ok"], false, "{path} {out}");
     }
-    // Known by its hooks only, no process: nothing to close.
+    // Closing one is a ✕ on a tile that should go (2026-12-08): already gone.
+    let out = fx.d.post_as_window("/api/close", &json!({"session_id": "nope-nope"})).1;
+    assert_eq!(out, json!({"ok": true, "how": "gone"}));
+    // Known by its hooks only, no process: closing it takes it off the list.
+    let closed = sid(34);
+    fx.record(&closed, json!({"pid": null}));
+    fx.session_start(&closed, None, None);
+    assert!(fx.row(&closed).is_some());
+    let out = fx.d.post_as_window("/api/close", &json!({"session_id": closed})).1;
+    assert_eq!(out, json!({"ok": true, "how": "gone"}));
+    assert!(fx.row(&closed).is_none());
+
     let hooked = sid(31);
     fx.record(&hooked, json!({"pid": null}));
     fx.session_start(&hooked, None, Some("tok-hooked"));
-    let out = fx.post("/api/close", json!({"session_id": hooked}));
-    assert_eq!(out["ok"], false, "{out}");
 
     // Dismissing it takes it off the list, out of the archive and tokens.
     fx.post("/api/prefs", json!({"archived": [hooked, "other"]}));
@@ -561,6 +570,68 @@ fn features_close_and_dismiss_refuse_what_has_no_process_or_still_runs() {
         (s["dismissed"].get(&later).is_none() && s["dismissed"].get(&hooked).is_none()).then_some(())
     })
     .expect("no longer held dismissed");
+}
+
+#[test]
+fn features_dismiss_force_hides_a_running_session_while_its_process_lives() {
+    // 2026-12-08: a close that failed leaves "Remove anyway", which takes a
+    // session with a process off the list without ending anything.
+    let fx = Fx::start("dismiss-force", vec!["wt.exe", "claude.exe"], vec![], &[]);
+    let running = sid(41);
+    fx.record(&running, json!({"status": "idle"}));
+    fx.session_start(&running, None, Some("tok-running"));
+    wait_until(Duration::from_secs(10), || fx.row(&running).filter(|r| !r["pid"].is_null())).expect("listed with its process");
+    let out = fx.post("/api/dismiss", json!({"session_id": running}));
+    assert_eq!(out["ok"], false, "still refused without force: {out}");
+    let out = fx.post("/api/dismiss", json!({"session_id": running, "force": true}));
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["how"], "removed");
+    assert_eq!(out["pid"], json!(std::process::id()));
+    assert!(fx.row(&running).is_none());
+    let state = wait_until(Duration::from_secs(10), || {
+        let s = fx.d.state_json();
+        s["dismissed"].get(&running).cloned()
+    })
+    .expect("dismissal persisted");
+    assert_eq!(state["pid"], json!(std::process::id()));
+    // Its hook records stay: the process still runs and reports in.
+    assert!(fx.d.state_json()["tokens"].get(&running).is_some());
+    // Still off on the next listing, though its process is there.
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(fx.row(&running).is_none());
+    assert!(fx.d.state_json()["dismissed"].get(&running).is_some());
+    // A SessionStart (a resume) brings it back.
+    fx.session_start(&running, None, None);
+    wait_until(Duration::from_secs(10), || fx.row(&running)).expect("back after a SessionStart");
+}
+
+#[test]
+fn features_a_new_or_cleared_session_has_its_model_and_mode_before_it_replies() {
+    // 2026-12-08: the status bar showed no model or mode until a reply.
+    let fx = Fx::start("startmodel", vec!["wt.exe", "claude.exe"], vec![], &[]);
+    let work = fx.proj_a.to_string_lossy().into_owned();
+    let got = fx.post("/api/new", json!({"cwd": work, "permission_mode": "acceptEdits", "model": "claude-sonnet-5-5"}));
+    assert_eq!(got["ok"], true, "{got}");
+    let started = got["session_id"].as_str().unwrap().to_string();
+    fx.record(&started, json!({"status": "idle"}));
+    let row = wait_until(Duration::from_secs(10), || fx.row(&started)).expect("listed");
+    assert_eq!(row["permission_mode"], "acceptEdits", "{row}");
+    assert_eq!(row["start_model"], "claude-sonnet-5-5", "{row}");
+
+    // A /clear: the old id ends and a new one starts in the same process;
+    // the new one runs as the old did.
+    let old = sid(51);
+    let new = sid(52);
+    fx.record(&old, json!({"status": "idle"}));
+    fx.hook(json!({"hook_event_name": "Stop", "session_id": old, "cwd": work, "permission_mode": "bypassPermissions"}));
+    fx.hook(json!({"hook_event_name": "SessionStart", "session_id": old, "cwd": work, "source": "startup",
+                   "model": "claude-opus-5-5", "claude_pid": "9001"}));
+    fx.hook(json!({"hook_event_name": "SessionEnd", "session_id": old, "cwd": work, "reason": "clear", "claude_pid": "9001"}));
+    fx.hook(json!({"hook_event_name": "SessionStart", "session_id": new, "cwd": work, "source": "clear", "claude_pid": "9001"}));
+    fx.record(&new, json!({"status": "idle"}));
+    let row = wait_until(Duration::from_secs(10), || fx.row(&new)).expect("the cleared session listed");
+    assert_eq!(row["permission_mode"], "bypassPermissions", "{row}");
+    assert_eq!(row["start_model"], "claude-opus-5-5", "{row}");
 }
 
 // ------------------------------------- history, activity, errors, pages
@@ -665,7 +736,7 @@ fn features_pages_fonts_and_matrix_are_served() {
     // The pages and /api/health name the same dispatcher.
     let boot = a.d.get("/api/health").1["boot"].as_str().unwrap().to_string();
     assert_ne!(boot, b.d.get("/api/health").1["boot"].as_str().unwrap());
-    for path in ["/", "/matrix", "/settings"] {
+    for path in ["/", "/matrix", "/map", "/settings"] {
         let page = ureq::get(&a.d.url(path)).call().unwrap().into_string().unwrap();
         assert!(page.contains(&format!("<meta name=imp-boot content=\"{boot}\">")), "{path}");
     }
@@ -673,6 +744,9 @@ fn features_pages_fonts_and_matrix_are_served() {
     let resp = ureq::get(&a.d.url("/matrix")).call().unwrap();
     assert!(resp.content_type().contains("text/html"));
     assert!(resp.into_string().unwrap().contains("<title>Chat Matrix</title>"));
+    // The Map popped out of the main window.
+    let map = ureq::get(&a.d.url("/map")).call().unwrap().into_string().unwrap();
+    assert!(map.contains("<title>Map</title>") && map.contains("/ui/mappage.js"));
     let (code, body) = a.d.get("/api/matrix");
     assert_eq!(code, 200);
     assert_eq!(body["tiles"], json!([]));
@@ -776,8 +850,10 @@ fn features_an_answered_request_no_longer_marks_the_session_blocked() {
         assert!(started.elapsed() < Duration::from_secs(10), "the request was never parked");
         std::thread::sleep(Duration::from_millis(50));
     };
-    let decided = fx.post("/api/decide", json!({"id": id, "verdict": "allow", "who": "window"}));
-    assert_eq!(decided["ok"], json!(true), "{decided}");
+    // The person answers in the window (this test's process is the session,
+    // and a session cannot answer its own request).
+    let (code, decided) = fx.d.post_window("/api/decide", &json!({"id": id, "verdict": "allow"}), &fx.d.window_token());
+    assert_eq!((code, &decided["ok"]), (200, &json!(true)), "{decided}");
     let answer: Value = serde_json::from_str(&parked.join().unwrap()).unwrap();
     assert_eq!(answer["verdict"], json!("allow"));
     // The tool runs: Claude Code's session file says it is busy again.

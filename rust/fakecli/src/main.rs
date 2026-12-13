@@ -155,8 +155,8 @@ fn console(stubborn: bool) {
 fn console(_stubborn: bool) {}
 
 mod ssh {
-    //! The fake ssh. Options with a value (-o, -R, -L) are skipped; `-N` is
-    //! a tunnel, which logs itself and then just stays (until killed).
+    //! The fake ssh. Options with a value (-o, -R, -L) are skipped; `-R` (or
+    //! `-N`) is a tunnel, which logs itself and then just stays (until killed).
     use serde_json::{json, Value};
     use std::io::{BufRead, IsTerminal, Read, Write};
     use std::path::{Path, PathBuf};
@@ -183,6 +183,7 @@ mod ssh {
     /// (host, remote command, tunnel?)
     fn parse(args: &[String]) -> (String, String, bool) {
         let mut rest = Vec::new();
+        let forward = args.iter().any(|a| a == "-R");
         let mut i = 0;
         while i < args.len() {
             if ["-o", "-R", "-L"].contains(&args[i].as_str()) {
@@ -192,7 +193,7 @@ mod ssh {
             rest.push(args[i].clone());
             i += 1;
         }
-        let tunnel = rest.iter().any(|a| a == "-N");
+        let tunnel = forward || rest.iter().any(|a| a == "-N");
         rest.retain(|a| a != "-N");
         let host = rest.first().cloned().unwrap_or_default();
         let cmd = rest.get(1..).map(|r| r.join(" ")).unwrap_or_default();
@@ -202,7 +203,9 @@ mod ssh {
     pub fn main(args: &[String]) -> i32 {
         let (host, cmd, tunnel) = parse(args);
         if std::env::var("FAKESSH_MODE").as_deref() == Ok("sh") {
-            return sandbox(&host, &cmd);
+            // A tunnel's remote command (it records the host's sshd) means
+            // nothing in the sandbox: run nothing, as `-N` did.
+            return sandbox(&host, if tunnel { "" } else { &cmd });
         }
         if tunnel {
             log(json!({"host": host, "tunnel": true}));

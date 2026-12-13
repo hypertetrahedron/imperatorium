@@ -35,8 +35,10 @@ export class Fleet {
   note(kind, sid, extra = {}) { this.events.push({ t: Date.now(), kind, sid, ...extra }); }
 
   async hook(event, s, extra = {}) {
+    // claude_pid: the hook command adds the Claude Code process's pid to
+    // every event, as the real one does (hooks.rs, CLAUDE_PID).
     const body = { hook_event_name: event, session_id: s.sid, cwd: s.cwd, transcript_path: s.transcript,
-      session_name: s.name, ...extra };
+      session_name: s.name, claude_pid: String(s.pid), ...extra };
     try { await fetch(this.sb.url + "/hook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
     catch (e) { this.note("hook-error", s.sid, { event, error: String(e) }); }
   }
@@ -89,8 +91,13 @@ export class Fleet {
   }
 
   /** A session that is already running when the persona sits down. */
-  async addInteractive(cwd, { name, status = "idle", history = 0, model, sid = uuid(), host, beat = true, branch } = {}) {
-    const holder = this.sb.holdProcess();
+  // `startHook: false` is a session still at a startup dialog in its
+  // terminal (trust, MCP servers...): no SessionStart, no beats.
+  // `driver: true` runs on this process's own pid, so requests the persona
+  // driver sends count as from this session (the dispatcher reads who asks
+  // off the connection's owning process).
+  async addInteractive(cwd, { name, status = "idle", history = 0, model, sid = uuid(), host, beat = true, branch, startHook = true, driver = false } = {}) {
+    const holder = driver ? { pid: process.pid, on() {}, kill() {} } : this.sb.holdProcess();
     const now = Date.now();
     const s = { sid, cwd, name: name || path.basename(cwd) + "-" + sid.slice(0, 2), kind: "interactive", pid: holder.pid, holder,
       status, busy: status === "busy", startedAt: now - history * 60000, model: model || MODELS[sid.charCodeAt(0) % 2],
@@ -104,6 +111,7 @@ export class Fleet {
       this.assistantTurn(s, { tools: i % 4, t: t + 20000 });
     }
     this.writeRecord(s);
+    if (!startHook) { this.note("session-at-dialog", sid, { cwd }); return s; }
     await this.hook("SessionStart", s, { source: "startup" });
     this.note("session-up", sid, { cwd });
     if (beat) this.beatLoop(s);
@@ -141,6 +149,11 @@ export class Fleet {
     if (text.trim() === "/clear") return this.clear(s);
     const t0 = Date.now();
     s.busy = true; s.status = "busy"; s.turnStarted = t0;
+    // A request from another session (mod 0.6.0): its turn is reported,
+    // start and end, as the real mod does.
+    const asked = /⟦imperatorium request (q_[0-9a-f]{8})⟧/.exec(text);
+    s.turnId = "t-" + crypto.randomBytes(4).toString("hex");
+    if (asked) (s.turnReports ||= []).push({ event: "start", turn_id: s.turnId, request: asked[1] });
     if (s.kind === "background") { s.bgState = "working"; this.writeAgents(); }
     this.userTurn(s, text, t0);
     this.writeRecord(s);
@@ -153,7 +166,9 @@ export class Fleet {
     while (Date.now() < end && !turn.stopped && !s.gone && this.running) await sleep(100);
     if (s.gone) return;
     this.assistantTurn(s, { tools: tools ?? Math.floor(ms / 3000), text: turn.stopped ? "[Request interrupted by user]" : undefined });
-    s.busy = false; s.status = "idle"; s.turn = null;
+    if (asked) s.turnReports.push({ event: "end", turn_id: s.turnId, request: asked[1], reason: turn.stopped ? "aborted" : "answer",
+                                    answer: turn.stopped ? "" : "(simulated reply) done", aborted: turn.stopped });
+    s.busy = false; s.status = "idle"; s.turn = null; s.turnId = null;
     if (s.kind === "background") { s.bgState = "idle"; this.writeAgents(); }
     this.writeRecord(s);
     this.kick(s);
@@ -165,6 +180,7 @@ export class Fleet {
   /** /clear: the same process under a new session id and a new transcript. */
   async clear(s) {
     const old = s.sid;
+    await this.hook("SessionEnd", s, { reason: "clear" });
     this.sessions.delete(old);
     s.sid = uuid();
     s.transcript = path.join(this.sb.claude, "projects", slug(s.cwd), `${s.sid}.jsonl`);
@@ -195,7 +211,11 @@ export class Fleet {
 
   async beatInner(s) {
     const body = { session_id: s.sid, cwd: s.cwd, busy: s.busy, turn_started: s.turnStarted || null,
-      interactive: s.kind === "interactive", version: "2.1.330", mod_version: "0.4.0", acks: s.acks };
+      interactive: s.kind === "interactive", version: "2.1.330", mod_version: "0.6.0", acks: s.acks };
+    if (s.turnId) body.turn_id = s.turnId;
+    const reports = s.turnReports || [];
+    s.turnReports = [];
+    if (reports.length) body.turns = reports;
     if (s.stopped.length) body.stopped = s.stopped;
     if (s.results.length) body.results = s.results;
     if (!s.sentCommands) body.commands = [{ name: "clear", description: "Clear conversation history", source: "builtin" },
@@ -206,7 +226,7 @@ export class Fleet {
       { name: "changelog-draft", description: "Draft the changelog", source: "skill", argumentHint: "[version]" }];
     body.usage = { rateLimits: [{ kind: "five_hour", percentUsed: 37, resetsAt: Date.now() / 1000 + 7200 },
       { kind: "seven_day", percentUsed: 52, resetsAt: Date.now() / 1000 + 3 * 86400 }],
-      context: { percent: 18, window: 200000, tokens: 36000 } };
+      context: { percent: 18, window: 200000, tokens: 36000 }, model: s.model };
     const sending = s.acks; s.acks = []; const stopped = s.stopped; s.stopped = []; const results = s.results; s.results = [];
     let reply;
     try {
@@ -311,6 +331,12 @@ export class Fleet {
     const a = e.args || [];
     const at = (flag) => { const i = a.indexOf(flag); return i >= 0 ? a[i + 1] : undefined; };
     this.note("launch", null, { prog: e.prog, args: a.slice(0, 12) });
+    if (e.prog === "wt" && this.neverStart && this.neverStart(at("-d") || e.cwd)) {
+      // A session that sits at a startup question in its terminal: Claude
+      // Code writes nothing until it is answered.
+      this.note("launch-stuck", null, { cwd: at("-d") || e.cwd });
+      return;
+    }
     if (e.prog === "wt" || (e.prog === "claude" && !e.bg && a.includes("--session-id"))) {
       const ci = a.indexOf("claude");
       const cargs = e.prog === "wt" ? (ci >= 0 ? a.slice(ci + 1) : []) : a;

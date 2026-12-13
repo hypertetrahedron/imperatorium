@@ -1,5 +1,5 @@
 // The newer window helpers - unread, attention, keys, warnings, find, diff
-// comments, cost chart - run against app.js.
+// comments, cost chart - run against the window script.
 // Ported from test_ui.py: Unread, Attention, HeavyWarnings, FindInChat,
 // DiffComments, CostChart.
 import { describe, it } from "node:test";
@@ -9,10 +9,10 @@ import { SHARED, SCRIPT, CSS, between, evalJson, j, cat, renderShell, assertIn, 
 /** The helpers after "what changed since you last looked", with `expr` JSON-written. */
 const glanceJs = (expr) => {
   const body = between(SCRIPT, "// -- what changed since you last looked", "let ticks = 0;");
-  const kfmt = between(SCRIPT, "function kfmt", "function span");
+
   return evalJson(cat(
-    SHARED, "const key = s => s.sessionId || s.id; const nameOf = s => s.name || s.id;",
-    " let selected = null;\n", kfmt, body,
+    SHARED,
+    " let selected = null;\n", body,
     "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
 };
 
