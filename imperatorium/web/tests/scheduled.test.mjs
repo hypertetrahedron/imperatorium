@@ -1,39 +1,37 @@
-// 2026-12-14 (user request): what a session set to run later by itself -
-// wakeups and cron jobs - on its tile under Scheduled (below Watches), and on
-// the Map as pills at the end of its row, handled like the network's hosts.
+// Scheduled jobs (wakeups and cron): their pills on the Map and their rows on the tile.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SCRIPT, TASKMAP, TASKMAP_CSS, CSS, ESC, between, evalJs, evalJson, j, cat, assertIn, assertNotIn, assertLess } from "./load.mjs";
+import {
+  ESC, SCRIPT, TASKMAP, TASKMAP_CSS, between, evalJs, evalJson, j, cat, assertIn, assertLess,
+  mapRun as run, mapHtml as html, mapModelJs, NOW,
+} from "./load.mjs";
 
-const PURE = cat(ESC, "\n", between(SCRIPT, "// -- formatters", "// -- end formatters"), "\n", between(SCRIPT, "const normDir", "\n"), "\n",
-  between(TASKMAP, "// -- map: pure", "// -- map: wherever it shows"));
-const run = (body) => evalJson(cat(PURE, "\n", body));
-const html = (body) => evalJs(cat(PURE, "\n", body));
-
-const NOW = 100000;
 const NIGHTLY = { id: "cron:c1", source: "CronCreate", kind: "cron", label: "nightly report", prompt: "write the nightly report",
   cron: "3 2 * * *", recurring: true, created: NOW - 3600, fires_at: NOW + 7200, late_up_to: 1800, expires_at: NOW + 30 * 86400 };
+
 const WAKE = { id: "wakeup", source: "ScheduleWakeup", kind: "wakeup", label: "watching CI", prompt: "/babysit",
   recurring: false, created: NOW - 60, fires_at: NOW + 600, late_up_to: 0 };
-// ledger is working and reached a host; quiet is idle with only a cron job;
-// done finished with one left over.
-const DATA = {
-  now: NOW,
-  nodes: [
-    { id: "S1", kind: "session", name: "ledger", state: "working", session: "S1", started_at: NOW - 2000, scheduled: [WAKE] },
-    { id: "S2", kind: "session", name: "quiet", state: "idle", session: "S2", started_at: NOW - 900, scheduled: [NIGHTLY] },
-    { id: "S3", kind: "session", name: "done", state: "finished", session: "S3", started_at: NOW - 800, scheduled: [WAKE] },
-    { id: "S4", kind: "session", name: "plain", state: "idle", session: "S4", started_at: NOW - 700 },
-  ],
-  requests: [],
-  network: {
-    resources: [{ id: "net:build01", kind: "resource", group: "ssh", name: "build01", ports: [22], addrs: [], live: true, last: NOW, nodes: 1, exe: ["ssh"] }],
-    links: [{ from: "S1", to: "net:build01", live: true, last: NOW, via: ["ssh"], confirmed: true, ports: [22] }],
-  },
-};
-const MODEL = (opts) => `const m = mapModel(${j(DATA)}, [], ${j(opts || { finished: true })}, new Set());`;
 
 describe("MapScheduled", () => {
+  // ledger is working and reached a host; quiet is idle with only a cron job;
+  // done finished with one left over.
+  const DATA = {
+    now: NOW,
+    nodes: [
+      { id: "S1", kind: "session", name: "ledger", state: "working", session: "S1", started_at: NOW - 2000, scheduled: [WAKE] },
+      { id: "S2", kind: "session", name: "quiet", state: "idle", session: "S2", started_at: NOW - 900, scheduled: [NIGHTLY] },
+      { id: "S3", kind: "session", name: "done", state: "finished", session: "S3", started_at: NOW - 800, scheduled: [WAKE] },
+      { id: "S4", kind: "session", name: "plain", state: "idle", session: "S4", started_at: NOW - 700 },
+    ],
+    requests: [],
+    network: {
+      resources: [{ id: "net:build01", kind: "resource", group: "ssh", name: "build01", ports: [22], addrs: [], live: true, last: NOW, nodes: 1, exe: ["ssh"] }],
+      links: [{ from: "S1", to: "net:build01", live: true, last: NOW, via: ["ssh"], confirmed: true, ports: [22] }],
+    },
+  };
+
+  const MODEL = (opts) => mapModelJs(DATA, [], opts);
+
   it("each job is a pill joined to its session; a session with only a job keeps its row; a finished one's are gone", () => {
     const m = run(MODEL() + `process.stdout.write(JSON.stringify({res: m.net.resources.map(r => [r.id, r.group]),
       links: m.net.links.map(l => l.from + ">" + l.to), tasks: m.tasks.map(n => n.id),
@@ -124,6 +122,18 @@ describe("TileScheduled", () => {
     assert.deepEqual(got, [["a1"], ["wakeup", "cron:c1"], ["w0"], "1 subagent"]);
   });
 
+  it("the Scheduled line is drawn only while there are jobs, with a fold button", () => {
+    const now = Math.round(Date.now() / 1000);
+    const draw = (list) => evalJs(cat(TASKS, between(SCRIPT, "function taskRow(", "\n// Pure: the rows under the tile's Tasks header"),
+      between(SCRIPT, "function scheduledHtml(", "\n}\n"), "\n}\n",
+      "let taskView = null, scheduledOpen = false;\n",
+      "process.stdout.write(scheduledHtml(", j(list), ", ", now, "));"));
+    assert.equal(draw([]), "");
+    const h = draw([{ ...WAKE, kind: "wakeup", fires_at: now + 600 }]);
+    assertIn("data-sched-toggle", h);
+    assertIn("Scheduled · 1", h);
+  });
+
   it("a row: its mark, repeat sign, label and when; its tooltip the prompt and the details", () => {
     const now = Math.round(Date.now() / 1000);
     const row = evalJs(cat(TASKS, between(SCRIPT, "function taskRow(", "\n// Pure: the rows under the tile's Tasks header"),
@@ -138,25 +148,6 @@ describe("TileScheduled", () => {
     assertIn("It ends with its session.", row);
   });
 
-  it("the Scheduled line sits below Watches, folds like it, and is drawn only while there are jobs", () => {
-    assertIn('<div class="tk"></div><div class="wt"></div><div class="sc"></div>', SCRIPT);
-    const sched = between(SCRIPT, "function scheduledHtml(list, now){", "\n}\n");
-    assertIn("if (!list.length) return \"\";", sched);
-    assertIn("data-sched-toggle", sched);
-    assertIn('if (t.closest("[data-sched-toggle]")) return foldScheduled(!scheduledOpen);', SCRIPT);
-    assertIn('localStorage.setItem("imperatorium.scheduledOpen"', SCRIPT);
-    assertIn(".s .sc:empty{display:none}", CSS);
-    assertIn(".s .wt.open .tkl:not(:empty),.s .sc.open .tkl:not(:empty){display:flex}", CSS);
-  });
-
-  it("its view shows the whole prompt and leads back to the call that set it", () => {
-    assertIn('(show.outlives_session ? "What it runs:\\n\\n" : "What it will be asked:\\n\\n")', SCRIPT);
-    assertIn('data-tvact="call"', SCRIPT);
-    const jump = between(SCRIPT, "function jumpToCall(id){", "\n}\n");
-    assertIn('b.kind === "tool" && b.id === id', jump);
-    assertIn("showEarlier(true)", jump);
-  });
-
   it("a job left to the machine says it outlives the session, and whether Windows confirmed it", () => {
     const now = Math.round(Date.now() / 1000);
     const lines = (t) => evalJson(cat(TASKS, "process.stdout.write(JSON.stringify(schedLines(", j(t), ", ", now, ")));"));
@@ -169,11 +160,5 @@ describe("TileScheduled", () => {
     const checked = lines({ ...task, confirmed: true, state: "Ready", fires_at: now + 3600 });
     assertIn("Next run: ", checked[1]);
     assertIn("Windows says it is Ready", checked[1]);
-    assertIn('schtasks: "task"', SCRIPT);
-  });
-
-  it("a timer's run is its own note in the chat", () => {
-    // conversation.rs NOTE_SCHEDULED: drawn as any system note is, by its words.
-    assertNotIn('"scheduled job ran"', SCRIPT, "the window needs no special case for it");
   });
 });

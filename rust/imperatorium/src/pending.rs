@@ -329,7 +329,9 @@ mod tests {
         );
         let parked = Arc::clone(&p);
         let t = std::thread::spawn(move || parked.park(&q, 5.0));
+        let give_up = Instant::now() + Duration::from_secs(5);
         while p.waiting().is_empty() {
+            assert!(Instant::now() < give_up, "the question was never parked");
             std::thread::sleep(Duration::from_millis(5));
         }
         let item = p.waiting()[0].clone();

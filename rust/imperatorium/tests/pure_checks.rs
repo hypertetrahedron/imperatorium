@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 #[cfg(windows)]
 #[test]
-fn settings_check_answers_as_python_did() {
+fn settings_check_answers_as_the_goldens_say() {
     let places = Places::new(&[("tmp", &system_temp())]);
     let rows: Vec<Value> = read_jsonl(&golden_dir("settings_compare").join("cases.jsonl"))
         .iter()
@@ -45,7 +45,7 @@ fn settings_check_answers_as_python_did() {
 }
 
 #[test]
-fn slash_check_answers_as_python_did() {
+fn slash_check_answers_as_the_goldens_say() {
     let rows = read_jsonl(&golden_dir("slash_compare").join("cases.jsonl"));
     let cases: Vec<Value> = rows.iter().map(|r| json!({"text": r["text"]})).collect();
     let got = check_lines(&["slash-check"], &repo(), &cases);
@@ -61,7 +61,7 @@ fn slash_check_answers_as_python_did() {
 
 #[cfg(windows)]
 #[test]
-fn projects_check_answers_as_python_did() {
+fn projects_check_answers_as_the_goldens_say() {
     let dir = golden_dir("projects_compare");
     let places = Places::new(&[]);
     let catalogues: std::collections::HashMap<String, Value> =
@@ -106,7 +106,7 @@ fn projects_check_answers_as_python_did() {
 
 #[cfg(windows)]
 #[test]
-fn focus_check_pure_half_answers_as_python_did() {
+fn focus_check_pure_half_answers_as_the_goldens_say() {
     let rows = read_jsonl(&golden_dir("focus_compare").join("cases.jsonl"));
     let cases: Vec<Value> = rows.iter().map(|r| r["case"].clone()).collect();
     let got = check_lines(&["focus-check"], &repo(), &cases);

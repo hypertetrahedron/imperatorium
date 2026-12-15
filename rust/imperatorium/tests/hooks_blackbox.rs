@@ -31,7 +31,7 @@ fn label_of(case: &Value) -> String {
 }
 
 #[test]
-fn hooks_behave_as_the_python_hooks_did() {
+fn hooks_behave_as_the_goldens_say() {
     let cases = read_jsonl(&golden_dir("hooks_blackbox").join("cases.jsonl"));
     assert!(cases.len() > 40);
     let fake = FakeServer::start();

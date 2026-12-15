@@ -23,6 +23,7 @@ struct World {
 impl Drop for World {
     fn drop(&mut self) {
         let _ = self.held.kill();
+        let _ = self.held.wait();
     }
 }
 
@@ -39,8 +40,11 @@ fn world_with(cross: Value, env: Vec<(String, String)>) -> World {
         env,
         ..Options::new()
     });
-    let held = std::process::Command::new("cmd").args(["/c", "ping", "-n", "120", "127.0.0.1"])
-        .stdout(std::process::Stdio::null()).spawn().unwrap();
+    // ping itself, not through cmd: killing a cmd leaves its ping running for
+    // two minutes, holding this test's stderr open.
+    let held = std::process::Command::new("ping").args(["-n", "120", "127.0.0.1"])
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null()).spawn().unwrap();
     let w = World {d, proj, held};
     // This test process is the asking session; a held process the target's.
     w.record(ASKER, std::process::id(), "asker");
@@ -370,10 +374,10 @@ fn the_chain_guards_are_settings_that_apply_at_once() {
 }
 
 /// The rarer ends, with the dispatcher's clocks scaled down 20 times: a
-/// request whose session never starts it, one that waits past its deadline,
-/// and one that follows its session through /clear.
+/// request whose session never starts it, and one that waits past its
+/// deadline.
 #[test]
-fn requests_expire_are_given_up_and_follow_a_clear() {
+fn requests_expire_and_are_given_up() {
     let w = world_with(json!({"message": "direct", "limits": {"queue_minutes": 1}}),
                        vec![("IMPERATORIUM_TEST_TIME_SCALE".into(), "0.05".into())]);
     w.listed(ASKER);
@@ -402,9 +406,12 @@ fn requests_expire_are_given_up_and_follow_a_clear() {
     let got = wait_until(Duration::from_secs(20), || { let r = status_of(&late); (r["state"] != "queued").then_some(r) })
         .expect("ended");
     assert_eq!(got["state"], "expired", "{got}");
+}
 
-    // Following through /clear: queued under the old id, delivered under the new.
-    let w = world(json!({"message": "direct"}));
+/// Following through /clear: queued under the old id, delivered under the new.
+#[test]
+fn a_request_follows_its_session_through_a_clear() {
+    let w = world_with(json!({"message": "direct"}), vec![("IMPERATORIUM_TEST_TIME_SCALE".into(), "0.05".into())]);
     w.listed(ASKER);
     w.record_as(TARGET, w.held.id(), "target", "busy");
     w.listed(TARGET);

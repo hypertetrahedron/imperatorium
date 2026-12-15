@@ -29,10 +29,28 @@ fn a_person_outside_any_session_still_answers_from_the_cli() {
     // Stream Deck) is not refused, and cannot claim to be the window.
     let d = Dispatcher::start(Options::new());
     let (code, got) = d.post_raw("/api/decide", &json!({"id": "nope", "verdict": "deny", "who": "cli"}));
-    // Run by Claude Code, this test is itself inside a session (CLAUDECODE
-    // is set for what a session runs): then it is refused, as it should be.
-    let inside = std::env::var("CLAUDECODE").is_ok_and(|v| !v.is_empty());
+    // Run by Claude Code, this test is itself inside a session (Claude Code
+    // gives what it runs CLAUDE_PID): then it is refused, as it should be,
+    // however its parents ended (a git hook, `sh -c`).
+    let inside = ["CLAUDE_PID", "CLAUDECODE"].iter().any(|v| std::env::var(v).is_ok_and(|v| !v.is_empty()));
     assert_eq!(code, if inside { 403 } else { 409 }, "{got}");
+}
+
+/// A command a session ran, whose parents have exited (Git Bash runs every
+/// program so; `sh -c`, `start` and `nohup` do the same), has no claude
+/// process above it any more. Its environment still names one (CLAUDE_PID,
+/// inherited from the Bash tool), and that is enough to refuse it.
+#[test]
+fn a_command_a_session_ran_is_refused_however_its_parents_ended() {
+    let d = Dispatcher::start(Options::new());
+    let mut cmd = std::process::Command::new(bin());
+    clean_env(&mut cmd, None);
+    cmd.args(["allow", "nope", "--json"])
+        .env("IMPERATORIUM_URL", d.url(""))
+        .env("CLAUDE_PID", "4242");
+    let out = cmd.output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("cannot answer permission requests"), "{text}");
 }
 
 #[test]

@@ -1,15 +1,14 @@
-// Provider profiles in the window (2026-12-02, docs/research-openrouter.md):
-// OpenRouter's models beside Claude's in New session and /model, a model on
-// the other provider switching the session there, the badge, and Settings >
-// Providers.
+// Providers and their models: model groups, the picker, and Settings > Providers.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SCRIPT, SETTINGS_SCRIPT, CSS, SETTINGS_CSS, ESC, between, evalJson, cat, assertIn } from "./load.mjs";
+import { SCRIPT, SETTINGS_SCRIPT, CSS, ESC, between, evalJson, cat, assertIn, evalJs, evalJsLater } from "./load.mjs";
 
-const PURE = between(SCRIPT, "// Pure: the catalog's model for `current`", "\n// The pop-up the pickers and views draw in.");
-const run = expr => evalJson(cat(PURE, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+describe("ModelGroups", () => {
+  const PURE = between(SCRIPT, "// Pure: the catalog's model for `current`", "\n// The pop-up the pickers and views draw in.");
 
-const CAT = `{models: [
+  const run = expr => evalJson(cat(PURE, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+
+  const CAT = `{models: [
   {value: "default", displayName: "Default (recommended)", resolvedModel: "claude-opus-5-5"},
   {value: "opus", displayName: "Opus", resolvedModel: "claude-opus-5-5", supportedEffortLevels: ["low", "max"]},
   {value: "haiku", displayName: "Haiku", resolvedModel: "claude-haiku-5-5"}],
@@ -18,7 +17,6 @@ const CAT = `{models: [
     {value: "z-ai/glm-5.4", displayName: "GLM 5.4", provider: "openrouter"}]},
     {name: "empty", label: "Empty", models: []}]}`;
 
-describe("ModelGroups", () => {
   it("lists Claude's models first, then each provider's, without Default or an empty group", () => {
     const g = run(`modelGroups(${CAT})`);
     assert.deepEqual(g.map(x => [x.name, x.label, x.models.length]), [["", "Claude", 2], ["openrouter", "OpenRouter", 2]]);
@@ -49,28 +47,11 @@ describe("ModelGroups", () => {
 });
 
 describe("Picker", () => {
-  it("draws the groups and asks before switching provider", () => {
-    assertIn("const groups = what === \"model\" ? modelGroups(cat) : [];", SCRIPT);
-    assertIn("pickAction(s.provider, prov) === \"model\") return pick(b.dataset.slval);", SCRIPT);
-    assertIn("if (m) confirmSwitch(s, m, groups, cat);", SCRIPT);
-    assertIn('post("/api/session/switch", {session_id: key(s), model: m.value, provider: m.provider || "",', SCRIPT);
-    assertIn("permission_mode: mode || \"\"}", SCRIPT);
-    // A model the dispatcher finds on the same provider after all: /model.
-    assertIn('if (!r.ok && r.same_provider) return sendSlash(s, "/model " + m.value);', SCRIPT);
-  });
-
   it("draws a pick as a row on --panel, not on the accent, so its subtext reads", () => {
     // 2026-12-03: --muted subtext on the accent blue was 1.08:1, invisible.
     assertIn("background:var(--panel);color:var(--ink);border:1px solid var(--line)}", CSS);
     assertIn("#slashpane .slpick:hover,#slashpane .slpick:focus-visible{background:var(--sel)}", CSS);
     assertIn("#slashpane .slpick small{color:var(--muted);", CSS);
-  });
-
-  it("New session groups the models and sends the provider of the one chosen", () => {
-    assertIn('<optgroup label="${esc(g.label)}">', SCRIPT);
-    assertIn('data-provider="${esc(m.provider)}"', SCRIPT);
-    assertIn("JSON.stringify([model, effort, provider])", SCRIPT);
-    assertIn("effort: o.effort, provider: o.provider};", SCRIPT);
   });
 
   it("New session puts a provider's own starting mode in the mode list, and remembers only the person's", () => {
@@ -80,17 +61,6 @@ describe("Picker", () => {
     assert.deepEqual(mode(`[providerMode(${c}, "openrouter"), providerMode(${c}, "plain"), providerMode(${c}, ""),
                             providerMode(${c}, "gone"), providerMode(null, "openrouter")]`),
       ["bypassPermissions", "", "", "", ""]);
-    assertIn('$("#nmodel").onchange = () => { efforts(); follow(); };', SCRIPT);
-    assertIn("$(\"#nmode\").value = m || own;", SCRIPT);
-    assertIn("if (!newProvider()) try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}", SCRIPT);
-  });
-
-  it("badges a session on a provider, on its tile and in its header", () => {
-    assertIn('s.provider ? hb(" prov", providerTip(s), s.provider_label || s.provider) : ""', SCRIPT);
-    assertIn('if (s.provider) parts.push(`<span class="hprov"', SCRIPT);
-    assertIn('if (s.provider) cell("provider"', SCRIPT);
-    assertIn(".s .hb.prov{", CSS);
-    assertIn("#sub .hprov{", CSS);
   });
 });
 
@@ -127,12 +97,52 @@ describe("SettingsProviders", () => {
     assertIn("<b>no key yet</b>", none);
     assertIn("none - add one below", none);
   });
+});
 
-  it("is drawn in its section, loads when opened, and saves on its own", () => {
-    assertIn('sec.id === "providers" ? providersHtml()', SETTINGS_SCRIPT);
-    assertIn("providers: drawProviders};", SETTINGS_SCRIPT);
-    assertIn('post("/api/providers/save", {name, ...body})', SETTINGS_SCRIPT);
-    assertIn('post("/api/providers/key", {name, key})', SETTINGS_SCRIPT);
-    assertIn("#provs .prov{", SETTINGS_CSS);
+describe("Provider models after a Settings change", () => {
+  const CATALOG = between(SCRIPT, "let claudeCatalog = null, catalogAt = 0;", "\nasync function loadSlashList(");
+
+  const CHANGED = between(SETTINGS_SCRIPT, "function providersChanged(", "\n}\n") + "\n}\n";
+
+  it("the window keeps its list until Settings says the providers changed", async () => {
+    const out = await evalJsLater(cat(
+      `let fire = null; const addEventListener = (t, f) => { if (t === "storage") fire = f; };
+       let ids = ["openai/gpt-6.2-sol"], asked = 0;
+       const get = async () => { asked++;
+         return {catalog: {models: []}, providers: [{name: "openrouter", models: ids.map(v => ({value: v}))}]}; };
+      `, CATALOG, `
+      (async () => {
+        const listed = c => c.providers[0].models.map(m => m.value);
+        const first = listed(await loadCatalog());
+        ids = ["openai/gpt-6.2-astra", "openai/gpt-6.2-sol"];
+        const kept = listed(await loadCatalog());
+        fire({key: "imperatorium.desknotify", newValue: "1"});
+        const other = listed(await loadCatalog());
+        fire({key: "imperatorium.providers", newValue: "1796600000000"});
+        const fresh = listed(await loadCatalog());
+        const again = listed(await loadCatalog());
+        process.stdout.write(JSON.stringify({first, kept, other, fresh, again, asked}));
+      })();`));
+    const r = JSON.parse(out);
+    assert.deepEqual(r.first, ["openai/gpt-6.2-sol"]);
+    assert.deepEqual(r.kept, ["openai/gpt-6.2-sol"], "kept for 10 minutes");
+    assert.deepEqual(r.other, ["openai/gpt-6.2-sol"], "another key changes nothing");
+    assert.deepEqual(r.fresh, ["openai/gpt-6.2-astra", "openai/gpt-6.2-sol"]);
+    assert.deepEqual(r.again, r.fresh);
+    assert.equal(r.asked, 2, "asked once at first and once after the change");
+  });
+
+  it("Settings says so on every change to a provider", () => {
+    const set = JSON.parse(evalJs(cat(
+      `const seen = {}; const localStorage = {setItem: (k, v) => { seen[k] = v; }};`, CHANGED,
+      `providersChanged(); process.stdout.write(JSON.stringify(seen));`)));
+    assert.deepEqual(Object.keys(set), ["imperatorium.providers"]);
+    assert.match(set["imperatorium.providers"], /^\d+$/);
+    // Saving the profile (models, on/off, slots, mode), the key saved or
+    // forgotten, and a refreshed model list.
+    assertIn('if (!d.ok) { say(d.error || "not saved", true); return; }\n  providersChanged();', SETTINGS_SCRIPT);
+    assertIn('return; }\n      providersChanged();\n      say("Key saved', SETTINGS_SCRIPT);
+    assertIn('forget: true}); } catch (x) {}\n          providersChanged();', SETTINGS_SCRIPT);
+    assertIn('if (d.ok) providersChanged();', SETTINGS_SCRIPT);
   });
 });

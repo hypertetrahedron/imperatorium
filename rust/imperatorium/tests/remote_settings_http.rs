@@ -34,7 +34,7 @@ fn wait_job(d: &Dispatcher) -> Value {
 fn the_window_tests_and_adds_a_machine() {
     let path = std::env::var_os("PATH").unwrap_or_default();
     if which_on("sh", &path).is_none() {
-        eprintln!("remote_settings_http: skipped (no sh on PATH)");
+        skip_without("sh", "remote_settings_http");
         return;
     }
     let tmp = TempDir::new("remote-settings");

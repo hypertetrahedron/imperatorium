@@ -421,9 +421,12 @@ mod subproc_cov {
         std::fs::read_to_string(pidfile).ok()?.trim().parse().ok()
     }
 
+    /// A ping with this pid is running. Every process these tests watch is a
+    /// ping; naming it keeps a pid reused by another test's process (they run
+    /// side by side) from reading as one that outlived its job.
     fn alive(pid: u32) -> bool {
         let mut c = Command::new("tasklist");
-        c.args(["/FI", &format!("PID eq {pid}"), "/NH"]);
+        c.args(["/FI", &format!("PID eq {pid}"), "/FI", "IMAGENAME eq PING.EXE", "/NH"]);
         let out = no_window(&mut c).output().unwrap();
         String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
     }
@@ -455,7 +458,9 @@ mod subproc_cov {
     }
 
     fn cleanup(pid: Option<u32>, pidfile: &std::path::Path) {
-        if let Some(p) = pid {
+        // Only a ping still there: the pid of one already gone may belong to
+        // something else by now.
+        if let Some(p) = pid.filter(|p| alive(*p)) {
             kill_pid_tree(p);
         }
         let _ = std::fs::remove_file(pidfile);
@@ -540,13 +545,14 @@ mod subproc_cov {
             std::thread::sleep(Duration::from_millis(100));
         }
         job.kill(&mut child);
-        std::thread::sleep(Duration::from_millis(500));
         let pids: Vec<u32> = std::fs::read_to_string(&pidfile)
             .unwrap_or_default()
             .lines()
             .filter_map(|l| l.trim().parse().ok())
             .collect();
-        let left: Vec<u32> = pids.iter().copied().filter(|p| alive(*p)).collect();
+        // As long as the other tests give one: a ping being torn down can
+        // still be listed a moment after the job ends.
+        let left: Vec<u32> = pids.iter().copied().filter(|p| !gone_within(*p, 5)).collect();
         for p in &left {
             kill_pid_tree(*p);
         }

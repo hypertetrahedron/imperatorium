@@ -1,5 +1,8 @@
 # Tests on every push and pull request; release.yml calls this too, so a tag
-# cannot publish a build that fails them.
+# cannot publish a build that fails them. A push or pull request runs the PR
+# tier, a tag the release tier (rust/.config/nextest.toml says which test is
+# in which; run here by `cargo test`); the quick tier is for a commit,
+# locally (.githooks/pre-commit).
 #
 # Windows is the platform the dispatcher runs on and the one the whole suite
 # is written for: it is the gate. Ubuntu runs the same steps; the tests that
@@ -93,11 +96,19 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then MSYS_NO_PATHCONV=1 tzutil /s "Eastern Standard Time"
           else sudo timedatectl set-timezone America/New_York; fi
 
-      # --no-fail-fast: one run shows every failing test binary, not the first.
+      # The PR tier on a push or pull request; a tag's build (release.yml)
+      # runs the release tier, the #[ignore]d tests too (rust/.config/
+      # nextest.toml says which test is in which). Here under `cargo test`,
+      # not nextest: on the Windows runner every PowerShell a test started
+      # under nextest took ~20 s (stop_under, the Windows task check), and
+      # the suite twice as long as this (2026-12-15, PR #36). Locally nextest
+      # is the faster. --no-fail-fast: one run shows every failing binary.
       - name: cargo test
         working-directory: rust
         env:
-          IMPERATORIUM_REQUIRE_NODE: "1"   # web_js.rs must run node, not skip
+          # A test that needs node or sh fails without it, not skips.
+          IMPERATORIUM_REQUIRE_TOOLS: "1"
+          TIER_ARGS: ${{ inputs.release && '-- --include-ignored' || '' }}
         run: |
           # gh words its "not logged in" error differently inside Actions (and
           # under CI); the worktree twin's golden has the wording everyone else
@@ -109,9 +120,9 @@ jobs:
           # at a time keeps them honest.
           if [ "$RUNNER_OS" = Windows ]; then export RUST_TEST_THREADS=2; fi
           if [ "$RUNNER_OS" = Linux ]; then flags=--no-default-features; fi
-          cargo test --workspace --locked --no-fail-fast $flags
+          cargo test --workspace --locked --no-fail-fast $flags $TIER_ARGS
 
-      # The window's JavaScript, directly (cargo test above also runs it, via
+      # The window's JavaScript, directly (the tests above run it too, via
       # rust/imperatorium/tests/web_js.rs; this shows its output on its own).
       - name: node --test (window JavaScript)
         run: node --test imperatorium/web/tests/*.test.mjs

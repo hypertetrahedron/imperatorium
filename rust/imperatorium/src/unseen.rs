@@ -303,6 +303,13 @@ mod tests {
     }
 
     #[test]
+    fn a_flat_week_names_nothing() {
+        let mut u = Unseen::new(None);
+        assert!(run(&mut u, 1000.0, &[50.0; 20], 0.0).is_empty());
+        assert!(u.findings().is_empty());
+    }
+
+    #[test]
     fn what_the_sessions_spend_explains_its_rise() {
         // $2 seen every five minutes, the week 0.4% each time: well within
         // what the stand-in rate allows, and it teaches a rate.

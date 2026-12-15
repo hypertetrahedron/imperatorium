@@ -1076,7 +1076,8 @@ mod core_tests {
 
     #[test]
     fn every_documented_error_has_a_caption() {
-        // The enum as the binary lists it; a new one must not crash a tile.
+        // The enum as the binary lists it; each is captioned, but the one
+        // Claude Code maps to no blocked state.
         for error in [
             "authentication_failed", "oauth_org_not_allowed", "account_on_hold",
             "verification_required", "billing_error", "rate_limit", "overloaded",
@@ -1084,7 +1085,11 @@ mod core_tests {
             "max_output_tokens", "cloud_credential_error",
         ] {
             let caption = failure_caption(Some(error), "");
-            assert!(caption.is_none_or(|c| !c.trim().is_empty()), "{error}");
+            if error == "max_output_tokens" {
+                assert_eq!(caption, None, "{error}");
+            } else {
+                assert!(caption.is_some_and(|c| !c.trim().is_empty()), "{error}");
+            }
         }
     }
 

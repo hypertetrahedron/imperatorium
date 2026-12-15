@@ -324,11 +324,7 @@ impl Shared {
         for key in &resumed {
             store.undismiss(key);
         }
-        let hours = get(&self.config(), "list.hide_finished_hours")
-            .filter(|v| v.is_number())
-            .and_then(Value::as_f64)
-            .filter(|h| *h > 0.0)
-            .unwrap_or(0.0);
+        let hours = hide_finished_hours(&self.config());
         if hours > 0.0 {
             let cutoff = Self::now() - hours * 3600.0;
             rows.retain(|r| !(registry::finished(r) && finished_at(r) < cutoff));
@@ -822,8 +818,10 @@ impl Shared {
     /// `row` for a view (a chat, a status panel): a snapshot up to 15 s old
     /// will do, and a fresh one is asked only when the session is not in it
     /// (convcache._row's LOOKUP_AGE). The one lookup the views share (D16).
+    /// Shortened in tests, to no less than twice `row`'s two seconds (so a
+    /// test can tell the two apart); never lengthened.
     pub(super) fn lookup_row(&self, id: &str) -> Option<Row> {
-        find_row(&self.sessions(15.0), id).or_else(|| self.row(id))
+        find_row(&self.sessions(crate::timing::secs(15.0).clamp(4.0, 15.0)), id).or_else(|| self.row(id))
     }
 }
 
@@ -921,6 +919,16 @@ fn public(rows: &[Row]) -> Vec<Value> {
             Value::Object(r)
         })
         .collect()
+}
+
+/// `list.hide_finished_hours`: only a positive number hides finished jobs;
+/// anything else (nothing, a string, a boolean, a list) is 0, never hide.
+fn hide_finished_hours(config: &Value) -> f64 {
+    get(config, "list.hide_finished_hours")
+        .filter(|v| v.is_number())
+        .and_then(Value::as_f64)
+        .filter(|h| *h > 0.0)
+        .unwrap_or(0.0)
 }
 
 /// dispatcher.finished_at: a finished job's last hook event, else its start.
@@ -1047,6 +1055,16 @@ mod overlay_tests {
 
     fn obj(v: Value) -> Row {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn only_a_positive_number_hides_finished_jobs() {
+        for bad in [json!(-1), json!(0), json!("24"), json!(true), json!(null), json!([24])] {
+            assert_eq!(hide_finished_hours(&json!({"list": {"hide_finished_hours": bad}})), 0.0, "{bad}");
+        }
+        assert_eq!(hide_finished_hours(&json!({})), 0.0);
+        assert_eq!(hide_finished_hours(&json!({"list": {"hide_finished_hours": 24}})), 24.0);
+        assert_eq!(hide_finished_hours(&json!({"list": {"hide_finished_hours": 0.5}})), 0.5);
     }
 
     /// The store's record after a "login required" StopFailure at 1000.

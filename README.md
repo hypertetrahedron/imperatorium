@@ -538,14 +538,41 @@ imperatorium install --dry-run         # show what would change, hooks included
 imperatorium hook | statusline | permission    # what Claude Code runs (they read stdin)
 ```
 
-Tests are Rust and node. `imperatorium test` runs `cargo test` in a checkout;
-by hand:
+Tests are Rust and node, in three tiers run by
+[cargo-nextest](https://nexte.st) (`cargo install cargo-nextest --locked`),
+whose profiles in `rust/.config/nextest.toml` say which test is in which:
+
+| Tier | When | Command (in `rust/`) | Takes |
+|---|---|---|---|
+| quick | every commit | `cargo nextest run -P quick` | ~10 s once built |
+| PR | before a pull request; CI on every push and pull request | `cargo nextest run` | ~1 min |
+| release | before a release; CI on a tag | `cargo nextest run -P release --run-ignored all` | ~2 min |
+
+The quick tier is the unit tests (less those that run git or PowerShell),
+the goldens of the pure checks, hooks and install, the core HTTP surface and
+its gates, and the window's JavaScript. The PR tier is everything else. The
+release tier adds the `#[ignore = "release tier: ..."]` tests (the local
+private corpus). Turn on the quick tier before each commit with
+`git config core.hooksPath .githooks`.
+
+Without nextest, `cargo test --workspace` runs the PR tier's tests, one test
+binary after another (several minutes), and `-- --include-ignored` the
+release tier's; `imperatorium test` runs `cargo test` in a checkout. CI runs
+the tiers that way: under nextest on the Windows runner every PowerShell a
+test starts took ~20 s. Also:
 
 ```
-cd rust && cargo test --workspace
-node --test imperatorium/web/tests/*.test.mjs     # the window; needs node
+node --test imperatorium/web/tests/*.test.mjs     # the window alone; needs node
 cd rust && cargo clippy --workspace --all-targets -- -D warnings   # CI gates on this
 ```
+
+A test that needs node or `sh` and finds none says so and passes; with
+`IMPERATORIUM_REQUIRE_TOOLS=1` (CI sets it) it fails instead. The goldens
+were recorded in US Eastern time, and the twins compare the clock times they
+print: on a machine in another zone those fail (CI sets the zone). No test
+command builds the stand-ins the tests run (fakecli, the fakessh example):
+`cargo build --workspace --examples` first, as the hook and `imperatorium
+test` do; the harness refuses a fakecli older than its source.
 
 CI (`.github/workflows/check.yml`) builds and tests with `--locked` on a
 pinned toolchain (`RUST_TOOLCHAIN` there), on Windows and Ubuntu, runs

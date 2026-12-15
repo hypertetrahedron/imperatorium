@@ -1,8 +1,64 @@
-// The usage meter (shared.js meterHtml) and the matrix's status tile.
-// Ported from test_ui.py: PlanInPlaceOfMeters, SpendShown.
+// The usage meters, spend and the cost chart.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SHARED, SCRIPT, CSS, MATRIX_SCRIPT, evalJs, matrixJs, j, count, renderShell, assertIn, assertNotIn, assertLess } from "./load.mjs";
+import {
+  SHARED, SCRIPT, CSS, MATRIX_SCRIPT, evalJs, matrixJs, j, count, renderShell, assertIn, assertNotIn,
+  assertLess, between, evalJson, cat,
+} from "./load.mjs";
+
+describe("MetersThatApply", () => {
+  /** 2026-11-15 (user request): only the windows the account has, and a
+   *  Remaining Meter for a fixed allocation such as an Enterprise seat's $500. */
+  const runJs = (u) => evalJs(SHARED + `\nprocess.stdout.write(meterHtml(${j(u)}));`);
+  const soon = () => Math.floor(Date.now() / 1000) + 86400;
+
+  it("a verified ultra account shows only its weekly meter", () => {
+    const got = runJs({ limits: { seven_day: { used: 30, resets_at: soon() } } });
+    assert.equal(count(got, 'class="row"'), 1);
+    assertIn("<span>7d</span>", got);
+    assertNotIn("<span>5h</span>", got);
+    assertNotIn('class="row remain"', got);
+  });
+
+  it("a spend limit with dollars is one meter whose tip says what is left", () => {
+    const got = runJs({ limits: { spend_limit: { used: 62.8, resets_at: soon(),
+                                                 used_usd: 314.12, limit_usd: 500, period: "monthly" } },
+                        spend: { global: { windows: [{ name: "month", total_tokens: 2e6, cost_usd: 10 }] } } });
+    assertIn("<span>spend</span>", got);
+    assertIn('<span class="pct">63%</span>', got);
+    // The inverse is not a second row.
+    assert.equal(count(got, '<div class="row">'), 1);
+    assertNotIn('class="row remain"', got);
+    assertNotIn("<span>left</span>", got);
+    const tip = got.slice(got.indexOf('class="tip"'));
+    assertIn("Spend limit", tip);
+    assertIn("$186 of $500 left (a month)", tip);
+    assertIn("$314 used (63%)", tip);
+    assertIn("refills ", tip);
+    assertIn("≈37M tokens at this machine's recent mix (200k per $)", tip);
+    assertNotIn("<span>5h</span>", got);
+  });
+
+  it("before the dollars come the spend tip says the percentage left", () => {
+    const got = runJs({ limits: { spend_limit: { used: 90, resets_at: soon() } } });
+    assertIn('<span class="pct">90%</span>', got);
+    assertIn('class="hi"', got);
+    const tip = got.slice(got.indexOf('class="tip"'));
+    assertIn("10% left", tip);
+    assertNotIn("tokens at this machine", tip);
+  });
+
+  it("an old reading of the spend limit says when it is from", () => {
+    const got = runJs({ limits: { spend_limit: { used: 40, resets_at: soon(), at: Math.floor(Date.now() / 1000) - 3600 } } });
+    assertIn("reading from ", got.slice(got.indexOf('class="tip"')));
+  });
+
+  it("a spend limit that just reset waits, saying so in its tip", () => {
+    const got = runJs({ limits: { spend_limit: { used: 0, waiting: true, reset_at: 5, resets_at: null } } });
+    assertNotIn('class="row remain"', got);
+    assertIn("waiting for a new reading", got);
+  });
+});
 
 describe("PlanInPlaceOfMeters", () => {
   /** Off a Pro or Max plan there are no windows; the meter names the plan. */
@@ -64,27 +120,69 @@ describe("PlanInPlaceOfMeters", () => {
   });
 });
 
-const SPEND = { global: { windows: [
-  { name: "five_hour", since: 1, resets_at: 18001, total_tokens: 17200000,
-    cost_usd: 8.86, tokens: { input: 1, output: 2, cache_read: 3, cache_write: 4 } },
-  { name: "seven_day", since: 1, resets_at: null, total_tokens: 412000000,
-    cost_usd: 189.56, tokens: {} }] },
-  current: { sessions: 2, total_tokens: 52600000, cost_usd: 27.76, tokens: {},
-             each: [{ name: "c5", total_tokens: 37500000, cost_usd: 20.6 }] },
-  complete: true };
+describe("ProviderMeters", () => {
+  // 2026-12-03: Claude's windows and each provider key side by side, so a
+  // person can pick the service with room left. The matrix's usage tile
+  // draws the same rows (statusTile passes sp.providers).
+  const runJs = (u) => evalJs(SHARED + `\nprocess.stdout.write(meterHtml(${j(u)}));`);
+  const OR = { name: "openrouter", label: "OpenRouter", at: Math.floor(Date.now() / 1000), usage: 5.63,
+               usage_daily: 0.02, usage_monthly: 5.63, limit: 100, limit_remaining: 94.37, percent: 5.63 };
 
-const MIXED = { global: { windows: [
-  { name: "five_hour", since: 1, resets_at: 18001, total_tokens: 9000,
-    cost_usd: 1, tokens: {}, models: {
-      "claude-haiku-4-5": { output: 1000, total_tokens: 2000, cost_usd: 0.1 },
-      "claude-sonnet-4-5": { output: 2000, total_tokens: 3000, cost_usd: 0.3 },
-      "claude-sonnet-4-6": { output: 1000, total_tokens: 1000, cost_usd: 0.1 },
-      "claude-opus-4-1": { output: 4000, total_tokens: 4000, cost_usd: 0.5 } } }] },
-  current: { sessions: 1, total_tokens: 10, cost_usd: 0, tokens: {}, each: [],
-             models: { "mystery-1": { output: 10, total_tokens: 10, cost_usd: 0 } } },
-  complete: true };
+  it("names whose each row is, and shows the key's share used beside Claude's", () => {
+    const got = runJs({ limits: { seven_day: { used: 74, resets_at: null } }, providers: [OR] });
+    assertIn("<span>Claude 7d</span>", got);
+    assertIn('<div class="row prov"><span>OpenRouter</span><span class="bar"><i class="" style="width:5.63%"></i></span><span class="pct">6%</span>', got);
+    const tip = got.slice(got.indexOf('class="row prov"'));
+    assertIn("OpenRouter key", tip);
+    assertIn("$94.37 of $100 left (6% used)", tip);
+    assertIn("$0.02 today · $5.63 this month · $5.63 in all", tip);
+    assertLess(got.indexOf("Claude 7d"), got.indexOf("OpenRouter"));
+  });
+
+  it("keeps Claude's plain names with no provider, and shows a provider with no Claude windows", () => {
+    const plain = runJs({ limits: { seven_day: { used: 74, resets_at: null } }, providers: [] });
+    assertIn("<span>7d</span>", plain);
+    assertNotIn("Claude 7d", plain);
+    const alone = runJs({ limits: {}, providers: [OR] });
+    assertIn('class="row prov"', alone);
+  });
+
+  it("colours a key near its limit, and shows the spend for a key with no limit", () => {
+    const hi = runJs({ limits: {}, providers: [{ ...OR, percent: 96, limit_remaining: 4 }] });
+    assertIn('<i class="over" style="width:96%">', hi);
+    const open = runJs({ limits: {}, providers: [{ ...OR, limit: null, limit_remaining: null, percent: null }] });
+    assertIn('<span class="bar"></span><span class="pct">$5.63</span>', open);
+    assertIn("no limit on this key", open);
+    const old = runJs({ limits: {}, providers: [{ ...OR, at: Math.floor(Date.now() / 1000) - 3600 }] });
+    assertIn("reading from ", old);
+  });
+
+  it("is in the matrix's usage tile too", () => {
+    assertIn("meterHtml({limits: sp.limits, plan: sp.plan, providers: sp.providers,", MATRIX_SCRIPT);
+  });
+});
 
 describe("SpendShown", () => {
+  const SPEND = { global: { windows: [
+    { name: "five_hour", since: 1, resets_at: 18001, total_tokens: 17200000,
+      cost_usd: 8.86, tokens: { input: 1, output: 2, cache_read: 3, cache_write: 4 } },
+    { name: "seven_day", since: 1, resets_at: null, total_tokens: 412000000,
+      cost_usd: 189.56, tokens: {} }] },
+    current: { sessions: 2, total_tokens: 52600000, cost_usd: 27.76, tokens: {},
+               each: [{ name: "c5", total_tokens: 37500000, cost_usd: 20.6 }] },
+    complete: true };
+
+  const MIXED = { global: { windows: [
+    { name: "five_hour", since: 1, resets_at: 18001, total_tokens: 9000,
+      cost_usd: 1, tokens: {}, models: {
+        "claude-haiku-4-5": { output: 1000, total_tokens: 2000, cost_usd: 0.1 },
+        "claude-sonnet-4-5": { output: 2000, total_tokens: 3000, cost_usd: 0.3 },
+        "claude-sonnet-4-6": { output: 1000, total_tokens: 1000, cost_usd: 0.1 },
+        "claude-opus-4-1": { output: 4000, total_tokens: 4000, cost_usd: 0.5 } } }] },
+    current: { sessions: 1, total_tokens: 10, cost_usd: 0, tokens: {}, each: [],
+               models: { "mystery-1": { output: 10, total_tokens: 10, cost_usd: 0 } } },
+    complete: true };
+
   /** Global and current-session spend in the meter and the matrix's status
    * tile (peer request 2026-10-18). */
   const meter = (u, opts = null) =>
@@ -183,102 +281,6 @@ describe("SpendShown", () => {
   });
 });
 
-describe("MetersThatApply", () => {
-  /** 2026-11-15 (user request): only the windows the account has, and a
-   *  Remaining Meter for a fixed allocation such as an Enterprise seat's $500. */
-  const runJs = (u) => evalJs(SHARED + `\nprocess.stdout.write(meterHtml(${j(u)}));`);
-  const soon = () => Math.floor(Date.now() / 1000) + 86400;
-
-  it("a verified ultra account shows only its weekly meter", () => {
-    const got = runJs({ limits: { seven_day: { used: 30, resets_at: soon() } } });
-    assert.equal(count(got, 'class="row"'), 1);
-    assertIn("<span>7d</span>", got);
-    assertNotIn("<span>5h</span>", got);
-    assertNotIn('class="row remain"', got);
-  });
-
-  it("a spend limit with dollars is one meter whose tip says what is left", () => {
-    const got = runJs({ limits: { spend_limit: { used: 62.8, resets_at: soon(),
-                                                 used_usd: 314.12, limit_usd: 500, period: "monthly" } },
-                        spend: { global: { windows: [{ name: "month", total_tokens: 2e6, cost_usd: 10 }] } } });
-    assertIn("<span>spend</span>", got);
-    assertIn('<span class="pct">63%</span>', got);
-    // The inverse is not a second row.
-    assert.equal(count(got, '<div class="row">'), 1);
-    assertNotIn('class="row remain"', got);
-    assertNotIn("<span>left</span>", got);
-    const tip = got.slice(got.indexOf('class="tip"'));
-    assertIn("Spend limit", tip);
-    assertIn("$186 of $500 left (a month)", tip);
-    assertIn("$314 used (63%)", tip);
-    assertIn("refills ", tip);
-    assertIn("≈37M tokens at this machine's recent mix (200k per $)", tip);
-    assertNotIn("<span>5h</span>", got);
-  });
-
-  it("before the dollars come the spend tip says the percentage left", () => {
-    const got = runJs({ limits: { spend_limit: { used: 90, resets_at: soon() } } });
-    assertIn('<span class="pct">90%</span>', got);
-    assertIn('class="hi"', got);
-    const tip = got.slice(got.indexOf('class="tip"'));
-    assertIn("10% left", tip);
-    assertNotIn("tokens at this machine", tip);
-  });
-
-  it("an old reading of the spend limit says when it is from", () => {
-    const got = runJs({ limits: { spend_limit: { used: 40, resets_at: soon(), at: Math.floor(Date.now() / 1000) - 3600 } } });
-    assertIn("reading from ", got.slice(got.indexOf('class="tip"')));
-  });
-
-  it("a spend limit that just reset waits, saying so in its tip", () => {
-    const got = runJs({ limits: { spend_limit: { used: 0, waiting: true, reset_at: 5, resets_at: null } } });
-    assertNotIn('class="row remain"', got);
-    assertIn("waiting for a new reading", got);
-  });
-});
-
-describe("ProviderMeters", () => {
-  // 2026-12-03: Claude's windows and each provider key side by side, so a
-  // person can pick the service with room left. The matrix's usage tile
-  // draws the same rows (statusTile passes sp.providers).
-  const runJs = (u) => evalJs(SHARED + `\nprocess.stdout.write(meterHtml(${j(u)}));`);
-  const OR = { name: "openrouter", label: "OpenRouter", at: Math.floor(Date.now() / 1000), usage: 5.63,
-               usage_daily: 0.02, usage_monthly: 5.63, limit: 100, limit_remaining: 94.37, percent: 5.63 };
-
-  it("names whose each row is, and shows the key's share used beside Claude's", () => {
-    const got = runJs({ limits: { seven_day: { used: 74, resets_at: null } }, providers: [OR] });
-    assertIn("<span>Claude 7d</span>", got);
-    assertIn('<div class="row prov"><span>OpenRouter</span><span class="bar"><i class="" style="width:5.63%"></i></span><span class="pct">6%</span>', got);
-    const tip = got.slice(got.indexOf('class="row prov"'));
-    assertIn("OpenRouter key", tip);
-    assertIn("$94.37 of $100 left (6% used)", tip);
-    assertIn("$0.02 today · $5.63 this month · $5.63 in all", tip);
-    assertLess(got.indexOf("Claude 7d"), got.indexOf("OpenRouter"));
-  });
-
-  it("keeps Claude's plain names with no provider, and shows a provider with no Claude windows", () => {
-    const plain = runJs({ limits: { seven_day: { used: 74, resets_at: null } }, providers: [] });
-    assertIn("<span>7d</span>", plain);
-    assertNotIn("Claude 7d", plain);
-    const alone = runJs({ limits: {}, providers: [OR] });
-    assertIn('class="row prov"', alone);
-  });
-
-  it("colours a key near its limit, and shows the spend for a key with no limit", () => {
-    const hi = runJs({ limits: {}, providers: [{ ...OR, percent: 96, limit_remaining: 4 }] });
-    assertIn('<i class="over" style="width:96%">', hi);
-    const open = runJs({ limits: {}, providers: [{ ...OR, limit: null, limit_remaining: null, percent: null }] });
-    assertIn('<span class="bar"></span><span class="pct">$5.63</span>', open);
-    assertIn("no limit on this key", open);
-    const old = runJs({ limits: {}, providers: [{ ...OR, at: Math.floor(Date.now() / 1000) - 3600 }] });
-    assertIn("reading from ", old);
-  });
-
-  it("is in the matrix's usage tile too", () => {
-    assertIn("meterHtml({limits: sp.limits, plan: sp.plan, providers: sp.providers,", MATRIX_SCRIPT);
-  });
-});
-
 describe("UsageFromElsewhere", () => {
   /** 2026-12-10: a plan window rising faster than the sessions seen explain. */
   const runJs = (u) => evalJs(SHARED + `\nprocess.stdout.write(meterHtml(${j(u)}));`);
@@ -302,5 +304,30 @@ describe("UsageFromElsewhere", () => {
 
   it("is in the matrix's usage tile too", () => {
     assertIn("unseen: sp.unseen", MATRIX_SCRIPT);
+  });
+});
+
+describe("CostChart", () => {
+  /** The helpers after "what changed since you last looked", with `expr` JSON-written. */
+  const glanceJs = (expr) => {
+    const body = between(SCRIPT, "// -- what changed since you last looked", "let ticks = 0;");
+
+    return evalJson(cat(
+      SHARED,
+      " let selected = null;\n", body,
+      "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+  };
+
+  it("one bar per day with a hover label", () => {
+    const got = glanceJs(cat(
+      "(() => { const s = costChart([{date: '2026-10-01', cost: 0, tokens: 0},",
+      " {date: '2026-10-02', cost: 12.5, tokens: 3100000}, {date: '2026-10-03', cost: 3, tokens: 9}]);",
+      " return [(s.match(/class=\"bar\"/g) || []).length, (s.match(/class=\"hit\"/g) || []).length,",
+      " s.includes('$12.50 · 3.1M tokens'), costChart([])]; })()"));
+    assert.deepEqual(got, [2, 3, true, ""]);
+  });
+
+  it("scale rounds up to a tidy number", () => {
+    assert.deepEqual(glanceJs("[niceMax(0.7), niceMax(13), niceMax(240), niceMax(5)]"), [1, 20, 250, 5]);
   });
 });

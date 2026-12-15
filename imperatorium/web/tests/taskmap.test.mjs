@@ -1,20 +1,11 @@
-// The Task Map (2026-12-11, user request): a view that shows how
-// the sessions, Helpers, Relays and shared evaluators on each task are
-// arranged - who started whom, who asked whom - with the card picked in
-// detail and a timeline of each card's states.
+// The Task Map: state, model, layout, HTML, timeline, the Network area, idle shared Helpers and started-by-command.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  SCRIPT, CSS, TASKMAP, TASKMAP_CSS, VIEWS, MAP_SCRIPT, ESC, between, renderMap, evalJs, evalJson, j, cat, renderShell, assertIn, assertNotIn, assertLess,
+  SCRIPT, CSS, TASKMAP, TASKMAP_CSS, VIEWS, MAP_SCRIPT, between, renderMap, j, cat, renderShell,
+  assertIn, assertNotIn, assertLess, mapRun as run, mapHtml as html, mapModelJs, NOW,
 } from "./load.mjs";
 
-const PURE = cat(ESC, "\n", between(SCRIPT, "// -- formatters", "// -- end formatters"), "\n", between(SCRIPT, "const normDir", "\n"), "\n",
-  between(TASKMAP, "// -- map: pure", "// -- map: wherever it shows"));
-
-const run = (body) => evalJson(cat(PURE, "\n", body));
-const html = (body) => evalJs(cat(PURE, "\n", body));
-
-const NOW = 100000;
 // ledger started a reviewer, a test writer and a Relay; billing waits for
 // you and asked the shared evaluator; solo works alone.
 const DATA = {
@@ -37,9 +28,66 @@ const DATA = {
             "h-a": {seen: NOW - 1000, runs: [[NOW - 1500, "working"], [NOW - 1100, "complete"]]}},
   history_s: 7200,
 };
+
 const ROWS = [{key: "S1", sid: "S1", state: ["d-busy", "working"], cwd: "C:\\w\\proj", name: "ledger"},
               {key: "S2", sid: "S2", state: ["d-attn", "permission: Bash"], name: "billing"},
               {key: "K1", sid: "K1", state: ["d-attn", "permission: Edit"], name: "h-k's session"}];
+
+const MODEL = (opts, open) => mapModelJs(DATA, ROWS, opts, open);
+
+// ledger started a Helper and reached build01 over ssh (open now) and
+// github.com (an hour's git push, named only); the Helper reached an
+// address; solo, on its own, reached the web; everyone talks to Claude.
+const NET_DATA = {
+  now: NOW,
+  nodes: [
+    {id: "S1", kind: "session", name: "ledger", state: "working", session: "S1", started_at: NOW - 2000},
+    {id: "h-a", kind: "helper", name: "Helper h-a", state: "working", parent: "S1", started_at: NOW - 1500, session: "HA"},
+    {id: "S3", kind: "session", name: "solo", state: "idle", session: "S3", started_at: NOW - 100},
+    {id: "S4", kind: "session", name: "quiet", state: "idle", session: "S4", started_at: NOW - 50},
+    {id: "h-e", kind: "helper", name: "evaluator", state: "complete", shared: true, parent: "S1"},
+  ],
+  requests: [],
+  network: {
+    resources: [
+      {id: "net:build01", kind: "resource", group: "ssh", name: "build01", ports: [22], addrs: ["10.0.0.5"], live: true, last: NOW, nodes: 1, exe: ["ssh"]},
+      {id: "net:github.com", kind: "resource", group: "git", name: "github.com", ports: [22], addrs: [], live: false, last: NOW - 1200, nodes: 1, exe: []},
+      {id: "net:docs.example", kind: "resource", group: "web", name: "docs.example", ports: [], addrs: [], live: false, last: NOW - 30, nodes: 1, exe: []},
+      {id: "net:ip:93.184.216.34", kind: "resource", group: "address", name: "93.184.216.34", ports: [443], addrs: ["93.184.216.34"], live: true, last: NOW, nodes: 1, exe: ["python"]},
+      {id: "net:claude", kind: "resource", group: "claude", name: "Claude Code", ports: [443], addrs: ["160.79.104.10"], live: true, last: NOW, nodes: 2, exe: ["claude"]},
+    ],
+    links: [
+      {from: "S1", to: "net:build01", live: true, last: NOW, via: ["ssh", "ssh connection"], confirmed: true, ports: [22]},
+      {from: "S1", to: "net:github.com", live: false, last: NOW - 1200, via: ["git push"], confirmed: false, ports: [22]},
+      {from: "S1", to: "net:claude", live: true, last: NOW, via: ["claude connection"], confirmed: true, ports: [443]},
+      {from: "h-a", to: "net:ip:93.184.216.34", live: true, last: NOW, via: ["python connection"], confirmed: true, ports: [443]},
+      {from: "S3", to: "net:docs.example", live: false, last: NOW - 30, via: ["WebFetch"], confirmed: false, ports: []},
+      {from: "S3", to: "net:claude", live: true, last: NOW, via: ["claude connection"], confirmed: true, ports: [443]},
+      {from: "gone", to: "net:build01", live: false, last: NOW - 100, via: ["ssh"], confirmed: false, ports: []},
+    ],
+  },
+};
+
+const NET_MODEL = (opts) => mapModelJs(NET_DATA, [], opts);
+
+const CMD_DATA = {
+  now: NOW,
+  nodes: [
+    {id: "S1", kind: "session", name: "imperatorium-56", state: "working", session: "S1", started_at: NOW - 3000},
+    {id: "dev/P1", kind: "session", name: "imp-net-probe", state: "finished", session: "P1", host: "dev", started_at: NOW - 600,
+     parent: "S1", parent_via: "command", parent_probable: false},
+    {id: "dev/P2", kind: "session", name: "imp-net-probe2", state: "working", session: "P2", host: "dev", started_at: NOW - 60,
+     parent: "S1", parent_via: "command", parent_probable: true},
+    {id: "h-idle", kind: "helper", name: "evaluator", state: "complete", shared: true, parent: "S1"},
+    {id: "h-busy", kind: "helper", name: "reviewer", state: "working", shared: true, parent: "S1"},
+    {id: "h-asked", kind: "helper", name: "asked", state: "complete", shared: true, parent: "S1"},
+  ],
+  requests: [{id: "q_1", from: "S1", to: "h-asked", state: "completed", open: false, created_at: NOW - 100}],
+};
+
+const CMD_ROWS = [{key: "dev/P1", sid: "P1", state: ["d-ready", "idle"], name: "imp-net-probe"}];
+
+const CMD_MODEL = (opts, open) => mapModelJs(CMD_DATA, CMD_ROWS, opts, open);
 
 describe("TaskMapState", () => {
   it("a session's state is the window's own, with how long it has waited", () => {
@@ -62,8 +110,6 @@ describe("TaskMapState", () => {
     assert.equal(st.dot, "d-busy d-review");
   });
 });
-
-const MODEL = (opts, open) => `const m = mapModel(${j(DATA)}, ${j(ROWS)}, ${j(opts || {finished: true})}, new Set(${j(open || [])}));`;
 
 describe("TaskMapModel", () => {
   it("a row per session you started, oldest active first; a shared Helper in its starter's row; lone sessions counted", () => {
@@ -159,25 +205,6 @@ describe("TaskMapLayout", () => {
   });
 });
 
-describe("TaskMapOverlaps", () => {
-  it("cards on two lines of work that change one file overlap; cards on one line do not", () => {
-    const got = run(`const nodes = [{id: "a", name: "A", worktree: "C:\\\\w\\\\wt\\\\a"}, {id: "b", name: "B", worktree: "C:/w/wt/b"},
-        {id: "c", name: "C", cwd: "C:\\\\w\\\\proj"}, {id: "d", name: "D", cwd: "c:/w/proj/"}];
-      const proj = {lines: [{path: "C:/w/proj"}, {path: "C:/w/wt/a"}, {path: "C:/w/wt/b"}],
-        overlaps: [{path: "src/csv.rs", in: [{line: 1}, {line: 2}]}, {path: "README.md", in: [{line: 0}, {line: 2}]}]};
-      mapOverlaps(nodes, [proj]);
-      process.stdout.write(JSON.stringify(nodes.map(n => [n.id, n.overlap.map(o => o.with + ":" + o.files.join(","))])))`);
-    assert.deepEqual(got, [["a", ["B:src/csv.rs"]], ["b", ["A:src/csv.rs", "C:README.md", "D:README.md"]], ["c", ["B:README.md"]], ["d", ["B:README.md"]]]);
-  });
-  it("the card and its details say it", () => {
-    const h = html(`const n = {id: "a", kind: "helper", name: "A", st: {dot: "d-busy", text: "working", cat: "working"}, x: 0, y: 0, w: 240, h: 86,
-      overlap: [{id: "b", with: "B", files: ["x.rs", "y.rs"]}]};
-      process.stdout.write(mapCardHtml(n, null) + "|" + mapDetailHtml(n, {by: new Map(), reqs: []}, () => "14:02"))`);
-    assertIn("2 files overlap B", h);
-    assertIn("A merge will conflict", h);
-  });
-});
-
 describe("TaskMapHtml", () => {
   it("names are escaped, cards are buttons, the picked one is marked", () => {
     const h = html(MODEL() + `m.tasks[0].name = "<img src=x>"; const lay = mapLayout(m);
@@ -205,6 +232,25 @@ describe("TaskMapHtml", () => {
     const relay = html(MODEL() + `process.stdout.write(mapDetailHtml(m.by.get("r-7"), m, () => ""))`);
     assertIn('data-mapact="relay_stop"', relay);
     assertNotIn('data-mapact="compact"', relay);
+  });
+});
+
+describe("TaskMapOverlaps", () => {
+  it("cards on two lines of work that change one file overlap; cards on one line do not", () => {
+    const got = run(`const nodes = [{id: "a", name: "A", worktree: "C:\\\\w\\\\wt\\\\a"}, {id: "b", name: "B", worktree: "C:/w/wt/b"},
+        {id: "c", name: "C", cwd: "C:\\\\w\\\\proj"}, {id: "d", name: "D", cwd: "c:/w/proj/"}];
+      const proj = {lines: [{path: "C:/w/proj"}, {path: "C:/w/wt/a"}, {path: "C:/w/wt/b"}],
+        overlaps: [{path: "src/csv.rs", in: [{line: 1}, {line: 2}]}, {path: "README.md", in: [{line: 0}, {line: 2}]}]};
+      mapOverlaps(nodes, [proj]);
+      process.stdout.write(JSON.stringify(nodes.map(n => [n.id, n.overlap.map(o => o.with + ":" + o.files.join(","))])))`);
+    assert.deepEqual(got, [["a", ["B:src/csv.rs"]], ["b", ["A:src/csv.rs", "C:README.md", "D:README.md"]], ["c", ["B:README.md"]], ["d", ["B:README.md"]]]);
+  });
+  it("the card and its details say it", () => {
+    const h = html(`const n = {id: "a", kind: "helper", name: "A", st: {dot: "d-busy", text: "working", cat: "working"}, x: 0, y: 0, w: 240, h: 86,
+      overlap: [{id: "b", with: "B", files: ["x.rs", "y.rs"]}]};
+      process.stdout.write(mapCardHtml(n, null) + "|" + mapDetailHtml(n, {by: new Map(), reqs: []}, () => "14:02"))`);
+    assertIn("2 files overlap B", h);
+    assertIn("A merge will conflict", h);
   });
 });
 
@@ -267,5 +313,133 @@ describe("TaskMapInTheWindow", () => {
   });
   it("hides the prompt box while it shows", () => {
     assertIn("#app.sys #headctl,#app.sys #ask", CSS);
+  });
+});
+
+describe("TaskMapNetworkModel", () => {
+  it("the hosts the cards on the map reach, Claude Code's own traffic left out; a lone session that reached one is a row", () => {
+    const m = run(NET_MODEL() + `process.stdout.write(JSON.stringify({res: m.net.resources.map(r => r.id), links: m.net.links.map(l => l.from + ">" + l.to),
+      tasks: m.tasks.map(n => n.id), counts: m.counts}))`);
+    assert.deepEqual(m.res, ["net:build01", "net:github.com", "net:docs.example", "net:ip:93.184.216.34"]);
+    assert.ok(!m.links.some(l => l.endsWith("net:claude")), JSON.stringify(m.links));
+    assert.ok(!m.links.some(l => l.startsWith("gone>")), "a link from no card on the map is left out");
+    assert.deepEqual(m.tasks, ["S1", "S3"], "solo reached the web: it is a row; quiet is not");
+    assert.deepEqual(m.counts, {tasks: 2, agents: 3, needs: 0, alone: 1}, "the idle evaluator is folded");
+  });
+  it("Claude Code traffic shows it; Network off hides the hosts", () => {
+    const withClaude = run(NET_MODEL({claude: true}) + `process.stdout.write(JSON.stringify(m.net.resources.map(r => [r.id, r.count])))`);
+    assert.deepEqual(withClaude.find(r => r[0] === "net:claude"), ["net:claude", 2]);
+    const off = run(NET_MODEL({network: false}) + `process.stdout.write(JSON.stringify({res: m.net.resources.length, tasks: m.tasks.map(n => n.id)}))`);
+    assert.deepEqual(off, {res: 0, tasks: ["S1"]});
+  });
+});
+
+describe("TaskMapNetworkLayout", () => {
+  it("each row's hosts are pills at its end, repeated in every row that reached them, with no lines", () => {
+    const l = run(NET_MODEL() + `const lay = mapLayout(m); process.stdout.write(JSON.stringify({pills: lay.net.map(r => [r.id, r.x, r.y, r.also]),
+      rows: lay.bands.map(b => [b.y, b.y + b.h]), right: Math.max(...lay.cards.map(c => c.x + c.w)), netSegs: lay.segs.filter(s => String(s.g).startsWith("net:")).length}))`);
+    assert.deepEqual(l.pills.map(p => p[0]), ["net:build01", "net:github.com", "net:ip:93.184.216.34", "net:docs.example"]);
+    for (const p of l.pills) assertLess(l.right, p[1]);
+    const rowOf = y => l.rows.findIndex(([t, b]) => y > t && y < b);
+    assert.deepEqual(l.pills.map(p => rowOf(p[2])), [0, 0, 0, 1], "ledger's row has three, solo's one");
+    assert.equal(l.netSegs, 0);
+  });
+  it("a host reached from two rows says so", () => {
+    const d = JSON.parse(JSON.stringify(NET_DATA));
+    d.network.links.push({from: "S3", to: "net:build01", live: false, last: NOW - 5, via: ["ssh"], confirmed: false, ports: []});
+    const l = run(`const m = mapModel(${j(d)}, [], {finished: true}, new Set()); const lay = mapLayout(m);
+      process.stdout.write(JSON.stringify(lay.net.filter(r => r.id === "net:build01").map(r => r.also)))`);
+    assert.deepEqual(l, [1, 1]);
+    const h = html(`const m = mapModel(${j(d)}, [], {finished: true}, new Set()); const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, null, () => ""))`);
+    assertIn("in 2 rows", h);
+  });
+});
+
+describe("TaskMapNetworkHtml", () => {
+  it("the pills are drawn; names are escaped; picking a host lights up who reached it", () => {
+    const h = html(NET_MODEL() + `m.net.resources[2].name = "<b>x</b>"; const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, "net:build01", () => "14:02"))`);
+    assertIn('data-mapnode="net:build01"', h);
+    assertIn("open now", h);
+    assertIn("20 min ago", h);
+    assertNotIn("<b>x</b>", h);
+    assertIn("&lt;b&gt;x&lt;/b&gt;", h);
+    assertIn('class="mcard mnet g-ssh live on"', h);
+    assertIn('data-mapnode="S1"', h);
+    assert.ok(/class="mcard c-[a-z_]+ far" data-mapnode="h-a"/.test(h), "the Helper that reached no build01 is faded");
+    assert.ok(!/class="[^"]*far[^"]*" data-mapnode="S1"/.test(h), "ledger reached it: not faded");
+  });
+  it("a card says how many hosts it reaches, and a dot marks where each of its lines leaves", () => {
+    const h = html(NET_MODEL() + `const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, null, () => "") + "@" + lay.conns.length)`);
+    const [page, n] = h.split("@");
+    assertIn("2 hosts", page);
+    assertIn("1 host", page);
+    assert.equal((page.match(/class="mnetport/g) || []).length, Number(n));
+  });
+  it("a resource's details say who reached it and how it is known", () => {
+    const h = html(NET_MODEL() + `const lay = mapLayout(m); process.stdout.write(mapDetailHtml(lay.net.find(r => r.id === "net:github.com"), m, () => "14:02"))`);
+    assertIn("Reached by", h);
+    assertIn("ledger", h);
+    assertIn("git push · named only, no connection seen", h);
+    const addr = html(NET_MODEL() + `const lay = mapLayout(m); process.stdout.write(mapDetailHtml(lay.net.find(r => r.id === "net:ip:93.184.216.34"), m, () => ""))`);
+    assertIn("no tool call named", addr);
+    assertIn("python", addr);
+    assertNotIn("data-mapact", addr);
+  });
+  it("a card's details list the hosts it reaches", () => {
+    const h = html(NET_MODEL() + `process.stdout.write(mapDetailHtml(m.by.get("S1"), m, () => "14:02"))`);
+    assertIn(">Network<", h);
+    assertLess(h.indexOf("build01"), h.indexOf("github.com"));
+    assertIn("ssh, ssh connection", h);
+    const none = html(NET_MODEL() + `process.stdout.write(mapDetailHtml(m.by.get("h-e"), m, () => ""))`);
+    assertNotIn(">Network<", none);
+  });
+});
+
+describe("TaskMapIdleSharedHelpers", () => {
+  it("an idle shared Helper folds; a working one or one with a request stays", () => {
+    const m = run(CMD_MODEL() + `process.stdout.write(JSON.stringify({shared: m.shared.map(n => n.id), idle: m.idleShared, open: m.idleOpen}))`);
+    assert.deepEqual(m, {shared: ["h-busy", "h-asked"], idle: 1, open: false});
+    const fin = run(CMD_MODEL({finished: false}) + `process.stdout.write(JSON.stringify(m.shared.map(n => n.id)))`);
+    assert.deepEqual(fin, ["h-busy"], "an ended request counts only while Finished requests shows it");
+  });
+  it("the button opens them, and All sessions shows them", () => {
+    const opened = run(CMD_MODEL({finished: true}, ["idle:shared"]) + `process.stdout.write(JSON.stringify(m.shared.map(n => n.id)))`);
+    assert.deepEqual(opened, ["h-idle", "h-busy", "h-asked"]);
+    const all = run(CMD_MODEL({finished: true, all: true}) + `process.stdout.write(JSON.stringify(m.shared.length))`);
+    assert.equal(all, 3);
+    const foot = html(CMD_MODEL() + `process.stdout.write(mapFootHtml(m, false))`);
+    assertIn("data-mapidle", foot);
+    assertIn("1 idle shared Helper<", foot);
+    const hide = html(CMD_MODEL({finished: true}, ["idle:shared"]) + `process.stdout.write(mapFootHtml(m, false))`);
+    assertIn("Hide idle shared Helpers", hide);
+    assertNotIn("data-mapidle", html(CMD_MODEL({finished: true, all: true}) + `process.stdout.write(mapFootHtml(m, true))`));
+  });
+});
+
+describe("TaskMapStartedByCommand", () => {
+  it("the sessions a command started hang from the session that ran it", () => {
+    const m = run(CMD_MODEL() + `process.stdout.write(JSON.stringify({tasks: m.tasks.map(t => t.id), kids: m.tasks[0].kids.map(k => k.id), alone: m.alone.length}))`);
+    assert.deepEqual(m.tasks, ["S1"]);
+    assert.deepEqual(m.kids, ["h-busy", "h-asked", "dev/P1", "dev/P2"], "the shared Helpers it started hang from it too (the idle one is folded)");
+    assert.equal(m.alone, 0, "not on their own any more");
+  });
+  it("on a dash-dot line, fainter when matched by name and time only", () => {
+    const h = html(CMD_MODEL() + `const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, null, () => ""))`);
+    assertIn('class="start cmd"', h);
+    assertIn('class="start cmd probable"', h);
+  });
+  it("its details say who started it and how", () => {
+    const h = html(CMD_MODEL() + `process.stdout.write(mapDetailHtml(m.by.get("dev/P1"), m, () => "14:02"))`).replace(/<[^>]+>/g, " ");
+    assertIn("Started by", h);
+    assertIn("imperatorium-56, 14:02 (by a command)", h);
+    assertNotIn("Forked from", h);
+    const p = html(CMD_MODEL() + `process.stdout.write(mapDetailHtml(m.by.get("dev/P2"), m, () => "14:02"))`);
+    assertIn("probably, by a command", p);
+  });
+  it("a finished session is finished whatever its row says, and faded", () => {
+    const st = run(CMD_MODEL() + `process.stdout.write(JSON.stringify(m.by.get("dev/P1").st))`);
+    assert.equal(st.cat, "finished");
+    const h = html(CMD_MODEL() + `const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, null, () => ""))`);
+    assertIn('class="mcard c-finished" data-mapnode="dev/P1"', h);
   });
 });

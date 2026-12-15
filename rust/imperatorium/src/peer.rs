@@ -126,28 +126,14 @@ pub fn owner(peer: SocketAddr, port: u16) -> Option<u32> {
     tcp_table()
         .into_iter()
         .find(|r| r.local.is_ipv4() == peer.is_ipv4() && r.local.port() == peer.port() && r.remote.port() == port)
+        // A closing connection's row may carry no owner (pid 0): unknown.
+        .filter(|r| r.pid != 0)
         .map(|r| r.pid)
 }
 
 #[cfg(not(windows))]
 pub fn owner(_peer: SocketAddr, _port: u16) -> Option<u32> {
     None
-}
-
-/// `pid` and its ancestors, nearest first (at most `depth`).
-pub fn lineage(pid: u32, depth: usize) -> Vec<u32> {
-    let table = crate::procs::process_table();
-    let parent: std::collections::HashMap<u32, u32> = table.iter().map(|p| (p.0, p.1)).collect();
-    let mut out = vec![pid];
-    let mut at = pid;
-    while let Some(&up) = parent.get(&at) {
-        if up == 0 || out.contains(&up) || out.len() > depth {
-            break;
-        }
-        out.push(up);
-        at = up;
-    }
-    out
 }
 
 #[cfg(all(test, windows))]
@@ -162,8 +148,5 @@ mod tests {
         let (_server_side, peer) = listener.accept().unwrap();
         assert_eq!(peer, client.local_addr().unwrap());
         assert_eq!(owner(peer, port), Some(std::process::id()));
-        let line = lineage(std::process::id(), 6);
-        assert_eq!(line[0], std::process::id());
-        assert!(line.len() >= 2, "this process has a parent: {line:?}");
     }
 }

@@ -9,7 +9,7 @@ use common::*;
 use serde_json::{json, Value};
 
 #[test]
-fn test_policy_calls_answer_as_python_did() {
+fn policy_calls_answer_as_the_goldens_say() {
     let places = Places::new(&[]);
     let calls: Vec<Value> = read_jsonl(&golden_dir("policy_tests").join("calls.jsonl"))
         .iter()

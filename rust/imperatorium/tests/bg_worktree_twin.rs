@@ -64,7 +64,7 @@ fn left(main: &Path) -> Value {
 }
 
 #[test]
-fn background_dispatch_answers_as_python_did() {
+fn background_dispatch_answers_as_the_goldens_say() {
     let tmp = TempDir::new("bgwt");
     let (main, feat) = bg_project(&tmp.path, "rs");
     // The project is found under <tmp>: the Python twin's default root was

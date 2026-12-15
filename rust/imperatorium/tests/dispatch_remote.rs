@@ -540,5 +540,6 @@ fn a_session_started_by_a_command_hangs_from_the_session_that_ran_it() {
     assert_eq!(n["parent"], json!(SID), "{n}");
     assert_eq!(n["parent_via"], "command");
     assert_eq!(n["parent_probable"], false, "matched by its id");
-    assert_eq!(rig.state_json()["launched"][&key]["parent"], json!(SID), "kept");
+    // Kept in the state file, which is written a moment after the answer.
+    eventually("the parent is kept", || rig.state_json()["launched"][&key]["parent"] == json!(SID));
 }

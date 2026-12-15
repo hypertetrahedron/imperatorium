@@ -1,44 +1,67 @@
-// 2026-12-14 (user request): every block of the chat has a copy button, and
-// so does each code block in it - no selecting and ctrl+C. It copies the
-// block's own text (a reply's Markdown, not the page drawn from it).
+// Copy buttons on every block and code block of the chat.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SCRIPT, CSS, ESC, RENDERER, between, find, evalJs, evalJson, j, cat, count, assertIn, assertNotIn, assertLess } from "./load.mjs";
+import {
+  SCRIPT, CSS, ESC, RENDERER, unescapeHtml, between, find, evalJs, evalJson, j, cat, count, assertIn,
+  assertNotIn, assertLess,
+} from "./load.mjs";
 
-const UNESCAPE = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 // What the browser's textContent of an element drawn as `html` would be.
-const textOf = (html) => html.replace(/<[^>]*>/g, "")
-  .replace(/&(?:#(\d+)|(\w+));/g, (m, dec, name) => dec ? String.fromCodePoint(+dec) : name in UNESCAPE ? UNESCAPE[name] : m);
+const textOf = (html) => unescapeHtml(html.replace(/<[^>]*>/g, ""));
 
 const COPY = between(SCRIPT, "// -- copying a block", "// One turn's blocks as the controls say.");
 
-// The real renderers, shapeBlocks and the copy code, with the text renderer
-// stubbed to a marker so each block can be told apart.
-const shaped = (turns, shape = {}, opened = []) => {
-  const a = find(SCRIPT, "function renderBlock(b)");
-  const body = between(SCRIPT, "const link =", "// -- end highlighting --") + "\n" +
-    SCRIPT.slice(a, find(SCRIPT, "function drawShape"));
-  return evalJson(cat(
-    "const renderText = t => '[' + t + ']';\n",
-    "const teammateParts = () => null;\n",
-    "const localStorage = {getItem: () => ", j(j(shape)), "};\n",
-    ESC, "\n", body,
-    "\nconst opened = new Set(", j(opened), ");",
-    "\nprocess.stdout.write(JSON.stringify(", j(turns), ".map((it, i) => shapeBlocks(it, i, opened))));"));
-};
+describe("CodeCopy", () => {
+  it("each code block gets its own button; other text does not", () => {
+    const html = evalJs(cat(ESC, "\n", COPY, "\nprocess.stdout.write(withCodeCopy(",
+      j('<div class="txt">x</div><pre class="code" data-lang="js">a</pre><div class="txt">y</div><pre class="code dif tdiff">-b</pre>'), "));"));
+    assert.equal(count(html, "data-cpc"), 2);
+    assertIn('<div class=cwrap><button type=button class=cpb data-cpc title="copy the code"', html);
+    assertIn('</svg></button><pre class="code" data-lang="js">a</pre></div><div class="txt">y</div>', html);
+    assertIn('<pre class="code dif tdiff">-b</pre></div>', html);
+  });
 
-const TURNS = [
-  { speaker: "you", blocks: [{ kind: "text", text: "do the **thing**" }] },
-  { speaker: "claude", blocks: [
-    { kind: "thinking", text: "hmm" },
-    { kind: "text", text: "on it" },
-    { kind: "tool", name: "Bash", summary: "ls -la", id: "t1" },
-    { kind: "result", text: "boom", is_error: true, id: "t1" },
-    { kind: "tool", name: "Read", summary: "src/x.rs", id: "t2" },
-    { kind: "result", text: "fn", id: "t2", truncated: true }] },
-];
+  it("the code's text in the page is the code as written, guides and highlighting included", () => {
+    // The button copies the <pre>'s textContent: it must be the source.
+    const src = "fn main() {\n    let x = \"<a & b>\";\n\tif x { y(); }\n}";
+    const html = evalJs(cat(RENDERER, "\nprocess.stdout.write(renderText(", j("```rust\n" + src + "\n```"), "));"));
+    const pre = html.slice(html.indexOf("<pre"), html.indexOf("</pre>") + 6);
+    assertIn("tk-", pre);
+    assert.equal(textOf(pre), src);
+  });
+
+  it("a block that opens with code keeps the two buttons apart", () => {
+    assertIn(".blk>.cpb+.cwrap>.cpb{right:30px}", CSS);
+  });
+});
 
 describe("CopyButtons", () => {
+  // The real renderers, shapeBlocks and the copy code, with the text renderer
+  // stubbed to a marker so each block can be told apart.
+  const shaped = (turns, shape = {}, opened = []) => {
+    const a = find(SCRIPT, "function renderBlock(b)");
+    const body = between(SCRIPT, "const link =", "// -- end highlighting --") + "\n" +
+      SCRIPT.slice(a, find(SCRIPT, "function drawShape"));
+    return evalJson(cat(
+      "const renderText = t => '[' + t + ']';\n",
+      "const teammateParts = () => null;\n",
+      "const localStorage = {getItem: () => ", j(j(shape)), "};\n",
+      ESC, "\n", body,
+      "\nconst opened = new Set(", j(opened), ");",
+      "\nprocess.stdout.write(JSON.stringify(", j(turns), ".map((it, i) => shapeBlocks(it, i, opened))));"));
+  };
+
+  const TURNS = [
+    { speaker: "you", blocks: [{ kind: "text", text: "do the **thing**" }] },
+    { speaker: "claude", blocks: [
+      { kind: "thinking", text: "hmm" },
+      { kind: "text", text: "on it" },
+      { kind: "tool", name: "Bash", summary: "ls -la", id: "t1" },
+      { kind: "result", text: "boom", is_error: true, id: "t1" },
+      { kind: "tool", name: "Read", summary: "src/x.rs", id: "t2" },
+      { kind: "result", text: "fn", id: "t2", truncated: true }] },
+  ];
+
   it("every block shown has one, naming its place and what it copies", () => {
     const [you, claude] = shaped(TURNS);
     assert.equal(count(you, "class=cpb"), 1);
@@ -91,30 +114,6 @@ describe("CopyButtons", () => {
       " copySource({cpp: '3'}, items, pend), copySource({cpb: '5.0'}, items, pend), copySource({cpp: '9'}, items, pend),",
       " copySource({}, items, pend)]));"));
     assert.deepEqual(got, ["b", "a", "on its way", null, null, null]);
-  });
-});
-
-describe("CodeCopy", () => {
-  it("each code block gets its own button; other text does not", () => {
-    const html = evalJs(cat(ESC, "\n", COPY, "\nprocess.stdout.write(withCodeCopy(",
-      j('<div class="txt">x</div><pre class="code" data-lang="js">a</pre><div class="txt">y</div><pre class="code dif tdiff">-b</pre>'), "));"));
-    assert.equal(count(html, "data-cpc"), 2);
-    assertIn('<div class=cwrap><button type=button class=cpb data-cpc title="copy the code"', html);
-    assertIn('</svg></button><pre class="code" data-lang="js">a</pre></div><div class="txt">y</div>', html);
-    assertIn('<pre class="code dif tdiff">-b</pre></div>', html);
-  });
-
-  it("the code's text in the page is the code as written, guides and highlighting included", () => {
-    // The button copies the <pre>'s textContent: it must be the source.
-    const src = "fn main() {\n    let x = \"<a & b>\";\n\tif x { y(); }\n}";
-    const html = evalJs(cat(RENDERER, "\nprocess.stdout.write(renderText(", j("```rust\n" + src + "\n```"), "));"));
-    const pre = html.slice(html.indexOf("<pre"), html.indexOf("</pre>") + 6);
-    assertIn("tk-", pre);
-    assert.equal(textOf(pre), src);
-  });
-
-  it("a block that opens with code keeps the two buttons apart", () => {
-    assertIn(".blk>.cpb+.cwrap>.cpb{right:30px}", CSS);
   });
 });
 

@@ -2,19 +2,13 @@
 //! imperatorium/web/tests/*.test.mjs, run by `node --test`. This runs them
 //! under `cargo test`, so one command covers the window too.
 //!
-//! No node on PATH: the test says so and passes (set
-//! IMPERATORIUM_REQUIRE_NODE=1 to make that a failure, as CI does).
+//! No node on PATH: the test says so and passes, or fails with
+//! IMPERATORIUM_REQUIRE_TOOLS set, as CI does (common::skip_without).
 
-use std::path::{Path, PathBuf};
+mod common;
+use common::{repo, skip_without};
+use std::path::PathBuf;
 use std::process::Command;
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("checkout")
-        .to_path_buf()
-}
 
 #[test]
 fn window_javascript_tests_pass_under_node() {
@@ -35,10 +29,7 @@ fn window_javascript_tests_pass_under_node() {
     {
         Ok(out) => out,
         Err(e) => {
-            if std::env::var_os("IMPERATORIUM_REQUIRE_NODE").is_some() {
-                panic!("node is required (IMPERATORIUM_REQUIRE_NODE) but not runnable: {e}");
-            }
-            eprintln!("skipped: node is not on PATH ({e}); the window's JavaScript tests did not run");
+            skip_without("node", &format!("the window's JavaScript tests ({e})"));
             return;
         }
     };

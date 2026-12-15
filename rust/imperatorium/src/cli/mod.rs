@@ -668,7 +668,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("Setup", "uninstall", "[--yes] [--dry-run] [--purge]", "Remove hooks, mod and service (config and state are kept; --purge removes them too)"),
     ("Setup", "check", "", "Check prerequisites and what is installed; changes nothing"),
     ("Setup", "update", "[--check] [--channel stable|preview] [--version V] [--from URL] [--rollback]", "Self-update from the project's releases (signed manifest, SHA-256 checked); --version installs that release, up or down; --rollback goes back to the binary the last update replaced"),
-    ("Setup", "test", "[FILTER ...]", "Run `cargo test` in a checkout (needs one: the folder holding rust/)"),
+    ("Setup", "test", "[FILTER ...]", "Build the test stand-ins and run `cargo test` in a checkout (needs one: the folder holding rust/)"),
     ("Setup", "release-package", "--version V --out DIR [--channel stable|preview] [--notes FILE] [--scripts DIR] [--sign-key-env NAME]", "Lay out a release folder: assets by target, SHA256SUMS, manifest.json"),
     ("Setup", "release-keygen", "", "A new release signing key pair, as JSON (secret for the release workflow, public for signing.rs)"),
     ("Other machines", "remote", "add|remove|check [HOST] [--label L] [--no-tunnel] [--purge] ...", "Onboard, remove or check a machine reached over SSH"),

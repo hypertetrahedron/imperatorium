@@ -2,6 +2,7 @@
 //! against the real dispatcher: the account's usage answer comes from a
 //! local stand-in whose weekly window climbs with nothing running here, and
 //! the window's meters (GET /api/usage) name it. Nothing real is asked.
+//! (That a flat week names nothing is unseen.rs's unit test.)
 //! The account poll needs feature `tls` (account_spend::enabled); a build
 //! without it (Linux CI, remote hosts) never asks.
 #![cfg(feature = "tls")]
@@ -37,8 +38,8 @@ fn start(url: &str) -> Dispatcher {
     let d = Dispatcher::start(Options {
         env: vec![("IMPERATORIUM_ACCOUNT_SPEND".into(), "on".into()),
                   ("IMPERATORIUM_ACCOUNT_SPEND_URL".into(), url.into()),
-                  // A reading every 6 s, judged over 24 s at the least.
-                  ("IMPERATORIUM_TEST_TIME_SCALE".into(), "0.02".into())],
+                  // A reading every 1.5 s, judged over 6 s at the least.
+                  ("IMPERATORIUM_TEST_TIME_SCALE".into(), "0.005".into())],
         ..Options::new()
     });
     std::fs::create_dir_all(&d.claude).unwrap();
@@ -67,12 +68,3 @@ fn a_week_climbing_with_nothing_seen_here_is_named_in_the_meters() {
     assert!(text.contains("unseen_usage"), "{text}");
 }
 
-#[test]
-fn a_flat_week_names_nothing() {
-    let (url, asked) = usage_server(0.0);
-    let d = start(&url);
-    // Enough readings to judge (the span is 20 rig-minutes).
-    wait_until(Duration::from_secs(120), || (asked.load(Ordering::SeqCst) >= 7).then_some(()))
-        .expect("the account was asked");
-    assert!(unseen(&d).is_empty(), "{}", d.get("/api/usage").1);
-}

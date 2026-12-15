@@ -51,8 +51,22 @@ pub(super) fn cmd_test(a: &Args) -> Res<i32> {
         println!("tests need a checkout: run this from a clone of the repository (the folder holding rust/), or `cargo test` in it");
         return Ok(1);
     };
+    // The stand-ins the tests run (fakecli on PATH, the fakessh example),
+    // which `cargo test` does not build: a stale one fails them.
+    let mut build = std::process::Command::new(cargo_program());
+    build.args(["build", "--workspace", "--examples", "--quiet"]).current_dir(&ws);
+    crate::proc::no_window(&mut build);
+    match build.output() {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => {
+            println!("{}", String::from_utf8_lossy(&o.stderr).trim_end());
+            println!("failed: cargo build --workspace --examples, in {}", ws.display());
+            return Ok(1);
+        }
+        Err(e) => return fail(format!("could not run cargo: {e}")),
+    }
     let mut cmd = std::process::Command::new(cargo_program());
-    cmd.arg("test").current_dir(&ws);
+    cmd.args(["test", "--workspace"]).current_dir(&ws);
     if !a.pos.is_empty() {
         cmd.arg("--").args(&a.pos);
     }

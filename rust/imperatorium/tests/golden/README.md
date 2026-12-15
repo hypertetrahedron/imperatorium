@@ -265,7 +265,7 @@ python rust/conformance/{sessions,items,stats}_compare.py \
     --corpus %LOCALAPPDATA%\imperatorium\conformance-corpus --in-place --now 1794614400
 ```
 
-`corpus.rs` `local_corpus_reads_as_python_reads_it` runs when that folder
+`corpus.rs` `local_corpus_reads_as_the_goldens_say` runs when that folder
 (or `$IMPERATORIUM_CORPUS`) has `projects/` and `golden/`, and says it is
 skipped otherwise. One `sessions batch` process reads every session; with
 the debug binary that takes about a minute (`IMPERATORIUM_TEST_BIN` can

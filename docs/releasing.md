@@ -199,7 +199,9 @@ Delete `release/0.4` once 0.5.0 is out and 0.4 is no longer supported.
 
 ### Preview
 
-1. `main` is green.
+1. `main` is green, and the release tier passes here, where the local
+   corpus is (`cd rust && cargo nextest run -P release --run-ignored all`;
+   CI runs the same tier on the tag, without the corpus).
 2. `git tag -a v0.4.0-preview.3 -m "<what's new, user-facing, a few lines>"`
 3. `git push origin v0.4.0-preview.3`
 4. CI builds, packages, smoke-tests, publishes (§7). Update your own machine:
@@ -208,7 +210,8 @@ Delete `release/0.4` once 0.5.0 is out and 0.4 is no longer supported.
 
 ### Stable
 
-1. The candidate preview has soaked (§4).
+1. The candidate preview has soaked (§4), and the release tier passes here
+   (as for a preview).
 2. On a branch: Cargo version → `0.4.0`, `cargo update -p imperatorium`
    (lock file), move `CHANGELOG.md`'s *Unreleased* section under `0.4.0`.
    PR → `main`, squash-merge.

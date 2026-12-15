@@ -1,0 +1,67 @@
+# The test tiers (cargo-nextest; "Tests" in the README says when to run each).
+#
+#   cargo nextest run -P quick                       every commit, ~10 s
+#   cargo nextest run                                before a pull request
+#   cargo nextest run -P release --run-ignored all   before a release
+#
+# Each test runs in a process of its own, all binaries at once. Plain
+# `cargo test --workspace` runs what the default profile runs (everything
+# not #[ignore]d), one test binary after another; `-- --include-ignored`
+# adds the release tier's.
+#
+# A test belongs to the quick tier when it is cheap and says something
+# central. Unit tests are quick unless they run git, PowerShell or a timer
+# out (the modules listed below). The integration tests named are the
+# goldens of the pure checks, hooks and install, the core HTTP surface and
+# its gates, and the window's JavaScript. Every other test is the PR tier's;
+# #[ignore = "release tier: ..."] marks the release tier's own.
+
+[profile.default]
+fail-fast = false
+# Reported past 30 s; ended (a failure) past 3 minutes.
+slow-timeout = { period = "30s", terminate-after = 6 }
+
+[profile.default.junit]
+path = "junit.xml"
+
+# Each integration test starts dispatchers, hooks and stand-ins that talk
+# over loopback; 32 at once (one per core here) ran Windows out of
+# ephemeral ports ("lacked sufficient buffer space", os error 10055). The
+# unit tests are not held back.
+[test-groups]
+loopback = { max-threads = 12 }
+
+[[profile.default.overrides]]
+filter = 'kind(test)'
+test-group = 'loopback'
+
+[profile.quick]
+default-filter = '''
+    (kind(bin) & !(
+          test(/^changes::/)
+        | test(/^overview::/)
+        | test(/^spawn::tests::/)
+        | test(/^proc::subproc_cov::/)
+        | test(=procs::core_tests::annotate_marks_idle_rows_that_wait_on_a_shell)
+        | test(=inbox::core_tests::pipe_is_opened_write_only)
+        | test(=service_ctl::tests::stop_ends_the_helper_but_not_the_restart_asking_for_it)
+    ))
+    | binary(=pure_checks) | binary(=policy_tests) | binary(=differential)
+    | binary(=hooks_blackbox) | binary(=install_compare) | binary(=modlink_install)
+    | binary(=setup_cli) | binary(=impctl_cli)
+    | binary(=twin) | binary(=settings_twin)
+    | binary(=dispatch_hooks) | binary(=dispatch_http) | binary(=dispatch_public)
+    | binary(=settings_http) | binary(=settings_admin_http) | binary(=review_fixes)
+    | binary(=core_reviewed) | binary(=matrix_api) | binary(=modlink_dispatch)
+    | binary(=open_path) | binary(=web_js)
+'''
+# A quick test past 10 s is reported, and one past 20 s fails: it belongs
+# in the PR tier.
+slow-timeout = { period = "10s", terminate-after = 2 }
+
+[profile.release]
+# The local corpus alone takes a minute and a half.
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.release.junit]
+path = "junit.xml"

@@ -1,6 +1,7 @@
 //! Ports of test_dispatcher.py's HookIngest, IdleWhileRunning and
 //! FailedTurns: what the hooks record and what the session list then says
-//! (attention, credentials). Each test is named for its Python original.
+//! (attention, credentials). docs/archive/python-test-coverage.md maps
+//! the Python originals.
 #![cfg(windows)]
 mod common;
 use common::dispatch::*;

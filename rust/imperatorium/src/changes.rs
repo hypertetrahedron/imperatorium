@@ -934,6 +934,13 @@ mod tests {
         git(cwd, args, true).unwrap();
     }
 
+    /// Tests that need "no repository" use the temp folder; say so loudly
+    /// when it sits inside one, instead of quietly skipping what they check.
+    fn assert_temp_is_in_no_repo() {
+        assert_eq!(head_branch(&std::env::temp_dir()), Head::NoRepo,
+                   "the temp folder is inside a git repository; set TMP/TEMP to somewhere that is not");
+    }
+
     fn scratch(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("imp-head-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -1012,13 +1019,12 @@ mod tests {
         assert_eq!(git_failure("", "status"), "git status failed");
 
         // A `.git` git cannot use: a repository it would not work in, not none.
+        assert_temp_is_in_no_repo();
         let d = scratch("refused");
-        if head_branch(&std::env::temp_dir()) == Head::NoRepo {
-            assert_eq!(repo_state(&d.to_string_lossy()), Ok(false));
-            std::fs::create_dir_all(d.join(".git")).unwrap();
-            assert!(repo_state(&d.to_string_lossy()).is_err());
-            assert!(!is_repo(&d.to_string_lossy()));
-        }
+        assert_eq!(repo_state(&d.to_string_lossy()), Ok(false));
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        assert!(repo_state(&d.to_string_lossy()).is_err());
+        assert!(!is_repo(&d.to_string_lossy()));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1044,12 +1050,10 @@ mod tests {
 
     #[test]
     fn a_folder_in_no_repository_needs_no_git() {
+        assert_temp_is_in_no_repo();
         let d = scratch("none");
-        // Under the temp folder, which is in no repository here.
-        if head_branch(&std::env::temp_dir()) == Head::NoRepo {
-            assert_eq!(head_branch(&d), Head::NoRepo);
-            assert!(current_branch(&d.to_string_lossy()).is_err());
-        }
+        assert_eq!(head_branch(&d), Head::NoRepo);
+        assert!(current_branch(&d.to_string_lossy()).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1443,6 +1447,8 @@ mod features_tests {
 
     /// A folder that is not a repository.
     fn plain_dir(label: &str) -> PathBuf {
+        assert_eq!(head_branch(&std::env::temp_dir()), Head::NoRepo,
+                   "the temp folder is inside a git repository; set TMP/TEMP to somewhere that is not");
         let d = std::env::temp_dir().join(format!("imp-feat-plain-{label}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d

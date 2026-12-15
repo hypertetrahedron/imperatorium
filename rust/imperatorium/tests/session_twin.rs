@@ -114,7 +114,7 @@ fn did_launch(want: &Value) -> bool {
 }
 
 #[test]
-fn session_twin_answers_as_python_did() {
+fn session_twin_answers_as_the_goldens_say() {
     let began = Instant::now();
     let steps = read_jsonl(&golden_dir("session_twin").join("steps.jsonl"));
     // <tmp>: the dispatcher's home is <tmp>\rs-home, so the catalogue's

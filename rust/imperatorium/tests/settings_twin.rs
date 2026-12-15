@@ -13,7 +13,7 @@ use serde_json::Value;
 use twins_a::*;
 
 #[test]
-fn settings_saves_answer_and_write_as_python_did() {
+fn settings_saves_answer_and_write_as_the_goldens_say() {
     let ntfy = Ntfy::start();
     let (d, home) = start_notify(&ntfy, "twin-rs", None);
     let places = Places::new(&[("tmp", &d.root.path)]);

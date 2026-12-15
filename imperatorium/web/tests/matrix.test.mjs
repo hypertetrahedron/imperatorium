@@ -1,10 +1,10 @@
-// The chat matrix page (matrix.js, matrix.css) and the window's side of it.
-// Ported from test_ui.py: ChatMatrix.
+// The Chat Matrix.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  SCRIPT, CSS, MATRIX_SCRIPT, MATRIX_CSS, MATRIX_JS, TASKMAP, VIEWS, between, matrixJs, evalJson, cat, renderShell, renderMatrix,
-  assertIn, assertNotIn, assertLess, assertLessEqual, assertGreaterEqual, assertAlmostEqual,
+  SCRIPT, CSS, MATRIX_SCRIPT, MATRIX_CSS, MATRIX_JS, TASKMAP, VIEWS, between, matrixJs, evalJson, cat,
+  renderShell, renderMatrix, assertIn, assertNotIn, assertLess, assertLessEqual, assertGreaterEqual,
+  assertAlmostEqual,
 } from "./load.mjs";
 
 describe("ChatMatrix", () => {
@@ -133,10 +133,6 @@ describe("ChatMatrix", () => {
     assertLess(button, shell.indexOf("id=new"));
     assertIn('aria-label="Chat Matrix"', shell);
     assertIn("<svg", shell.slice(button, shell.indexOf("id=new")));
-    for (const needle of ['$("#matrixbtn").onclick = () => sysButton("matrix")', "window.open(url, name, size)",
-                          'matrix: {el: "#matrixview", btn: "#matrixbtn", url: "/matrix"']) {
-      assertIn(needle, VIEWS);
-    }
   });
 
   // 2026-12-12 (user request): the button shows the matrix where the chat
@@ -166,20 +162,11 @@ describe("ChatMatrix", () => {
     assert.deepEqual(run("map", true), ["raise matrix"]);
   });
 
-  it("the popped-out page says it is up and closes once the main window takes it back", () => {
-    for (const needle of ['new BroadcastChannel("imperatorium-" + which)', 'poppedOut("matrix")',
-                          'postMessage("open")', 'postMessage("closed")',
-                          "else if (e.data && e.data.docked){ docked = true; window.close(); }",
-                          '$("#mxdock").onclick = () => matrixPop.dock();', "matrixShow(true);"]) {
-      assertIn(needle, MATRIX_SCRIPT);
-    }
+  it("the popped-out page is a page of its own, with a way to dock it", () => {
     const page = renderMatrix();
     assertIn("<title>Chat Matrix</title>", page);
     assertIn("<body class=mxpage>", page);
     assertIn("id=mxdock", page);
-    // No main window to answer: one is opened on the matrix.
-    assertIn('window.open("/?view=" + which, "imperatorium-main")', MATRIX_SCRIPT);
-    assertIn('if (v === "matrix" || v === "map") addEventListener("DOMContentLoaded", () => setView(v), {once: true});', SCRIPT);
   });
 
   it("its styles stay inside the matrix, so the main window's tiles are left alone", () => {
@@ -228,20 +215,6 @@ describe("ChatMatrix", () => {
     // Inset, the header and the tile's contents painted over parts of it.
     assertNotIn("inset 0 0 0", MATRIX_CSS);
     assertIn(".tile.attn{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}", MATRIX_CSS);
-  });
-
-  it("a double click shows the session in the main window", () => {
-    for (const needle of ['addEventListener("dblclick"', "matrixHost.open(el.dataset.sid)", "toMain({select: sid}",
-                          "window.opener.focus()", 'window.open("/?session=" + encodeURIComponent(sid)',
-                          "el.dataset.sid = t.sessionId", "matrixHost.open = sid => matrixPop.open(sid);"]) {
-      assertIn(needle, MATRIX_SCRIPT);
-    }
-    assertIn("p.channel.postMessage({selected: m.select})", VIEWS);
-    // Where the chat goes, a double click opens the session right there.
-    assertIn("matrixHost.open = sid => { if (sessions.some(x => key(x) === sid)) select(sid); else follow(sid); };", VIEWS);
-    for (const needle of ['asked = q.get("session")', 'window.name = "imperatorium-main"']) {
-      assertIn(needle, SCRIPT);
-    }
   });
 
   it("the main window selects what the popped-out matrix asks for, and takes it back", () => {

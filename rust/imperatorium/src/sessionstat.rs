@@ -914,84 +914,10 @@ pub fn summarise_file(sid: &str, now: f64) -> Option<Value> {
     Some(fold.summary(now))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn e(v: Value) -> Map<String, Value> {
-        v.as_object().unwrap().clone()
-    }
-
-    #[test]
-    fn a_background_command_runs_until_its_notification() {
-        let mut f = Fold::new();
-        f.feed(&[
-            e(json!({"type": "assistant", "timestamp": "2026-11-12T10:00:00Z", "message": {"id": "m1",
-                "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make  test"}}]}})),
-            e(json!({"type": "user", "toolUseResult": {"backgroundTaskId": "b1"},
-                "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}})),
-        ]);
-        let s = f.summary(0.0);
-        assert_eq!(s["shells"][0]["id"], "b1");
-        assert_eq!(s["shells"][0]["label"], "make test");
-        f.feed(&[e(json!({"type": "user", "message": {"content":
-            "<task-notification><task-id>b1</task-id><status>completed</status></task-notification>"}}))]);
-        assert_eq!(f.summary(0.0)["shells"], json!([]));
-    }
-
-    #[test]
-    fn a_teammate_runs_until_idle_and_again_when_messaged() {
-        let mut f = Fold::new();
-        let mate = |at: &str, body: &str| {
-            e(json!({"type": "user", "timestamp": at, "message": {"content": format!(
-                "Another Claude session sent a message:\n<teammate-message teammate_id=\"waiter-1\" \
-                 color=\"blue\">\n{body}\n</teammate-message>\n\nThis came from another Claude session.")}}))
-        };
-        f.feed(&[
-            e(json!({"type": "assistant", "timestamp": "2026-11-15T01:58:38Z", "message": {"id": "m1",
-                "content": [{"type": "tool_use", "id": "a1", "name": "Agent",
-                             "input": {"description": "Wait 30s then OK", "name": "waiter-1"}}]}})),
-            e(json!({"type": "user", "timestamp": "2026-11-15T01:58:38Z",
-                "toolUseResult": {"status": "teammate_spawned", "agentId": "waiter-1-abc",
-                                  "name": "waiter-1", "resolvedModel": "claude-haiku-5-5"},
-                "message": {"content": [{"type": "tool_result", "tool_use_id": "a1"}]}})),
-        ]);
-        let s = f.summary(0.0);
-        assert_eq!(s["agents"][0]["id"], "waiter-1-abc");
-        assert_eq!(s["agents"][0]["teammate"], "waiter-1");
-        assert_eq!(s["finished"], json!([]));
-        f.feed(&[mate("2026-11-15T01:58:46Z", r#"{"type":"idle_notification","result":"OK"}"#)]);
-        let s = f.summary(0.0);
-        assert_eq!(s["agents"], json!([]));
-        assert_eq!(s["idle_agents"][0]["id"], "waiter-1-abc");
-        f.feed(&[e(json!({"type": "assistant", "timestamp": "2026-11-15T02:02:50Z", "message": {"id": "m2",
-            "content": [{"type": "tool_use", "id": "s1", "name": "SendMessage",
-                         "input": {"to": "waiter-1", "message": "again"}}]}}))]);
-        let s = f.summary(0.0);
-        assert_eq!(s["agents"].as_array().map(Vec::len), Some(1));
-        assert_eq!(s["idle_agents"], json!([]));
-    }
-
-    #[test]
-    fn usage_is_counted_once_per_message() {
-        let mut f = Fold::new();
-        let u = json!({"type": "assistant", "timestamp": "2026-11-12T10:00:00Z", "message": {"id": "m",
-            "model": "claude-opus-5-5", "usage": {"input_tokens": 3, "cache_read_input_tokens": 7,
-            "cache_creation": {"ephemeral_1h_input_tokens": 1}}}});
-        f.feed(&[e(u.clone()), e(u)]);
-        let s = f.summary(0.0);
-        assert_eq!(s["tokens"]["input"], 3);
-        assert_eq!(s["context_tokens"], 10);
-        assert_eq!(s["cache"]["ttl"], 3600.0);
-        assert_eq!(s["cache"]["hit"], 0.7);
-    }
-}
-
-/// test_sessionstat.py, ported: the same transcript entries and the same
-/// expected numbers (the incremental `Reader` over a real folder is
+/// Transcript entries and the numbers they must fold to (the incremental `Reader` over a real folder is
 /// tests/sessionstat_reader.rs, through the dispatcher).
 #[cfg(test)]
-mod py_ported {
+mod tests {
     use super::*;
 
     const AT0: f64 = 1791972000.0; // 2026-10-14T10:00:00Z
@@ -1076,6 +1002,16 @@ mod py_ported {
         assert_eq!((shells[0]["id"].as_str(), shells[0]["label"].as_str()), (Some("b1"), Some("build it")));
         e.push(note("b1", "completed", 100, false));
         assert_eq!(run_(&e)["shells"], json!([]));
+    }
+
+    #[test]
+    fn a_background_commands_label_has_its_whitespace_collapsed() {
+        // No description given: the label is the command, runs of spaces squeezed.
+        let e = vec![
+            call("t1", "Bash", json!({"command": "make  test"}), 0, "m1"),
+            result("t1", 1, json!({"backgroundTaskId": "b1"})),
+        ];
+        assert_eq!(run_(&e)["shells"][0]["label"], "make test");
     }
 
     #[test]
