@@ -187,6 +187,7 @@ impl Shared {
         // What Stop all stopped is shown as stopped: the transcript does not
         // record a stop the mod made (stopall.rs).
         let stopped = self.stopped_tasks_of(row.get("key").and_then(Value::as_str).unwrap_or(session));
+        let os = self.os_scheduled_for(row.get("key").and_then(Value::as_str).unwrap_or(session), now);
         let with_helpers = |mut tasks: Vec<Value>| {
             for t in tasks.iter_mut() {
                 if t["id"].as_str().is_some_and(|i| stopped.iter().any(|s| s == i)) && !truthy(t.get("done")) {
@@ -196,6 +197,8 @@ impl Shared {
                 }
             }
             tasks.extend(helpers.iter().cloned());
+            // Jobs it left to the machine's scheduler, which outlive it (later.rs).
+            tasks.extend(os.iter().map(crate::scheduled::as_task));
             tasks
         };
         let alive =

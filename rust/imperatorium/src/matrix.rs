@@ -66,7 +66,7 @@ pub fn focus(items: &[Value], live: bool) -> Map<String, Value> {
                 open.retain(|s| {
                     kind_of(s) != "tool" || !ids.contains(s.get("id").unwrap_or(&Value::Null))
                 });
-            } else if speaker == Some("you") {
+            } else if matches!(speaker, Some("you") | Some("peer")) {
                 turn += 1;
                 open.clear();
             }

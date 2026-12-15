@@ -49,6 +49,9 @@ The `helpers` section and its five fields (2026-12-04, Helpers: `enabled`,
 `budget_usd`, `max_budget_usd`, `daily_usd`, `max_running`, the dollar ones of
 the new `optnum` type), after `providers` and after `worktrees.confirm` in
 every settings answer.
+The `streamdeck.enabled` field (2026-12-14, the Stream Deck switch beside
+Settings: Imperatorium lets the deck go while it is off), before
+`streamdeck.keys` in every settings answer, value `true`.
 `inbox_twin/steps.jsonl` (2026-11-21): a session's record gains
 `last_stop_at` (when its last Stop hook came, for a "finishes" watch)
 after `last_event_at`; masked as a clock in both twins.

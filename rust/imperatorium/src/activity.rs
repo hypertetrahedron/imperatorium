@@ -85,6 +85,10 @@ pub fn doing(items: &[Value]) -> String {
                 Some("text") if speaker == Some("you") => {
                     return format!("asked: {}", first_line(b.get("text")))
                 }
+                // Another session's request or reply (conversation PEER).
+                Some("text") if speaker == Some("peer") => {
+                    return format!("from another session: {}", first_line(b.get("text")))
+                }
                 _ => {}
             }
         }

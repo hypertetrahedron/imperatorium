@@ -42,7 +42,8 @@ describe("GroupToolCalls", () => {
     " : k === 'imperatorium.shape' ? ", j(j(shape)), " : null};\n",
     "let html = '';\n",
     "const $ = () => ({classList: {toggle() {}}, set innerHTML(v) { html = v; }});\n",
-    ESC, "\n", body(), "\n",
+    // Copy buttons are tested in copy-2026-12-14.test.mjs; here a block is its drawing.
+    ESC, "\n", body(), "\nblockWrap = (it, b, k, html) => html;\n",
     code || cat("process.stdout.write(JSON.stringify(shapeBlocks(", j(TURN), ", 1, new Set(", j(opened || []), "))));")));
 
   it("off by default: no groups, and the View menu offers it unticked under the tool rows", () => {
@@ -105,6 +106,7 @@ describe("SentPromptShown", () => {
     "let selected = 's1', logFollow = false, draws = 0;\n",
     "let logItems = [{speaker: 'you', blocks: [text('hello')]}, {speaker: 'claude', blocks: []}];\n",
     "const drawLog = () => { draws++; };\n",
+    "const copyButton = (a, w) => '<cp ' + a + '>', withCodeCopy = h => '{' + h + '}';\n",
     body(), "\n", code));
 
   it("shows at once as sending, then as sent and waiting for Claude", () => {
@@ -113,7 +115,7 @@ describe("SentPromptShown", () => {
       "const a = pendingHtml(p);",
       "settleSend('s1', p, {ok: true}, 'sent');",
       "process.stdout.write(JSON.stringify([a, pendingHtml(p), draws, logFollow, p.base]));"));
-    assertIn('<div class="turn you-turn pend sending" data-pend="1"><div class="who you">you<span class="pnote">sending…</span></div>[fix it]</div>', got[0]);
+    assertIn('<div class="turn you-turn pend sending" data-pend="1"><div class="who you">you<span class="pnote">sending…</span></div><div class=blk><cp data-cpp="1">{[fix it]}</div></div>', got[0]);
     assertIn('<span class="pnote">sent - waiting for Claude to respond</span>', got[1]);
     assertIn('data-unpend="1"', got[1]);
     assert.equal(got[2], 2);

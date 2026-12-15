@@ -230,6 +230,24 @@ pub fn with_compacted(entries: &[Map<String, Value>], mut chain: Vec<usize>) -> 
     chain
 }
 
+/// One entry cut to KEEP. A scheduled job's run also keeps what the
+/// terminal said about it (conversation.rs NOTE_SCHEDULED); other system
+/// entries' content is not shown, so not kept.
+fn kept_of(e: &Map<String, Value>) -> Map<String, Value> {
+    let mut kept: Map<String, Value> = KEEP
+        .iter()
+        .filter_map(|k| e.get(*k).map(|v| ((*k).to_string(), v.clone())))
+        .collect();
+    if e.get("subtype").and_then(Value::as_str) == Some("scheduled_task_fire") {
+        for k in ["content", "prompt", "taskId", "cron"] {
+            if let Some(Value::String(c)) = e.get(k) {
+                kept.insert(k.into(), json!(crate::pyish::take(c, 2000)));
+            }
+        }
+    }
+    kept
+}
+
 /// The conversation chain of a transcript's entries, each cut to KEEP: what
 /// `chain_json` serves for a session, and taskout for a subagent.
 pub fn chain_values(entries: &[Map<String, Value>]) -> Vec<Value> {
@@ -238,11 +256,7 @@ pub fn chain_values(entries: &[Map<String, Value>]) -> Vec<Value> {
         .into_iter()
         .map(|i| {
             let e = &entries[i];
-            let kept: Map<String, Value> = KEEP
-                .iter()
-                .filter_map(|k| e.get(*k).map(|v| ((*k).to_string(), v.clone())))
-                .collect();
-            Value::Object(kept)
+            Value::Object(kept_of(e))
         })
         .collect()
 }
@@ -260,11 +274,7 @@ pub fn chain_json(session_id: &str) -> Result<Value, String> {
         .into_iter()
         .map(|i| {
             let e = &entries[i];
-            let kept: Map<String, Value> = KEEP
-                .iter()
-                .filter_map(|k| e.get(*k).map(|v| ((*k).to_string(), v.clone())))
-                .collect();
-            Value::Object(kept)
+            Value::Object(kept_of(e))
         })
         .collect();
     Ok(Value::Array(out))

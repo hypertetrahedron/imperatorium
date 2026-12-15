@@ -38,6 +38,11 @@ impl Shared {
                 if let Some(Value::Array(started)) = payload.get("started") {
                     self.launches.lk().note(&qualified(sid), host, started, Self::now());
                 }
+                // Work its command left to the machine's scheduler (scheduled.rs).
+                if let Some(Value::Array(jobs)) = payload.get("os_scheduled") {
+                    self.store.note_os_jobs(&qualified(sid), host, jobs, payload.get("tool_use_id"), Self::now());
+                    self.os_jobs_checked.lk().take();
+                }
                 self.live.ingest(&qualified(sid), payload, Self::now());
                 return json!({"ok": true});
             }

@@ -269,7 +269,7 @@ describe("Shape", () => {
       "const renderText = t => '[' + t + ']';\n",
       "const teammateParts = () => null;\n",
       "const localStorage = {getItem: () => ", j(j(shape)), "};\n",
-      ESC, "\n", body,
+      ESC, "\n", body, "\nblockWrap = (it, b, k, html) => html;",
       "\nconst opened = new Set(", j(opened), ");",
       "\nprocess.stdout.write(JSON.stringify(", j(TURNS), ".map((it, i) => shapeBlocks(it, i, opened))));"));
   };
@@ -328,7 +328,7 @@ describe("DisplayTimes", () => {
     "const localStorage = {getItem: k => k === 'imperatorium.times' ? ", j(times ? "1" : "0"), " : '{}'};\n",
     "let html = '';\n",
     "const $ = () => ({classList: {toggle() {}}, set innerHTML(v) { html = v; }});\n",
-    ESC, "\n", body(), "\n", code));
+    ESC, "\n", body(), "\nblockWrap = (it, b, k, html) => html;\n", code));
 
   it("off by default: no stamps, and the menu offers it unticked", () => {
     const got = run(false, cat(

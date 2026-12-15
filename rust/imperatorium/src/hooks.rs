@@ -79,7 +79,7 @@ pub fn trim_tool_payload(payload: &Map<String, Value>) -> Map<String, Value> {
     // How the session runs (live.rs `note_mode`): the window shows it, and
     // a restart passes it on. `net`: the hosts the call names (network.rs),
     // read from the whole call before it was trimmed.
-    for k in ["permission_mode", "effort", "net", "started"] {
+    for k in ["permission_mode", "effort", "net", "started", "os_scheduled"] {
         if let Some(v) = payload.get(k) {
             keep.insert(k.into(), v.clone());
         }
@@ -134,8 +134,13 @@ pub fn hook_main() -> i32 {
             let empty = Map::new();
             let input = payload.get("tool_input").and_then(Value::as_object).unwrap_or(&empty);
             let started = crate::launches::from_call(tool, input, payload.get("tool_response"));
+            // Work it left to the machine's scheduler (scheduled.rs).
+            let jobs = crate::scheduled::os_jobs(tool, input);
             if !started.is_empty() {
                 payload.insert("started".into(), Value::Array(started));
+            }
+            if !jobs.is_empty() {
+                payload.insert("os_scheduled".into(), Value::Array(jobs));
             }
         }
         payload = trim_tool_payload(&payload);

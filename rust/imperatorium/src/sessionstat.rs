@@ -107,6 +107,17 @@ fn label(input: Option<&Value>) -> String {
     String::new()
 }
 
+/// A text field of a tool call's input, cut to SCHEDULED_PROMPT_CHARS ("" when
+/// it has none): what a scheduled turn will be asked.
+fn input_text(input: &Value, key: &str) -> String {
+    input
+        .get(key)
+        .and_then(Value::as_str)
+        .map(|s| take(s, SCHEDULED_PROMPT_CHARS))
+        .unwrap_or_default()
+}
+const SCHEDULED_PROMPT_CHARS: usize = 2000;
+
 /// A teammate's message to its lead: (its name, the body).
 fn teammate_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -616,6 +627,10 @@ impl Fold {
                         ("started", at_v),
                         ("fires_at", json!(w)),
                         ("expires", json!(w)),
+                        // What it will run, and the call that set it
+                        // (2026-12-14, Scheduled: what runs later and why).
+                        ("prompt", json!(input_text(&input, "prompt"))),
+                        ("tool_id", json!(call)),
                     ]),
                 );
             }
@@ -635,6 +650,9 @@ impl Fold {
                     ("fires_at", fires.clone()),
                     ("recurring", json!(recurring)),
                     ("expires", if recurring { Value::Null } else { fires }),
+                    ("cron", json!(input_text(&input, "cron"))),
+                    ("prompt", json!(input_text(&input, "prompt"))),
+                    ("tool_id", json!(call)),
                 ]),
             );
         }

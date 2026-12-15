@@ -161,4 +161,14 @@ fn a_pre_tool_hook_names_the_hosts_its_call_reaches() {
                               "tool_response": {"stdout": out, "stderr": "", "interrupted": false}}));
     assert_eq!(started["started"], json!([{"mode": "bg", "host": "devhost", "id": "b27d9c75", "name": "probe"}]), "{started}");
     assert!(started.get("tool_response").is_none(), "the output itself is not sent");
+    // Work it left to the machine's scheduler (scheduled.rs, 2026-12-14),
+    // read from the whole command, with the call's id kept.
+    let task = send(json!({"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": "", "tool_name": "PowerShell", "tool_use_id": "t5",
+                           "tool_input": {"command": format!("# {}\nschtasks /Create /TN \"Nightly Build\" /TR \"C:\\tools\\build.cmd\" /SC DAILY /ST 02:30 /F", "x".repeat(400))}}));
+    assert_eq!(task["os_scheduled"], json!([{"scheduler": "schtasks", "op": "create", "name": "Nightly Build",
+                                            "when": "/sc DAILY /st 02:30", "command": "C:\\tools\\build.cmd"}]), "{task}");
+    assert_eq!(task["tool_use_id"], "t5");
+    let none = send(json!({"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": "", "tool_name": "Bash", "tool_use_id": "t6",
+                           "tool_input": {"command": "schtasks /query /fo list"}}));
+    assert!(none.get("os_scheduled").is_none(), "a query makes nothing: {none}");
 }

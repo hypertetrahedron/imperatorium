@@ -488,6 +488,74 @@ impl Store {
         })
     }
 
+    /// Jobs a session's commands left to the machine's own scheduler
+    /// (scheduled.rs `os_jobs`, from the PostToolUse hook): {session key:
+    /// [job]}. Kept apart from `sessions`, as `launched` is, so a job
+    /// outlives its session and a restart. A job deleted the same way leaves
+    /// every session's list on that machine.
+    pub fn note_os_jobs(&self, key: &str, host: Option<&str>, jobs: &[Value], tool_id: Option<&Value>, now: f64) {
+        if key.is_empty() || jobs.is_empty() {
+            return;
+        }
+        self.with(|data| {
+            let t = Self::table(data, "os_scheduled");
+            for j in jobs.iter().filter_map(Value::as_object) {
+                if j.get("op").and_then(Value::as_str) == Some("delete") {
+                    for list in t.values_mut().filter_map(Value::as_array_mut) {
+                        list.retain(|x| !crate::scheduled::os_deletes(j, host, x));
+                    }
+                    continue;
+                }
+                let mut rec = j.clone();
+                let id = crate::scheduled::os_id(j);
+                rec.insert("id".into(), json!(id));
+                rec.insert("created".into(), json!(now));
+                rec.insert("host".into(), json!(host));
+                rec.insert("tool_id".into(), tool_id.cloned().unwrap_or(Value::Null));
+                if !t.get(key).is_some_and(Value::is_array) {
+                    t.insert(key.into(), json!([]));
+                }
+                let list = t.get_mut(key).and_then(Value::as_array_mut).unwrap();
+                list.retain(|x| x["id"] != json!(id));
+                list.push(Value::Object(rec));
+                let over = list.len().saturating_sub(crate::scheduled::OS_KEPT);
+                list.drain(..over);
+            }
+            t.retain(|_, v| v.as_array().is_some_and(|a| !a.is_empty()));
+            ((), true)
+        })
+    }
+
+    /// What the machine said of a job (its next run, its state), or that it
+    /// is gone (`next` None and `gone`): then it leaves the list.
+    /// Only Windows tasks are checked (server/later.rs).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn set_os_job(&self, key: &str, id: &str, next: Option<f64>, state: &str, gone: bool, now: f64) {
+        self.with(|data| {
+            let t = Self::table(data, "os_scheduled");
+            let Some(list) = t.get_mut(key).and_then(Value::as_array_mut) else { return ((), false) };
+            let before = list.len();
+            if gone {
+                list.retain(|x| x["id"] != json!(id));
+                let changed = list.len() != before;
+                t.retain(|_, v| v.as_array().is_some_and(|a| !a.is_empty()));
+                return ((), changed);
+            }
+            let Some(rec) = list.iter_mut().find(|x| x["id"] == json!(id)).and_then(Value::as_object_mut) else {
+                return ((), false);
+            };
+            rec.insert("next_run".into(), next.map(|n| json!(n)).unwrap_or(Value::Null));
+            rec.insert("state".into(), json!(state));
+            rec.insert("checked_at".into(), json!(now));
+            ((), true)
+        })
+    }
+
+    /// Every job kept: {session key: [job]}.
+    pub fn os_jobs(&self) -> Map<String, Value> {
+        self.data.lk().get("os_scheduled").and_then(Value::as_object).cloned().unwrap_or_default()
+    }
+
     /// Every recorded start by a command: {child: {parent, probable, at}}.
     pub fn launched(&self) -> Map<String, Value> {
         self.data.lk().get("launched").and_then(Value::as_object).cloned().unwrap_or_default()

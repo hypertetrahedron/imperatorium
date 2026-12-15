@@ -32,10 +32,12 @@ use crate::{
 mod admin;
 mod alerts;
 mod conv;
+mod deck;
 mod dispatch;
 mod fleet;
 mod helpers;
 mod hook;
+mod later;
 mod network;
 mod prefs;
 mod providers;
@@ -136,6 +138,10 @@ pub struct Shared {
     config_live: std::sync::RwLock<Arc<Value>>,
     /// Processes a saved setting waits on (Control._restart_needed).
     restart_needed: Mutex<std::collections::BTreeSet<String>>,
+    /// The Stream Deck surface's last poll (deck.rs).
+    deck_beat: Mutex<Option<deck::DeckBeat>>,
+    /// When Windows was last asked about the tasks sessions left (later.rs).
+    os_jobs_checked: Mutex<Option<f64>>,
     settings_lock: Mutex<()>,
     /// Settings > Remote machines: the add under way or last finished.
     add_job: Mutex<remote_setup::AddJob>,
@@ -294,6 +300,8 @@ impl Shared {
             history: history::Index::new(),
             config_live: std::sync::RwLock::new(Arc::new(load_config(home))),
             restart_needed: Default::default(),
+            deck_beat: Default::default(),
+            os_jobs_checked: Default::default(),
             settings_lock: Default::default(),
             add_job: Default::default(),
             jobs: Default::default(),

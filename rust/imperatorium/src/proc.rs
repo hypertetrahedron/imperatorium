@@ -9,6 +9,12 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Held by a test that sets or reads the process-wide error mode, and by one
+/// that starts a hidden child (which sets it): they run in parallel threads
+/// of one process, and a read-modify-write between them loses bits.
+#[cfg(test)]
+pub static ERROR_MODE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Keep `cmd` from opening a console window (a no-op off Windows).
 pub fn no_window(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
@@ -550,6 +556,7 @@ mod subproc_cov {
     }
     #[test]
     fn what_a_job_runs_shows_no_error_dialogs() {
+        let _held = ERROR_MODE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         // A refused late child dies starting up; with the default error mode
         // Windows puts an "Application Error" box on the desktop for it.
         // Children inherit the mode, so the child here reports its own.

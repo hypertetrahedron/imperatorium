@@ -185,7 +185,7 @@ async function slashHere(s, how, what, name){
 }
 
 async function copyLastReply(s){
-  const it = [...logItems].reverse().find(x => x.speaker !== "you" && !x.note &&
+  const it = [...logItems].reverse().find(x => x.speaker === "claude" && !x.note &&
     (x.blocks || []).some(b => b.kind === "text"));
   const text = it ? it.blocks.filter(b => b.kind === "text").map(b => b.text).join("\n\n") : "";
   if (!text) return say("no reply to copy yet", key(s));

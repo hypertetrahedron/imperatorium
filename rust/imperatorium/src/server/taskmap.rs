@@ -41,6 +41,9 @@ impl Shared {
                     "session": sid, "parent": parent, "cwd": r.get("cwd"), "model": model,
                     "parent_via": by_command.map(|_| "command"), "parent_probable": by_command.map(|l| l["probable"] == true),
                     "cost": sum.get("cost_usd"), "started_at": started,
+                    // What it set to run later (scheduled.rs), drawn as
+                    // pills at the end of its row.
+                    "scheduled": r.get("work").and_then(|w| w.get("scheduled")).cloned().unwrap_or(json!([])),
                 })
             })
             .collect()

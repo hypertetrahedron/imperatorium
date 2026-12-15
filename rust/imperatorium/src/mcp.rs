@@ -274,7 +274,11 @@ fn arg<'a>(a: &'a Map<String, Value>, k: &str) -> &'a str {
 pub fn conversation_text(v: &Value) -> String {
     let mut out = String::new();
     for item in v["items"].as_array().into_iter().flatten() {
-        let who = item["speaker"].as_str().unwrap_or("?");
+        // A delivered turn says who it came from (conversation PEER).
+        let who = match item["speaker"].as_str() {
+            Some("peer") => item["from"].as_str().unwrap_or("another session"),
+            other => other.unwrap_or("?"),
+        };
         for b in item["blocks"].as_array().into_iter().flatten() {
             let line = match b["kind"].as_str() {
                 Some("text") => format!("[{who}] {}", crate::pyish::take(b["text"].as_str().unwrap_or(""), 1500)),

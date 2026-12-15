@@ -79,6 +79,7 @@ mod server;
 mod service;
 mod service_ctl;
 mod sessions;
+mod scheduled;
 mod sessionstat;
 mod signing;
 mod statever;

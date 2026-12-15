@@ -165,12 +165,24 @@ draws more), and the last few sessions you viewed are kept in the page, so
 switching back to one paints at once; the dispatcher parses a transcript
 again only when it has changed. Claude Code's own messages - a background task
 finishing, a slash command's output, a subagent's report - are captioned as
-such rather than as you. A strip between the chat and the prompt box sets
+such rather than as you. What another session, a Helper or Imperatorium sent into
+the session - a request from another session, the reply to one this session
+sent, a Helper's answer, another session's own message - is never drawn as
+you either: it has a violet band and is named by who sent it ("reply from
+Helper h-7fd359 to request q_54d87ff1 (completed)"), without the delivery
+frames Claude Code and Imperatorium put round it (2026-12-14). In a Helper's
+own conversation, its prompts are named as from the session that started it. A strip between the chat and the prompt box sets
 how each kind of text shows - prompts, replies, thinking, tool calls, tool
 results and Claude Code's own messages - as **Full**, **Compact** (one line,
 click to open) or **Hidden**, remembered in that browser; at its right, ▲/▼
 (alt+Up/Down) jump between your prompts. **Show Current Prompt** pins the
 prompt the session is working on above the chat.
+
+Every block of the chat has a copy button at its top right, shown on hover
+(2026-12-14), and each code block in a reply has one of its own. It copies
+the block's own text, not the page: a reply's Markdown as written, a tool
+call's command or argument (an Edit's change after it), a result as the
+window holds it (its tooltip says when that was cut short).
 
 While the session is waiting on something, a drawer under the chat has a
 tab for each running shell, Monitor and subagent. A shell's or Monitor's
@@ -607,6 +619,7 @@ machine set on forging it.
 | POST | `/api/remote/remove` | `{host, purge}`: `remote remove HOST -y --no-restart [--purge]` as a job, for a host in `config.json` (Settings window only) |
 | GET | `/api/job?kind=` | a Settings job's progress (`voice-fetch`, `remote-remove`): its lines, running, exit `code` |
 | GET | `/api/service` | the service's parts (dispatcher, Stream Deck, hotkey): unit, state, installed; `can_control` (the live dispatcher the service runs) |
+| GET | `/api/streamdeck` | the Stream Deck switch (`enabled`) and whether a deck process runs (`running`, asked within 30 s) and holds a deck (`connected`, `device`, `keys`); `beat=1&connected=&device=&keys=` is the process's own poll (the window switches it through `/api/settings`, `streamdeck.enabled`) |
 | POST | `/api/service` | `{op, part}`: `imperatorium start\|stop\|restart PART` (`all` too; never `start dispatcher`), detached (Settings window only; the live dispatcher only) |
 | GET | `/api/voice/status` | dictation's worker and the models the saved settings want, there or not; `devices=1` also asks the worker what it runs on |
 | POST | `/api/voice/fetch` | `{cpu}`: `imperatorium voice fetch [--cpu]` as a job (Settings window only) |
@@ -1572,6 +1585,52 @@ key per session, and keeps a grey key while nothing runs there. Every other
 open session fills the remaining keys, blocked first. When keys run short,
 the grey keys give way first. Remote sessions stay off the deck: a press has
 no window here to raise.
+
+**Switching it off (2026-12-14).** The deck button beside Settings in the
+main window (shown while a Stream Deck process runs, or while it is
+switched off) turns Imperatorium's control of the deck off and on; so does
+Settings > Stream Deck > *Drive the Stream Deck* (`streamdeck.enabled` in
+`config.json`, on unless set off). It applies at once and survives a
+restart. Off, the process blanks the keys, shows the deck's own logo and lets
+go of the device, so Elgato's software can have it; it keeps asking the
+dispatcher and takes the deck back when switched on. While off, the
+dispatcher also refuses presses that name the deck. The button is dimmed while
+the switch is on but no deck is plugged in; the process waits for one rather
+than exiting.
+
+## Scheduled: what a session set to run later
+
+An agent can set work for later - a wakeup, a cron job, a task in the
+machine's own scheduler - and then act hours or days after your last prompt.
+**Scheduled** lists it (2026-12-14):
+
+- **On the open session's tile**, a folded *Scheduled · N* line below
+  Watches, soonest first: what set it, when it runs next ("14:07 · in 3 h"),
+  whether it repeats. A row opens the whole prompt, the details and **Show
+  where it was set**, which scrolls the chat to the call that made it.
+- **On the Map**, a pill at the end of the session's row for each, after its
+  hosts, picked as a host is (Map Bar: *Scheduled*). A session with only a
+  scheduled job still gets a row.
+- **In the chat**, each run of a job is a *scheduled job ran* note with its
+  time, its cron and job id, and the prompt it sent. Claude Code records
+  that prompt as meta and the chat would not show it otherwise.
+
+What is covered:
+
+| Set by | Runs | Ends | Shown with |
+|---|---|---|---|
+| `ScheduleWakeup` (`/loop`) | at most an hour ahead | with the session | its run time, from the transcript |
+| `CronCreate` | once, or repeating; a repeating job may run up to half its period late (at most 30 minutes) | with the session; a repeating job after 30 days | its next run: Claude Code's figure first, then the next cron match with the same offset |
+| a Bash or PowerShell command: `schtasks`, `Register-ScheduledTask`, `at`, `crontab`, `systemd-run --on-*`, `systemctl enable/start *.timer`, `launchctl load/bootstrap` | as the machine's scheduler says | when deleted (a delete made the same way removes it here) | Windows tasks on this machine: their next run and state, asked of Windows each minute (a task Windows no longer has leaves the list). The rest: as the command said, marked *not checked with the machine* |
+
+**Not covered: cloud scheduled tasks** (`/schedule`, the RemoteTrigger
+tool, "routines" on claude.ai). They run in Anthropic's cloud, not in a
+session on this machine, and Imperatorium does not list them: it does not
+read them from transcripts or ask claude.ai for them (2026-12-14, a
+deliberate decision). Look for them on claude.ai. Also not covered: a job made
+some other way than one of the commands above (a script that writes a cron
+file, a scheduler's GUI), and a background shell that sleeps before it acts
+(it is listed under Tasks, as a shell, with no time).
 
 ## Layout
 

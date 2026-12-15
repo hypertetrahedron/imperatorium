@@ -46,7 +46,8 @@ function convMarkdown(items, meta){
   };
   let last = "";
   for (const it of items){
-    const who = it.note ? "note" : it.speaker === "you" ? "You" : SPEAKER[it.speaker] || it.speaker || it.role || "";
+    const who = it.note ? "note" : it.speaker === "you" ? "You" : it.speaker === "peer" ? (it.from || SPEAKER.peer)
+      : SPEAKER[it.speaker] || it.speaker || it.role || "";
     // In the order they came: a reply's text and its tool calls interleave.
     const parts = [];
     for (const b of it.blocks || []){

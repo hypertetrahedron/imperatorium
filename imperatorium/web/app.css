@@ -46,7 +46,7 @@
   --hl-function:#2863ab; --hl-variable:#93206e; --hl-added:#00736f; --hl-removed:#af2843;
   --hl-path:#2863ab; --hl-command:#7a3fb0; --hl-ref:#7a5a00; --hl-quantity:#8a4f00;
   --hl-tool:#2863ab; --hl-error:#af2843; --hl-success:#00736f; --hl-warning:#9f4500;
-  --hl-question:#2863ab; --hl-guide:#c4cad3; --hl-prompt:#9a6700;
+  --hl-question:#2863ab; --hl-guide:#c4cad3; --hl-prompt:#9a6700; --peer:#7b3fb3;
 }
 @media (prefers-color-scheme: dark){
   :root{ --bg:#0f1318; --panel:#1a1e25; --side:#14191e; --ink:#e4e8ed;
@@ -59,7 +59,7 @@
          --hl-function:#79b6f4; --hl-variable:#f08cc8; --hl-added:#6fcabf; --hl-removed:#f2808b;
          --hl-path:#79b6f4; --hl-command:#c79bff; --hl-ref:#e3c46a; --hl-quantity:#e3c46a;
          --hl-tool:#79b6f4; --hl-error:#f2808b; --hl-success:#6fcabf; --hl-warning:#f7ab5d;
-         --hl-question:#79b6f4; --hl-guide:#353c45; --hl-prompt:#e8b84f}
+         --hl-question:#79b6f4; --hl-guide:#353c45; --hl-prompt:#e8b84f; --peer:#c7a2f2}
 }
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -222,22 +222,25 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 /* Only the selected tile is open: a click opens it (no longer the pointer
    passing over), and its pin, close and task list are there. */
 .s:not(.on) :is(.m,.stl,.x,.tk){display:none}
-.s:not(.on) .wt{display:none}
+.s:not(.on) .wt,.s:not(.on) .sc{display:none}
 .s.on .why{display:none}
 /* What the session has going, folded at the foot of the open tile. */
 .s .tk{margin-top:5px;border-top:1px solid var(--line);padding-top:3px}
 /* The artifacts it watches, folded under the tasks; only while there are some. */
 .s .wt:empty{display:none}
-.s .wt{padding-top:1px}
+.s .sc:empty{display:none}
+.s .wt,.s .sc{padding-top:1px}
+.s .tkh .nx{margin-left:auto;font-size:12px;color:var(--muted);font-weight:400}
+#log .blk.flash{outline:2px solid var(--busy);outline-offset:3px;border-radius:4px}
 .s .tkh{display:flex;align-items:center;gap:6px;width:100%;background:transparent;border:0;
   padding:2px 0;color:var(--muted);font-size:12px;cursor:pointer;text-align:left}
 .s .tkh:hover{color:var(--ink)}
 .s .tkh .ar{display:inline-block;width:.8em;transition:transform .12s}
 .s .tk.open .tkh .ar{transform:rotate(90deg)}
-.s .wt.open .tkh .ar{transform:rotate(90deg)}
+.s .wt.open .tkh .ar,.s .sc.open .tkh .ar{transform:rotate(90deg)}
 .s .tkl{display:none;flex-direction:column;gap:1px;margin:2px 0 1px}
 .s .tk.open .tkl:not(:empty){display:flex}
-.s .wt.open .tkl:not(:empty){display:flex}
+.s .wt.open .tkl:not(:empty),.s .sc.open .tkl:not(:empty){display:flex}
 .s .tki{display:flex;align-items:center;gap:6px;font-size:12px;padding:2px 6px;border-radius:4px;
   color:var(--ink);cursor:pointer;min-width:0}
 .s .tki:hover{background:var(--sel)}
@@ -413,6 +416,9 @@ button.tiny.icon{padding:2px 4px;line-height:0}
 button.tiny.icon svg{fill:none;stroke:currentColor;stroke-width:1.3}
 button.tiny.icon.on{color:var(--busy);border-color:var(--busy)}
 button.tiny.icon.on svg{fill:var(--sel)}
+#deckbtn .slash{display:none}
+#deckbtn.off .slash{display:inline}
+#deckbtn.dim{opacity:.6}
 /* Something on the Map needs you. */
 button.tiny.icon.attn{color:var(--warn);border-color:var(--warn)}
 /* Prose is held to a readable line (~110 characters); code, tables and tool
@@ -422,11 +428,33 @@ button.tiny.icon.attn{color:var(--warn);border-color:var(--warn)}
 .turn{margin:0 0 15px;--prose:900px}
 .turn .txt,.turn .md,.turn .h,.turn blockquote,.turn .think,.turn hr{max-width:var(--prose)}
 .turn pre.code,.turn .res{width:fit-content;max-width:100%;min-width:min(100%,var(--prose))}
+/* Each block's copy button, and each code block's (2026-12-14): at the top
+   right of the prose column, or of a wider block, shown on hover or focus
+   (always where nothing hovers). A code block's sits inside it, left of the
+   block's when the code comes first. */
+#log .blk,#log .cwrap{position:relative;width:fit-content;max-width:100%;min-width:min(100%,var(--prose,900px))}
+#log .cwrap>pre.code{min-width:100%}
+.cpb{position:absolute;top:0;right:0;z-index:1;display:flex;align-items:center;justify-content:center;
+  width:22px;height:20px;padding:0;border:1px solid var(--line);border-radius:4px;background:var(--panel);
+  color:var(--muted);cursor:pointer;opacity:0;user-select:none;transition:opacity .12s}
+.cpb svg{fill:none;stroke:currentColor;stroke-width:1.3}
+.cwrap>.cpb{top:10px;right:4px}
+.blk>.cpb+.cwrap>.cpb{right:30px}
+.blk:hover>.cpb,.cwrap:hover>.cpb,.cpb:focus-visible,.cpb.done{opacity:1}
+.cpb:hover{color:var(--ink);border-color:var(--muted)}
+.cpb.done{color:var(--ok);border-color:var(--ok)}
+@media (hover:none){.cpb{opacity:.7}}
 .who{font-size:12px;text-transform:uppercase;letter-spacing:.06em;
   color:var(--muted);margin-bottom:3px}
 .who.you{color:var(--ink);font-weight:600}
 .who .via{color:var(--muted);font-weight:400;font-size:12px}
 .who.claude{color:var(--busy);font-weight:600}
+/* A turn another session, a Helper or Imperatorium sent in (2026-12-14):
+   never the person's, so never drawn as theirs - always marked, whatever
+   the highlight settings. */
+.turn.peer-turn{background:color-mix(in srgb,var(--peer) 9%,transparent);box-shadow:inset 3px 0 var(--peer);
+  padding:6px 12px 7px 13px;border-radius:4px}
+.who.peer{color:var(--peer);font-weight:600;text-transform:none;letter-spacing:0}
 .txt{white-space:pre-wrap;word-wrap:break-word}
 .tbl{overflow-x:auto;margin:7px 0}
 .tbl table{border-collapse:collapse;font-size:13px}

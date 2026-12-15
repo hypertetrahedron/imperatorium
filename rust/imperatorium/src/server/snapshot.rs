@@ -635,6 +635,7 @@ impl Shared {
         if let Some(p) = stat.get("forked_from").filter(|p| p.is_string()) {
             out.insert("forked_from".into(), p.clone());
         }
+        let mut soonest = None;
         if alive {
             for name in ["agents", "shells", "monitors", "wakeups"] {
                 let n = stat
@@ -644,16 +645,23 @@ impl Shared {
                     .unwrap_or(0);
                 out.insert(name.into(), json!(n));
             }
-            let soonest = stat
-                .get("wakeups")
-                .and_then(Value::as_array)
-                .map(|w| {
-                    w.iter()
-                        .filter_map(|x| x.get("fires_at").and_then(Value::as_f64))
-                        .filter(|f| *f != 0.0)
-                        .fold(None, |m: Option<f64>, f| Some(m.map_or(f, |m| m.min(f))))
-                })
-                .unwrap_or(None);
+            // What it set to run later, soonest first (scheduled.rs: a
+            // recurring job's next run), short: the Map draws each.
+            let scheduled = crate::scheduled::from_stat(&stat, crate::timing::now());
+            soonest = scheduled.first().and_then(|x| x.get("fires_at").and_then(Value::as_f64));
+            if !scheduled.is_empty() {
+                out.insert("scheduled".into(), Value::Array(scheduled.iter().map(crate::scheduled::brief).collect()));
+            }
+        }
+        // Jobs it left to the machine's scheduler outlive it (later.rs).
+        let os = self.os_scheduled_for(&crate::fleet::key_of(row), crate::timing::now());
+        if !os.is_empty() {
+            let mut all: Vec<Value> = out.get("scheduled").and_then(Value::as_array).cloned().unwrap_or_default();
+            all.extend(os.iter().map(crate::scheduled::brief));
+            crate::scheduled::sort(&mut all);
+            out.insert("scheduled".into(), Value::Array(all));
+        }
+        if alive {
             out.insert(
                 "wakes_at".into(),
                 soonest.map(|f| json!(f)).unwrap_or(Value::Null),

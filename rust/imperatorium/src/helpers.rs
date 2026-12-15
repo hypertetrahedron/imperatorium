@@ -541,7 +541,7 @@ fn text_blocks(item: &Value) -> String {
 /// Where each turn starts: a prompt from the person or one delivered to
 /// the session (a peer's, a Helper's answer).
 fn turn_starts(items: &[Value]) -> Vec<usize> {
-    items.iter().enumerate().filter(|(_, i)| i["speaker"] == "you").map(|(n, _)| n).collect()
+    items.iter().enumerate().filter(|(_, i)| crate::conversation::starts_turn(i)).map(|(n, _)| n).collect()
 }
 
 /// The parent's last finished reply: everything Claude wrote in the turn
@@ -556,7 +556,7 @@ pub fn last_reply(items: &[Value], mid_turn: bool) -> Option<String> {
     };
     let text: Vec<String> = items[from + 1..to]
         .iter()
-        .filter(|i| i["speaker"] != "you")
+        .filter(|i| !crate::conversation::starts_turn(i))
         .map(text_blocks)
         .filter(|t| !t.trim().is_empty())
         .collect();
