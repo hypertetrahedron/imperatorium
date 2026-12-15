@@ -557,7 +557,9 @@ private corpus). Turn on the quick tier before each commit with
 
 Without nextest, `cargo test --workspace` runs the PR tier's tests, one test
 binary after another (several minutes), and `-- --include-ignored` the
-release tier's; `imperatorium test` runs `cargo test` in a checkout. Also:
+release tier's; `imperatorium test` runs `cargo test` in a checkout. CI runs
+the tiers that way: under nextest on the Windows runner every PowerShell a
+test starts took ~20 s. Also:
 
 ```
 node --test imperatorium/web/tests/*.test.mjs     # the window alone; needs node
