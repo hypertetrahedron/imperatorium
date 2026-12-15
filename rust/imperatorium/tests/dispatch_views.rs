@@ -58,18 +58,24 @@ fn an_unknown_session_looks_in_a_fresh_snapshot() {
 
 #[test]
 fn an_old_snapshot_is_rebuilt() {
-    // Fifteen seconds is how old a snapshot may be for the chat's lookups.
+    // Fifteen seconds is how old a snapshot may be for the chat's lookups;
+    // at this rig's scale it is held at four, twice the two an action's
+    // lookup allows, so the two can be told apart.
     let rig = Rig::with_agents();
     rig.agents(one_session_agents(&rig));
+    let start = std::time::Instant::now();
     rig.rows();
     let calls = rig.agent_calls();
-    let start = std::time::Instant::now();
-    assert!(wait_until(Duration::from_secs(40), || {
+    // Older than an action's two seconds, younger than a view's four: kept.
+    std::thread::sleep(Duration::from_millis(2500));
+    rig.get(&format!("/api/conversation?session={SID}"));
+    assert_eq!(rig.agent_calls(), calls, "the chat's lookup took an action's age");
+    assert!(wait_until(Duration::from_secs(20), || {
         rig.get(&format!("/api/conversation?session={SID}"));
         (rig.agent_calls() > calls).then_some(())
     })
     .is_some());
-    assert!(start.elapsed() >= Duration::from_secs(14), "rebuilt after {:?}", start.elapsed());
+    assert!(start.elapsed() >= Duration::from_secs(4), "rebuilt after {:?}", start.elapsed());
 }
 
 // ------------------------------------------------------------- Dictation

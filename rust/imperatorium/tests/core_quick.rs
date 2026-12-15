@@ -1,7 +1,7 @@
 //! Ports of test_quick.py's Live and ComboOf: the page is given the
 //! configured quick phrases, the Settings window the shortcut list, and the
 //! page's own `comboOf` writes a key press the way the setting stores it.
-//! (Saving a change and seeing it at once is settings_twin.rs, python-out/twins-a.)
+//! (Saving a change and seeing it at once is settings_twin.rs.)
 #![cfg(windows)]
 mod common;
 use common::*;
@@ -57,7 +57,7 @@ fn node() -> Option<std::path::PathBuf> {
 #[test]
 fn combo_of_matches_what_the_setting_stores() {
     let Some(node) = node() else {
-        eprintln!("node is not installed: skipped");
+        skip_without("node", "combo_of");
         return;
     };
     let shared = std::fs::read_to_string(repo().join("imperatorium").join("web").join("shared.js")).unwrap();

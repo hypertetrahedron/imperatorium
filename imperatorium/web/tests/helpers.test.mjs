@@ -1,28 +1,17 @@
-// Helpers in the window (2026-12-04, docs/research-multi-model.md): a
-// Helper's own session sits under the session that started it, marked as a
-// Helper; the session's Helpers are rows of its tile's task list, counted
-// as running, saying when one waits for you, with Stop.
+// Helpers: their tiles, task rows, answers in the chat, Stop All and the Relay Plan Card.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SCRIPT, between, evalJson, cat } from "./load.mjs";
-
-const j = JSON.stringify;
-const ORDER = between(SCRIPT, "function forkOrder(", "\nfunction drawSessions");
-const runOrder = expr => evalJson(cat(
-  "const key = s => s.key;\nconst nameOf = s => s.name || s.key;\nconst esc = x => String(x);\n",
-  "const tile = (s, short, d) => '';\nconst stateOf = s => ['d-idle', 'x'];\nconst isUnread = s => false;\n",
-  "const asking = () => false;\nconst prefs = {};\n",
-  ORDER, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
-
-const TASKS = between(SCRIPT, "const TASK_MARK = ", "\n// Pure: the rows under the tile's Tasks header") +
-  "\n" + between(SCRIPT, "function taskActions(t){", "\nfunction drawTaskView");
-const runTasks = expr => evalJson(cat(
-  "const esc = x => String(x);\nconst age = t => 'a while';\nconst RUNNING = {busy: 1};\n",
-  "let taskView = null, tvArm = '';\n",
-  "const localStorage = {getItem: () => null, setItem: () => {}};\nconst drawTileTasks = () => {};\nconst current = () => null;\n",
-  TASKS, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+import { SCRIPT, between, evalJson, cat, j } from "./load.mjs";
 
 describe("Helper tiles", () => {
+  const ORDER = between(SCRIPT, "function forkOrder(", "\nfunction drawSessions");
+
+  const runOrder = expr => evalJson(cat(
+    "const key = s => s.key;\nconst nameOf = s => s.name || s.key;\nconst esc = x => String(x);\n",
+    "const tile = (s, short, d) => '';\nconst stateOf = s => ['d-idle', 'x'];\nconst isUnread = s => false;\n",
+    "const asking = () => false;\nconst prefs = {};\n",
+    ORDER, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+
   it("a Helper's own session nests under the session that started it", () => {
     const list = [{key: "h1", name: "repo-fe", helper: {parent: "p1", label: "GPT-6.2 Sol (OpenRouter)", title: "review"}},
                   {key: "p1", name: "main"}, {key: "x", name: "other"}];
@@ -35,6 +24,15 @@ describe("Helper tiles", () => {
 });
 
 describe("Helper task rows", () => {
+  const TASKS = between(SCRIPT, "const TASK_MARK = ", "\n// Pure: the rows under the tile's Tasks header") +
+    "\n" + between(SCRIPT, "function taskActions(t){", "\nfunction drawTaskView");
+
+  const runTasks = expr => evalJson(cat(
+    "const esc = x => String(x);\nconst age = t => 'a while';\nconst RUNNING = {busy: 1};\n",
+    "let taskView = null, tvArm = '';\n",
+    "const localStorage = {getItem: () => null, setItem: () => {}};\nconst drawTileTasks = () => {};\nconst current = () => null;\n",
+    TASKS, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+
   const running = {id: "helper:h-1", kind: "helper", helper: "h-1", label: "GPT-6.2 Sol · review", started: 1};
   it("counts as running and is said as a Helper", () => {
     const l = runTasks(`taskList({status: "idle"}, [${j(running)}, ${j({...running, id: "helper:h-2", done: true, status: "completed"})}])`);
@@ -78,6 +76,17 @@ describe("A Helper's answer in the chat", () => {
   });
 });
 
+describe("Stop All", () => {
+  const SAID = between(SCRIPT, "function stopAllSaid(r){", "\nasync function stopAll(){");
+  const runSaid = expr => evalJson(cat(SAID, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+  it("says what it stopped and what it could not", () => {
+    assert.equal(runSaid(`stopAllSaid({ok: true, turn: "stopped", helpers: ["h-1"], relays: [], tasks: [{id: "b1", ok: true}, {id: "a2", label: "review", ok: false, error: "no mod"}]})`),
+      "stopped the turn, 1 Helper, 1 of 2 background tasks - not stopped: review (no mod)");
+    assert.equal(runSaid(`stopAllSaid({ok: true, turn: "", helpers: [], relays: [], tasks: []})`), "no turn running, no background tasks");
+    assert.equal(runSaid(`stopAllSaid({ok: false, error: "no such session"})`), "no such session");
+  });
+});
+
 describe("The Relay Plan Card", () => {
   const CARD = between(SCRIPT, "const mayBeRelay =", "\n// Asks, and starts it if wanted");
   const runCard = expr => evalJson(cat("const esc = x => String(x).replace(/</g, '&lt;');\nconst nameOf = s => s.name;\n", CARD,
@@ -115,16 +124,5 @@ describe("The Relay Plan Card", () => {
     const bad = runCard(`relayCard(${j({ok: false, error: "no model called \"gpt-9\"", relay: {...ok.relay, reviewers: ["gpt-9"]}})}, {name: "x"})`);
     assert.match(bad.body, /class=sbwarn>no model called/);
     assert.deepEqual(bad.buttons.map(b => b[0]), ["send", "cancel"], "nothing to start");
-  });
-});
-
-describe("Stop All", () => {
-  const SAID = between(SCRIPT, "function stopAllSaid(r){", "\nasync function stopAll(){");
-  const runSaid = expr => evalJson(cat(SAID, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
-  it("says what it stopped and what it could not", () => {
-    assert.equal(runSaid(`stopAllSaid({ok: true, turn: "stopped", helpers: ["h-1"], relays: [], tasks: [{id: "b1", ok: true}, {id: "a2", label: "review", ok: false, error: "no mod"}]})`),
-      "stopped the turn, 1 Helper, 1 of 2 background tasks - not stopped: review (no mod)");
-    assert.equal(runSaid(`stopAllSaid({ok: true, turn: "", helpers: [], relays: [], tasks: []})`), "no turn running, no background tasks");
-    assert.equal(runSaid(`stopAllSaid({ok: false, error: "no such session"})`), "no such session");
   });
 });

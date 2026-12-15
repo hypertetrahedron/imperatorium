@@ -1,0 +1,29 @@
+#!/bin/sh
+# The quick test tier before a commit (rust/.config/nextest.toml): about ten
+# seconds once built. Off until a checkout turns it on:
+#
+#   git config core.hooksPath .githooks     on
+#   git config --unset core.hooksPath       off
+#   git commit --no-verify                  skip it once
+#
+# It runs only when the commit touches what the binary or its tests are made
+# from, and it tests the working tree (what is staged and what is not).
+
+git diff --cached --quiet -- rust imperatorium mod '*.example.json' && exit 0
+
+top=$(git rev-parse --show-toplevel) || exit 1
+# Git's own variables (GIT_INDEX_FILE, GIT_DIR...) are this commit's: the
+# tests run git in scratch repositories, which must not use them.
+unset $(git rev-parse --local-env-vars)
+command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
+cd "$top/rust" || exit 1
+
+# The stand-ins the tests run (fakecli, the fakessh example): no test
+# command builds them.
+cargo build --workspace --examples --quiet || exit 1
+if cargo nextest --version >/dev/null 2>&1; then
+    exec cargo nextest run -P quick --workspace --status-level fail --final-status-level fail
+fi
+echo "pre-commit: cargo-nextest is not installed (cargo install cargo-nextest --locked);" >&2
+echo "pre-commit: running the unit tests alone" >&2
+exec cargo test --workspace --bins --quiet

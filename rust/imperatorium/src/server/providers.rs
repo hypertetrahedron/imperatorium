@@ -31,7 +31,10 @@ fn bg_failed(id: Option<&str>) -> bool {
 /// (failed, idle, working or blocked), waiting up to 10 s.
 fn bg_settled(id: Option<&str>) -> Option<Value> {
     let id = id.filter(|i| !i.is_empty())?;
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    // Ten seconds, shortened in tests (to no less than one: a stand-in
+    // `claude agents` that lists it is still read), never lengthened.
+    let wait = crate::timing::secs(10.0).clamp(1.0, 10.0);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs_f64(wait);
     while std::time::Instant::now() < until {
         let found = crate::registry::agents(std::time::Duration::from_secs(10))
             .into_iter()

@@ -88,7 +88,7 @@ impl Sandbox {
 fn remote_add_remove_check_against_a_sandbox_host() {
     let path = std::env::var_os("PATH").unwrap_or_default();
     if which_on("sh", &path).is_none() {
-        eprintln!("remote_cli: skipped (no sh on PATH)");
+        skip_without("sh", "remote_cli");
         return;
     }
     let began = Instant::now();

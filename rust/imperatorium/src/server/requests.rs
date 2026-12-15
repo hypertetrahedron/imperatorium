@@ -199,7 +199,8 @@ impl Shared {
     /// Code session or a Helper, for what only the person may do (Gate::
     /// Person): the connection's owning process and its ancestors include a
     /// claude process, a pid a session file names (dismissed sessions too,
-    /// and sessions run under node), or a running Helper's. Read from the
+    /// and sessions run under node), or a running Helper's; or one of their
+    /// environments names a claude process (CLAUDE_PID). Read from the
     /// operating system, never the dashboard's filtered rows. Err when the
     /// owner cannot be read on Windows: nothing then shows a person asks.
     pub(super) fn asked_by_an_agent(&self, p: &Map<String, Value>) -> Result<bool, String> {
@@ -218,18 +219,19 @@ impl Shared {
         if !table.iter().any(|t| t.0 == pid) {
             return Err("could not read which process is asking".into());
         }
-        let parent: std::collections::HashMap<u32, (u32, &str)> =
-            table.iter().map(|t| (t.0, (t.1, t.2.as_str()))).collect();
-        let mut line = vec![pid];
-        let mut at = pid;
-        while let Some(&(up, _)) = parent.get(&at) {
-            if up == 0 || line.contains(&up) || line.len() > 16 {
-                break;
-            }
-            line.push(up);
-            at = up;
+        // Every ancestor, also past a parent that has exited (network::ancestry):
+        // a session's command run through `sh -c` or Git Bash has one.
+        let ancestry = crate::network::ancestry(pid, &table);
+        if ancestry.named.is_some() {
+            return Ok(true);
         }
-        if line.iter().any(|p| parent.get(p).is_some_and(|(_, name)| *name == "claude")) {
+        // An environment that cannot be read might have named one.
+        if cfg!(windows) && ancestry.unread {
+            return Err("could not read which process is asking".into());
+        }
+        let line = ancestry.line;
+        let name: std::collections::HashMap<u32, &str> = table.iter().map(|t| (t.0, t.2.as_str())).collect();
+        if line.iter().any(|p| name.get(p) == Some(&"claude")) {
             return Ok(true);
         }
         let session_pids: Vec<u64> = crate::registry::session_files()
@@ -262,7 +264,7 @@ impl Shared {
             return self.x_tunnel_caller(&host, s(p, "caller_sid").unwrap_or(""), &pids);
         }
         let (pids, verified) = match crate::peer::current().and_then(|(addr, port)| crate::peer::owner(addr, port)) {
-            Some(pid) => (crate::peer::lineage(pid, 10), true),
+            Some(pid) => (crate::network::ancestry(pid, &crate::procs::process_table()).line, true),
             None => {
                 let num = |v: &Value| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).map(|n| n as u32);
                 (p.get("caller_pids").and_then(Value::as_array).into_iter().flatten().filter_map(num).collect(), false)

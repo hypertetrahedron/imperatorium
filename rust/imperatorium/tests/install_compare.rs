@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::process::Command;
 
 #[test]
-fn install_hooks_writes_what_install_py_wrote() {
+fn install_hooks_writes_what_the_goldens_say() {
     let cases = read_jsonl(&golden_dir("install_compare").join("cases.jsonl"));
     assert_eq!(cases.len(), 80);
     let tmp = TempDir::new("install");

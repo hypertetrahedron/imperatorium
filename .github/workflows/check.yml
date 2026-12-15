@@ -1,5 +1,7 @@
 # Tests on every push and pull request; release.yml calls this too, so a tag
-# cannot publish a build that fails them.
+# cannot publish a build that fails them. A push or pull request runs the PR
+# tier, a tag the release tier (rust/.config/nextest.toml); the quick tier is
+# for a commit, locally (.githooks/pre-commit).
 #
 # Windows is the platform the dispatcher runs on and the one the whole suite
 # is written for: it is the gate. Ubuntu runs the same steps; the tests that
@@ -93,11 +95,21 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then MSYS_NO_PATHCONV=1 tzutil /s "Eastern Standard Time"
           else sudo timedatectl set-timezone America/New_York; fi
 
-      # --no-fail-fast: one run shows every failing test binary, not the first.
-      - name: cargo test
+      # The tests run under cargo-nextest: each in a process of its own, every
+      # test binary at once. The tiers are its profiles (rust/.config/nextest.toml).
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: cargo-nextest
+
+      # The PR tier on a push or pull request; a tag's build (release.yml)
+      # runs the release tier, the #[ignore]d tests too. The profiles do not
+      # stop at the first failure.
+      - name: cargo nextest
         working-directory: rust
         env:
-          IMPERATORIUM_REQUIRE_NODE: "1"   # web_js.rs must run node, not skip
+          # A test that needs node or sh fails without it, not skips.
+          IMPERATORIUM_REQUIRE_TOOLS: "1"
+          TIER_ARGS: ${{ inputs.release && '-P release --run-ignored all' || '' }}
         run: |
           # gh words its "not logged in" error differently inside Actions (and
           # under CI); the worktree twin's golden has the wording everyone else
@@ -107,11 +119,19 @@ jobs:
           # PowerShell, ping and named pipes against 30 s deadlines ran out of
           # time with 4 at once (82 s there against 28 s on a desktop). Two
           # at a time keeps them honest.
-          if [ "$RUNNER_OS" = Windows ]; then export RUST_TEST_THREADS=2; fi
+          if [ "$RUNNER_OS" = Windows ]; then flags="--test-threads 2"; fi
           if [ "$RUNNER_OS" = Linux ]; then flags=--no-default-features; fi
-          cargo test --workspace --locked --no-fail-fast $flags
+          cargo nextest run --workspace --locked $TIER_ARGS $flags
 
-      # The window's JavaScript, directly (cargo test above also runs it, via
+      # Which tests ran, and how long each took.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: junit-${{ matrix.os }}
+          path: rust/target/nextest/*/junit.xml
+          if-no-files-found: ignore
+
+      # The window's JavaScript, directly (the tests above run it too, via
       # rust/imperatorium/tests/web_js.rs; this shows its output on its own).
       - name: node --test (window JavaScript)
         run: node --test imperatorium/web/tests/*.test.mjs

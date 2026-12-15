@@ -11,3 +11,6 @@ imperatorium/web/* text eol=lf
 # synthetic transcripts are the point; goldens are exact recorded bytes.
 rust/imperatorium/tests/fixtures/** -text
 rust/imperatorium/tests/golden/** -text
+
+# Git hooks run under sh.
+.githooks/* text eol=lf

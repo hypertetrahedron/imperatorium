@@ -255,7 +255,7 @@ fn mods(c: &Ctx) -> (Value, usize) {
 }
 
 #[test]
-fn prompts_deliver_park_and_beat_as_python_did() {
+fn prompts_deliver_park_and_beat_as_the_goldens_say() {
     let started = std::time::Instant::now();
     let dir = golden_dir("inbox_twin");
     let steps = read_jsonl(&dir.join("steps.jsonl"));

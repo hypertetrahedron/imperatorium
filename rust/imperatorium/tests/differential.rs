@@ -121,7 +121,7 @@ fn rank(v: &Value) -> u8 {
 }
 
 #[test]
-fn generated_corpus_decides_as_python_does() {
+fn generated_policy_cases_decide_as_the_goldens_say() {
     let dir = golden_dir("differential");
     let places = Places::new(&[]);
     let spec = places.put(&read_json(&dir.join("spec.json")));

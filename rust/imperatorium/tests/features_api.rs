@@ -389,10 +389,12 @@ fn features_resume_and_fork_launch_through_wt_and_claude() {
     let b = fx.post("/api/new", json!({"cwd": work}));
     assert_eq!((a["ok"].clone(), a["action"].clone()), (json!(true), json!("new")));
     assert_ne!(a["session_id"], b["session_id"]);
+    // Each tab is started and let go: their log lines may come in either order.
     let all = wt_args(&fx, 4);
-    let last = &all[all.len() - 1];
+    let b_id = b["session_id"].as_str().unwrap();
+    let last = all.iter().find(|a| a.last().map(String::as_str) == Some(b_id)).expect("b's tab");
     let n = last.len();
-    assert_eq!(last[n - 3..], ["claude", "--session-id", b["session_id"].as_str().unwrap()]);
+    assert_eq!(last[n - 3..], ["claude", "--session-id", b_id]);
     assert!(!last.contains(&"--resume".to_string()));
     let out = fx.post("/api/new", json!({"cwd": gone}));
     assert!(out["error"].as_str().unwrap().contains("gone"), "{out}");

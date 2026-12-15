@@ -57,7 +57,7 @@ fn get_masked(d: &Dispatcher, path: &str, want: &Value, retry: bool) -> (Value, 
 }
 
 #[test]
-fn twin_answers_as_python_did() {
+fn twin_answers_as_the_goldens_say() {
     // Home is the checkout, CLAUDE_CONFIG_DIR an empty folder (Dispatcher's).
     let d = Dispatcher::start(Options {
         home: Some(repo()),

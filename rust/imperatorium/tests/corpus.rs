@@ -374,7 +374,7 @@ fn compare(root: &Path, g: &Goldens, what: &str) {
 }
 
 #[test]
-fn synthetic_corpus_reads_as_python_reads_it() {
+fn synthetic_corpus_reads_as_the_goldens_say() {
     let tmp = TempDir::new("corpus");
     let root = tmp.join("corpus");
     copy_tree(&fixtures().join("corpus"), &root);
@@ -403,8 +403,12 @@ fn local_corpus() -> Option<PathBuf> {
     (dir.join("projects").is_dir() && dir.join("golden").is_dir()).then_some(dir)
 }
 
+/// The release tier: about a minute and a half over ~850 MB, and only on a
+/// machine that has the corpus (`cargo nextest run -P release --run-ignored
+/// all`, or `cargo test -- --include-ignored`).
 #[test]
-fn local_corpus_reads_as_python_reads_it() {
+#[ignore = "release tier: the local private corpus"]
+fn local_corpus_reads_as_the_goldens_say() {
     let Some(root) = local_corpus() else {
         eprintln!("local corpus: none here (IMPERATORIUM_CORPUS or %LOCALAPPDATA%\\imperatorium\\conformance-corpus); skipped");
         return;

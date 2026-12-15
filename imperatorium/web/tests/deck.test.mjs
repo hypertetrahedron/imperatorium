@@ -1,14 +1,13 @@
-// 2026-12-14 (user request): a button beside Settings switches whether
-// Imperatorium drives the Stream Deck. Off, the surface lets the deck go,
-// so Elgato's own software can have it.
+// The Stream Deck button.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { SCRIPT, CSS, between, evalJson, j, cat, assertIn, assertLess, renderShell } from "./load.mjs";
 
-const LOOK = between(SCRIPT, "function deckLook(d){", "\n}\n") + "\n}\n";
-const look = (d) => evalJson(cat(LOOK, "process.stdout.write(JSON.stringify(deckLook(", j(d), ")));"));
-
 describe("DeckButton", () => {
+  const LOOK = between(SCRIPT, "function deckLook(d){", "\n}\n") + "\n}\n";
+
+  const look = (d) => evalJson(cat(LOOK, "process.stdout.write(JSON.stringify(deckLook(", j(d), ")));"));
+
   it("hidden when no surface runs and the switch is on - nothing to switch", () => {
     assert.deepEqual(look({ ok: true, enabled: true, running: false }), { hidden: true });
     assert.deepEqual(look(null), { hidden: true });

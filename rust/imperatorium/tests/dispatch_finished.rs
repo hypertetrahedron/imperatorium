@@ -70,13 +70,11 @@ fn when_it_last_did_anything() {
 
 #[test]
 fn the_setting_is_read_safely() {
-    // Nothing, a negative number, a string, a boolean, null or a list all
-    // mean "never hide"; only a positive number hides.
-    for bad in [json!(-1), json!("24"), json!(true), json!(null), json!([24])] {
-        let rig = Rig::with_agents_config(json!({"list": {"hide_finished_hours": bad}}));
-        rig.agents(json!([job(&rig, "a", 30.0, json!({}))]));
-        assert_eq!(ids(&rig), vec!["a".to_string()], "{bad}");
-    }
+    // Nothing, or anything but a positive number, means "never hide"; every
+    // awkward value is snapshot.rs's unit test, one is enough here.
+    let rig = Rig::with_agents_config(json!({"list": {"hide_finished_hours": "24"}}));
+    rig.agents(json!([job(&rig, "a", 30.0, json!({}))]));
+    assert_eq!(ids(&rig), vec!["a".to_string()]);
     let rig = Rig::with_agents_config(json!({}));
     rig.agents(json!([job(&rig, "a", 30.0, json!({}))]));
     assert_eq!(ids(&rig), vec!["a".to_string()]);

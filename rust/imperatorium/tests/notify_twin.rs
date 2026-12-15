@@ -21,7 +21,7 @@ const SCALE: f64 = 0.1;
 const TOPIC: &str = "twin-rs";
 
 #[test]
-fn notifications_push_and_count_as_python_did() {
+fn notifications_push_and_count_as_the_goldens_say() {
     let ntfy = Ntfy::start();
     let (d, _home) = start_notify(&ntfy, TOPIC, Some(SCALE));
     let places = Places::new(&[("tmp", &d.root.path)]);

@@ -842,7 +842,8 @@ fn each_row_carries_its_hosts_numbers() {
 fn rows_stand_without_them() {
     let fx = Fx::new();
     fx.rules(json!([done(SESSIONS), fx.probe(),
-        {"match": "remote-channel", "code": 1, "stderr": "no such binary on this host\n"}]));
+        // At once, as a missing binary does (not after the 20 s stats wait).
+        {"match": "remote-channel", "no_stdin": true, "code": 1, "stderr": "no such binary on this host\n"}]));
     let fleet = fleet_of(vec![host("devbox")]);
     poll_all(&fleet);
     let rows = fleet.rows();

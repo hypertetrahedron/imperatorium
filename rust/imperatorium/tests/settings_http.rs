@@ -293,7 +293,7 @@ fn the_settings_script_parses() {
         .iter()
         .find(|n| std::process::Command::new(n).arg("--version").output().is_ok())
     else {
-        eprintln!("node is not installed: skipped, as test_settings.py skipped it");
+        skip_without("node", "the_settings_script_parses");
         return;
     };
     let d = start();

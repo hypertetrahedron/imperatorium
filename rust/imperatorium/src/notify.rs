@@ -377,8 +377,28 @@ mod features_tests {
                 let counter = Arc::clone(&counter);
                 std::thread::spawn(move || {
                     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                    // The whole request, body too, before answering: closing
+                    // with some of it unread resets the connection, and the
+                    // client sees its request aborted.
+                    let mut req = Vec::new();
                     let mut buf = [0u8; 4096];
-                    if !matches!(s.read(&mut buf), Ok(n) if buf[..n].starts_with(b"POST")) {
+                    let whole = loop {
+                        match s.read(&mut buf) {
+                            Ok(0) | Err(_) => break false,
+                            Ok(n) => req.extend_from_slice(&buf[..n]),
+                        }
+                        let Some(end) = req.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                        let head = String::from_utf8_lossy(&req[..end]).to_ascii_lowercase();
+                        let len = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if req.len() >= end + 4 + len {
+                            break true;
+                        }
+                    };
+                    if !whole || !req.starts_with(b"POST") {
                         return;
                     }
                     counter.fetch_add(1, Ordering::SeqCst);
@@ -428,13 +448,11 @@ mod features_tests {
 
     #[test]
     fn features_a_send_failure_is_recorded_not_raised() {
-        // A port nothing listens on.
-        let dead = {
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            format!("http://{}/", l.local_addr().unwrap())
-        };
+        // A scheme no client speaks: fails at once, and no port is involved
+        // that another test's listener could take.
+        let dead = "nosuchscheme://nowhere/";
         let n = Arc::new(Notifier::default());
-        n.attention(owner(&dead, true), "k1", Some("proj".into()), Some("reason".into()), json!(1.0), false);
+        n.attention(owner(dead, true), "k1", Some("proj".into()), Some("reason".into()), json!(1.0), false);
         assert!(until(Duration::from_secs(15), || n.last_error().is_some()));
         assert!(n.last_error().unwrap().starts_with("ntfy:"));
         assert_eq!(n.sent(), 0);

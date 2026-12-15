@@ -51,7 +51,7 @@ pub fn process_table() -> Vec<Proc> {
 }
 
 #[cfg(windows)]
-fn started(pid: u32) -> Option<f64> {
+pub fn started(pid: u32) -> Option<f64> {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
     use windows_sys::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -100,7 +100,7 @@ pub fn process_table() -> Vec<Proc> {
 }
 
 #[cfg(not(windows))]
-fn started(_pid: u32) -> Option<f64> {
+pub fn started(_pid: u32) -> Option<f64> {
     None
 }
 

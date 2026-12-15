@@ -71,6 +71,17 @@ export const tail = (s, a) => s.slice(find(s, a));
 
 /** The `const esc =` helper line and what the renderer needs after it. */
 export const ESC = between(SCRIPT, "const esc =", "\n\n");
+/** The formatters the panels share (shared.js, "formatters: one per kind"). */
+export const FORMATTERS = between(SHARED, "// -- formatters", "// -- end formatters") + "\n";
+/** A top-level `function name(...) {...}` of `src`, up to its closing brace in column 0. */
+export const fnIn = (src, name) => {
+  const i = find(src, "function " + name + "(");
+  return src.slice(i, find(src, "\n}\n", i)) + "\n}\n";
+};
+
+// Stubs for the page's own storage: one that remembers, one that holds nothing.
+export const MEMORY_STORAGE = "const store = {}; const localStorage = {getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; }};\n";
+export const NO_STORAGE = "const localStorage = {getItem: () => null, setItem() {}};\n";
 
 // -- running a piece ------------------------------------------------------------
 
@@ -164,6 +175,38 @@ export const runRenderer = (expr) =>
 /** renderText(text), as the string it returns. */
 export const render = (text) =>
   evalJs(RENDERER + "\nprocess.stdout.write(renderText(" + j(text) + "));");
+
+// -- window functions picked out one by one ------------------------------------
+/** A top-level function of the window's script, by name. */
+export const windowFn = (name) => fnIn(SCRIPT, name);
+export const PLURAL_STUB = "const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');\n";
+/** `expr`'s JSON, run with shared.js, a `plural` stub and the named window functions defined. */
+export const runFns = (names, expr) => evalJson(cat(SHARED, PLURAL_STUB, ...names.map(windowFn),
+  "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+
+// -- the Task Map's pure part ---------------------------------------------------
+// What the Map's tests run against: the escaper, the formatters, normDir and the
+// map's pure functions (mapModel and friends), without the page.
+export const MAP_PURE = cat(ESC, "\n", FORMATTERS, between(SCRIPT, "const normDir", "\n"), "\n",
+  between(TASKMAP, "// -- map: pure", "// -- map: wherever it shows"));
+/** `body` run after the Map's pure code; the JSON it writes. */
+export const mapRun = (body) => evalJson(cat(MAP_PURE, "\n", body));
+/** The same, for a piece that writes text. */
+export const mapHtml = (body) => evalJs(cat(MAP_PURE, "\n", body));
+/** The Map's clock in the fixtures. */
+export const NOW = 100000;
+/** `const m = mapModel(...)` for a fixture; the options default to showing finished sessions. */
+export const mapModelJs = (data, rows = [], opts, open = []) =>
+  `const m = mapModel(${j(data)}, ${j(rows)}, ${j(opts || { finished: true })}, new Set(${j(open)}));`;
+
+/** What the browser's textContent of an element drawn as `html` would be, and
+ * the HTML escapes undone. */
+const UNESCAPE = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+export const unescapeHtml = (s) =>
+  s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (m, hex, dec, name) =>
+    hex ? String.fromCodePoint(parseInt(hex, 16))
+      : dec ? String.fromCodePoint(+dec)
+      : name in UNESCAPE ? UNESCAPE[name] : m);
 
 // -- the chat matrix --------------------------------------------------------------
 /** The matrix's layout and tile code (from "// Tiles are 1 wide" to

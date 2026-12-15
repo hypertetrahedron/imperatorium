@@ -1060,23 +1060,25 @@ fn adopt(owner: &mut HashMap<u32, (String, bool)>, pid: u32, key: &str, table: &
 #[cfg(windows)]
 fn msys_parents(left: &[(u32, String)], table: &[crate::procs::Proc]) -> Vec<(u32, Vec<u32>)> {
     use crate::locks::LockExt;
-    type Chains = HashMap<(u32, String), Vec<u32>>;
+    // By start time too: a reused pid is another process.
+    type Chains = HashMap<(u32, String, Option<u64>), Vec<u32>>;
     static SEEN: std::sync::OnceLock<std::sync::Mutex<Chains>> = std::sync::OnceLock::new();
     let mut seen = SEEN.get_or_init(Default::default).lk();
     if seen.len() > 4096 {
         let live: HashSet<(u32, &str)> = table.iter().map(|p| (p.0, p.2.as_str())).collect();
-        seen.retain(|(p, e), _| live.contains(&(*p, e.as_str())));
+        seen.retain(|(p, e, _), _| live.contains(&(*p, e.as_str())));
     }
+    let key = |pid: u32, exe: &str| (pid, exe.to_string(), crate::procs::started(pid).map(f64::to_bits));
     let mut by_dir: HashMap<std::path::PathBuf, Vec<(u32, String)>> = HashMap::new();
     for (pid, exe) in left {
-        if seen.contains_key(&(*pid, exe.clone())) {
+        if seen.contains_key(&key(*pid, exe)) {
             continue;
         }
         let dir = image_path(*pid).and_then(|p| p.parent().map(std::path::Path::to_path_buf));
         match dir.filter(|d| d.join("msys-2.0.dll").is_file() && d.join("ps.exe").is_file()) {
             Some(d) => by_dir.entry(d).or_default().push((*pid, exe.clone())),
             None => {
-                seen.insert((*pid, exe.clone()), Vec::new());
+                seen.insert(key(*pid, exe), Vec::new());
             }
         }
     }
@@ -1089,10 +1091,10 @@ fn msys_parents(left: &[(u32, String)], table: &[crate::procs::Proc]) -> Vec<(u3
             .unwrap_or_default();
         let rows = parse_msys_ps(&text);
         for (pid, exe) in pids {
-            seen.insert((pid, exe), msys_chain(&rows, pid));
+            seen.insert(key(pid, &exe), msys_chain(&rows, pid));
         }
     }
-    left.iter().filter_map(|(p, e)| seen.get(&(*p, e.clone())).filter(|c| !c.is_empty()).map(|c| (*p, c.clone()))).collect()
+    left.iter().filter_map(|(p, e)| seen.get(&key(*p, e)).filter(|c| !c.is_empty()).map(|c| (*p, c.clone()))).collect()
 }
 
 #[cfg(not(windows))]
@@ -1177,9 +1179,69 @@ fn orphan_candidates(_owned: &HashSet<u32>, _table: &[crate::procs::Proc]) -> Ve
     vec![]
 }
 
-/// What each process's environment said of its session, by (pid, program):
-/// read once per process, forgotten when it has gone.
-type EnvSeen = HashMap<(u32, String), Option<u32>>;
+/// What a process descends from (`ancestry`).
+#[derive(Debug, Default)]
+pub struct Ancestry {
+    /// The process and its ancestors, nearest first, as the operating
+    /// system (and msys) record them: what an identity may be read from.
+    pub line: Vec<u32>,
+    /// The claude process an environment on the line named (CLAUDE_PID):
+    /// grounds to refuse a person's action, never an identity (the name is
+    /// inherited, and may outlive the process it named).
+    pub named: Option<u32>,
+    /// The process's own environment could not be read.
+    pub unread: bool,
+}
+
+/// `pid` and every process it descends from, nearest first: up the process
+/// table, and where a parent has exited - Git Bash's has, after every
+/// program it runs (fork, then an exec whose stub exits), and `nohup`,
+/// `start` or `Start-Process` leave the same - on through msys's own record
+/// of that parent. Each process's environment is read too: one that names a
+/// claude process (CLAUDE_PID, which Claude Code gives what its Bash tool
+/// runs, and every child inherits) was started from a session, however its
+/// parents ended.
+///
+/// No depth limit: the line ends where it ends, or at a pid already on it.
+/// A parent younger than its child is not its parent (its pid was reused
+/// after the parent exited): the line goes on through msys there, as for a
+/// parent that has gone.
+pub fn ancestry(pid: u32, table: &[crate::procs::Proc]) -> Ancestry {
+    let parent: HashMap<u32, u32> = table.iter().map(|p| (p.0, p.1)).collect();
+    let exe = |p: u32| table.iter().find(|t| t.0 == p).map(|t| t.2.clone()).unwrap_or_default();
+    // Unknown start times (a process this user may not open) are not held
+    // against a parent.
+    let older = |up: u32, at: u32| match (crate::procs::started(up), crate::procs::started(at)) {
+        (Some(u), Some(a)) => u <= a,
+        _ => true,
+    };
+    let mut out = Ancestry { unread: environment(pid).is_none(), ..Ancestry::default() };
+    let mut next = Some(pid);
+    while let Some(at) = next.take() {
+        if out.line.contains(&at) {
+            break;
+        }
+        out.line.push(at);
+        if out.named.is_none() {
+            out.named = env_root(at, &exe(at), table);
+        }
+        next = match parent.get(&at) {
+            Some(&up) if up != 0 && parent.contains_key(&up) && older(up, at) => Some(up),
+            // Its parent has gone, or its pid is another's now (or it is the
+            // root): msys may know it.
+            _ => msys_parents(&[(at, exe(at))], table)
+                .into_iter()
+                .next()
+                .and_then(|(_, chain)| chain.into_iter().find(|p| parent.contains_key(p))),
+        };
+    }
+    out
+}
+
+/// What each process's environment said of its session, by (pid, program,
+/// start time - a reused pid is another process): read once per process,
+/// forgotten when it has gone.
+type EnvSeen = HashMap<(u32, String, Option<u64>), Option<u32>>;
 static ENV_SEEN: std::sync::OnceLock<std::sync::Mutex<EnvSeen>> = std::sync::OnceLock::new();
 
 /// The claude process `pid`'s environment names (CLAUDE_PID), cached.
@@ -1188,9 +1250,10 @@ fn env_root(pid: u32, exe: &str, table: &[crate::procs::Proc]) -> Option<u32> {
     let mut seen = ENV_SEEN.get_or_init(Default::default).lk();
     if seen.len() > 4096 {
         let live: HashSet<(u32, &str)> = table.iter().map(|p| (p.0, p.2.as_str())).collect();
-        seen.retain(|(p, e), _| live.contains(&(*p, e.as_str())));
+        seen.retain(|(p, e, _), _| live.contains(&(*p, e.as_str())));
     }
-    *seen.entry((pid, exe.to_string())).or_insert_with(|| claude_pid_in(&environment(pid)?))
+    let born = crate::procs::started(pid).map(f64::to_bits);
+    *seen.entry((pid, exe.to_string(), born)).or_insert_with(|| claude_pid_in(&environment(pid)?))
 }
 
 /// CLAUDE_PID in an environment block (NUL-separated `NAME=value`).
@@ -1953,9 +2016,10 @@ mod tests {
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn a_process_environment_names_its_session() {
-        let mut cmd = if cfg!(windows) { std::process::Command::new("cmd") } else { std::process::Command::new("sleep") };
+        // ping itself, not through cmd: a killed cmd would leave its ping.
+        let mut cmd = if cfg!(windows) { std::process::Command::new("ping") } else { std::process::Command::new("sleep") };
         if cfg!(windows) {
-            cmd.args(["/c", "ping", "-n", "4", "127.0.0.1"]);
+            cmd.args(["-n", "4", "127.0.0.1"]);
         } else {
             cmd.arg("3");
         }
@@ -1965,6 +2029,54 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(got, Some(4242));
+    }
+
+    /// Made-up processes (pids no process has): (pid, parent, program).
+    fn made_up(rows: &[(u32, u32, &str)]) -> Vec<crate::procs::Proc> {
+        rows.iter().map(|(p, pp, e)| (*p, *pp, e.to_string(), None)).collect()
+    }
+
+    #[test]
+    fn the_whole_line_is_walked_however_deep() {
+        // Forty levels between the caller and claude: more than either of
+        // the limits the walks had (10 and 16).
+        let mut rows: Vec<(u32, u32, &str)> = (0..40).map(|i| (900_000 + i, 900_001 + i, "sh")).collect();
+        rows.push((900_040, 900_041, "claude"));
+        rows.push((900_041, 0, "explorer"));
+        let got = ancestry(900_000, &made_up(&rows));
+        assert_eq!(got.line.len(), 42, "{:?}", got.line);
+        assert!(got.unread, "no process 900000 to read");
+        assert_eq!(got.line[40], 900_040);
+        assert_eq!(got.named, None);
+    }
+
+    #[test]
+    fn a_reused_pid_that_loops_back_ends_the_walk() {
+        let rows = [(900_100, 900_101, "a"), (900_101, 900_102, "b"), (900_102, 900_100, "c")];
+        assert_eq!(ancestry(900_100, &made_up(&rows)).line, [900_100, 900_101, 900_102]);
+    }
+
+    /// A process whose parent has exited, as one a session ran through Git
+    /// Bash or `sh -c` is: its environment names the session's claude.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn an_orphan_is_traced_to_the_claude_its_environment_names() {
+        let mut cmd = if cfg!(windows) { std::process::Command::new("ping") } else { std::process::Command::new("sleep") };
+        if cfg!(windows) {
+            cmd.args(["-n", "4", "127.0.0.1"]);
+        } else {
+            cmd.arg("3");
+        }
+        let mut child = cmd.env("CLAUDE_PID", "4242").stdout(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // Its parent (this test) gone, as far as the table says.
+        let got = ancestry(child.id(), &made_up(&[(child.id(), 900_200, "ping")]));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(got.named, Some(4242));
+        // The name refuses; it is not an identity.
+        assert_eq!(got.line, [child.id()]);
+        assert!(!got.unread);
     }
 
     #[cfg(windows)]

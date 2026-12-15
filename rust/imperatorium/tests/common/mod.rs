@@ -11,7 +11,7 @@
 pub mod git;
 
 use serde_json::{json, Value};
-use std::io::{BufRead, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -505,8 +505,11 @@ pub fn clean_env(cmd: &mut Command, bin_dir: Option<&Path>) {
     cmd.env("PATH", stand_in_path(bin_dir));
 }
 
-/// fakecli (rust/fakecli), built beside the binary by
-/// `cargo test --workspace`, or by `cargo build [--release] -p fakecli`.
+/// fakecli (rust/fakecli), built beside the binary by `cargo build
+/// --workspace` (not by `cargo test` or `cargo nextest run`: nothing in its
+/// package needs the executable), or by `cargo build [--release] -p fakecli`.
+/// One older than its source is refused: a stale fakecli fails tests in ways
+/// that say nothing of the cause ("printed no result").
 pub fn fakecli() -> PathBuf {
     let exe = if cfg!(windows) {
         "fakecli.exe"
@@ -516,16 +519,28 @@ pub fn fakecli() -> PathBuf {
     let here = PathBuf::from(env!("CARGO_BIN_EXE_imperatorium"));
     let dir = here.parent().unwrap();
     let target = dir.parent().unwrap();
-    for c in [
+    let found = [
         dir.join(exe),
         target.join("debug").join(exe),
         target.join("release").join(exe),
-    ] {
-        if c.is_file() {
-            return c;
-        }
+    ]
+    .into_iter()
+    .find(|c| c.is_file())
+    .unwrap_or_else(|| panic!("fakecli is not built: cargo build --workspace --examples (in rust/)"));
+    let src = repo().join("rust").join("fakecli");
+    let newest = ["Cargo.toml", "src/main.rs"]
+        .iter()
+        .filter_map(|p| std::fs::metadata(src.join(p)).and_then(|m| m.modified()).ok())
+        .max();
+    let built = std::fs::metadata(&found).and_then(|m| m.modified()).ok();
+    if let (Some(newest), Some(built)) = (newest, built) {
+        assert!(
+            built >= newest,
+            "{} is older than rust/fakecli's source: cargo build --workspace --examples (in rust/)",
+            found.display()
+        );
     }
-    panic!("fakecli is not built: cargo build -p fakecli (in rust/)");
+    found
 }
 
 // ------------------------------------------------------------ processes
@@ -1029,6 +1044,21 @@ fn reply(r: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
     (code, value)
 }
 
+/// A test that needs a tool this machine may lack (node, sh) calls this
+/// when it is missing, and returns: here that is a note, but with
+/// IMPERATORIUM_REQUIRE_TOOLS set (CI sets it) a failure, so a missing tool
+/// never passes as a green test. IMPERATORIUM_REQUIRE_NODE, its older name,
+/// counts too.
+pub fn skip_without(tool: &str, test: &str) {
+    let required = ["IMPERATORIUM_REQUIRE_TOOLS", "IMPERATORIUM_REQUIRE_NODE"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some_and(|s| !s.is_empty()));
+    if required {
+        panic!("{test}: {tool} is required (IMPERATORIUM_REQUIRE_TOOLS) but not found");
+    }
+    eprintln!("{test}: skipped, no {tool} here");
+}
+
 /// Poll `f` every 20 ms until it gives Some, or `limit` passes.
 pub fn wait_until<T>(limit: Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
     let end = Instant::now() + limit;
@@ -1127,21 +1157,6 @@ impl Drop for FakeServer {
         self.server.unblock();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
-        }
-    }
-}
-
-/// Read stdout lines from a reader until `pred` matches one (for a process
-/// that announces itself).
-pub fn read_until(r: &mut impl BufRead, pred: impl Fn(&str) -> bool) -> Option<String> {
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if r.read_line(&mut line).ok()? == 0 {
-            return None;
-        }
-        if pred(&line) {
-            return Some(line);
         }
     }
 }

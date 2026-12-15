@@ -752,20 +752,7 @@ pub fn auth_tokens(received: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// A transcript line for an assistant message: `usage` as given.
-pub fn assistant_line(id: &str, text: &str, input: u64, output: u64) -> Value {
-    json!({"type": "assistant", "uuid": format!("a-{id}"), "timestamp": "2026-01-01T00:00:00.000Z",
-           "message": {"id": id, "role": "assistant", "model": "claude-sonnet-4-5",
-                       "content": [{"type": "text", "text": text}],
-                       "usage": {"input_tokens": input, "output_tokens": output}}})
-}
-
-pub fn user_line(text: &str) -> Value {
-    json!({"type": "user", "uuid": format!("u-{}", text.len()), "timestamp": "2026-01-01T00:00:00.000Z",
-           "message": {"role": "user", "content": text}})
-}
-
-/// Poll until `f` holds (five seconds), panicking with `what`.
+/// Poll until `f` holds (ten seconds), panicking with `what`.
 pub fn eventually(what: &str, mut f: impl FnMut() -> bool) {
     assert!(
         wait_until(Duration::from_secs(10), || f().then_some(())).is_some(),
@@ -856,23 +843,6 @@ pub fn running(pid: u32, exe: &str) -> bool {
         CloseHandle(snap);
     }
     found
-}
-
-/// Is a process with this pid still there?
-#[cfg(windows)]
-pub fn pid_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if h.is_null() {
-            return false;
-        }
-        let mut code = 0u32;
-        let ok = GetExitCodeProcess(h, &mut code);
-        CloseHandle(h);
-        ok != 0 && code == STILL_ACTIVE as u32
-    }
 }
 
 /// A terminal tab as the process table sees it: `<host>` (a copy of cmd.exe

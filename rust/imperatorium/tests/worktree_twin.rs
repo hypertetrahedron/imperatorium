@@ -41,7 +41,7 @@ fn left(main: &Path) -> Value {
 }
 
 #[test]
-fn worktree_actions_answer_as_python_did() {
+fn worktree_actions_answer_as_the_goldens_say() {
     // Declared first: dropped last, after the dispatcher has let go.
     let tmp = TempDir::new("wt");
     let t0 = Instant::now();
