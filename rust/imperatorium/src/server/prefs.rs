@@ -62,6 +62,7 @@ impl Shared {
             "list.hide_finished_hours",
             "worktrees.confirm",
             "roots",
+            "streamdeck.enabled",
         ];
         let mut live = self.config_live.wr();
         let cfg = Arc::make_mut(&mut live);

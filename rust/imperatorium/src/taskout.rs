@@ -519,19 +519,16 @@ pub fn awaited(stat: &Value, folder: Option<&Path>, agents: Option<&Path>) -> Ve
         }
     }
     // A scheduled wakeup (ScheduleWakeup, CronCreate) prints nothing; what it
-    // will do when it fires is its label.
-    for item in stat
-        .get("wakeups")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        if let Some(id) = item.get("id").filter(|v| truthy(Some(v))) {
-            let mut extra = Map::new();
-            extra.insert("fires_at".into(), item.get("fires_at").cloned().unwrap_or(Value::Null));
-            extra.insert("recurring".into(), json!(truthy(item.get("recurring"))));
-            add(&mut out, id, item, "wakeup", None, extra);
+    // will do when it fires is its label. When, what it will be asked and
+    // the call that set it are scheduled.rs's (a recurring job's next run
+    // worked out again once a run is past).
+    for item in crate::scheduled::from_stat(stat, crate::timing::now()) {
+        let mut extra = Map::new();
+        for k in ["fires_at", "recurring", "source", "prompt", "cron", "late_up_to", "expires_at", "tool_id"] {
+            extra.insert(k.into(), item[k].clone());
         }
+        extra.insert("started".into(), item["created"].clone());
+        add(&mut out, &item["id"].clone(), &item, "wakeup", None, extra);
     }
     if !foreground.is_empty() {
         let started = |i: &Value| i.get("started").and_then(Value::as_f64).unwrap_or(0.0);

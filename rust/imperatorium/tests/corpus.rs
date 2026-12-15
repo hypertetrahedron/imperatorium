@@ -50,10 +50,21 @@ const KNOWN: &[(&str, &str, &str)] = &[
 /// (2026-11-18, a failure clears once the session goes on), `hooks_ok_at`
 /// and each hook error's `hooks` (when the Stop hooks last ran cleanly and
 /// which commands ran, for the window's explanation).
+/// Also each wakeup's `prompt`, `cron` and `tool_id` (2026-12-14, Scheduled:
+/// what it will be asked, its schedule, the call that set it).
 fn without_additions(mut got: Value) -> Value {
     if let Some(o) = got.as_object_mut() {
         o.shift_remove("last_prompt_at");
         o.shift_remove("hooks_ok_at");
+        for list in ["wakeups", "finished"] {
+            if let Some(Value::Array(items)) = o.get_mut(list) {
+                for w in items.iter_mut().filter_map(Value::as_object_mut) {
+                    for k in ["prompt", "cron", "tool_id"] {
+                        w.shift_remove(k);
+                    }
+                }
+            }
+        }
         if let Some(Value::Array(errs)) = o.get_mut("hook_errors") {
             for e in errs.iter_mut().filter_map(Value::as_object_mut) {
                 e.shift_remove("hooks");
@@ -84,6 +95,59 @@ fn without_times(mut v: Value, key: &str) -> Value {
         }
     }
     v
+}
+
+/// A scheduled job's run (2026-12-14, Scheduled): the chain keeps its
+/// `content`, `prompt`, `taskId` and `cron`, and the chat has a note for it
+/// (conversation.rs NOTE_SCHEDULED). Python had neither: the fields are left
+/// out of the chain, and the notes out of the items - merged items joined
+/// again as the binary joins them, since a note had split its neighbours.
+fn without_fire_fields(mut v: Value) -> Value {
+    for e in v.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        if e.get("subtype").and_then(Value::as_str) == Some("scheduled_task_fire") {
+            for k in ["content", "prompt", "taskId", "cron"] {
+                e.remove(k);
+            }
+        }
+    }
+    v
+}
+
+/// Another Claude session's own message (SendMessage, not `selfSent`) is
+/// drawn as from that session since 2026-12-14 (conversation PEER, `from`);
+/// Python drew it as the person's, arrived through the inbox. Put back as
+/// Python had it before comparing.
+fn peer_as_python(mut v: Value) -> Value {
+    for item in v.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        if item.get("speaker").and_then(Value::as_str) == Some("peer")
+            && item.get("from").and_then(Value::as_str).is_some_and(|f| f.starts_with("message from session "))
+        {
+            item.insert("speaker".into(), json!("you"));
+            item.remove("from");
+            item.insert("via".into(), json!("inbox"));
+        }
+    }
+    v
+}
+
+fn without_fire_notes(v: Value, merge: bool) -> Value {
+    let items = v.as_array().cloned().unwrap_or_default().into_iter()
+        .filter(|i| i.get("note").and_then(Value::as_str) != Some("scheduled job ran"));
+    if !merge {
+        return Value::Array(items.collect());
+    }
+    let mut out: Vec<Value> = Vec::new();
+    for item in items {
+        let joins = out.last().is_some_and(|prev: &Value| {
+            (item["speaker"] == prev["speaker"] && item.get("via") == prev.get("via") && item.get("note") == prev.get("note"))
+                || (item["speaker"] == "tool" && prev["speaker"] == "claude")
+        });
+        match out.last_mut().and_then(|p| p.get_mut("blocks")).and_then(Value::as_array_mut).filter(|_| joins) {
+            Some(blocks) => blocks.extend(item["blocks"].as_array().cloned().unwrap_or_default()),
+            None => out.push(item),
+        }
+    }
+    Value::Array(out)
 }
 
 fn without_items_times(mut v: Value) -> Value {
@@ -234,9 +298,9 @@ fn compare(root: &Path, g: &Goldens, what: &str) {
         let id = s["id"].as_str().unwrap();
         let (info, chain, plain, merged) = (
             it.next().unwrap(),
-            without_times(it.next().unwrap(), "timestamp"),
-            without_items_times(it.next().unwrap()),
-            without_items_times(it.next().unwrap()),
+            without_fire_fields(without_times(it.next().unwrap(), "timestamp")),
+            without_fire_notes(peer_as_python(without_items_times(it.next().unwrap())), false),
+            without_fire_notes(peer_as_python(without_items_times(it.next().unwrap())), true),
         );
         if !peers.contains(id) {
             check(&mut f, "sessions", id, format!("info {id}"), &s["info"], &info);

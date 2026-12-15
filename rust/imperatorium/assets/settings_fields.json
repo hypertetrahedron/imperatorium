@@ -574,6 +574,15 @@
    "help": "One per line, e.g. ctrl+alt+j. The first that is free is used."
   },
   {
+   "key": "streamdeck.enabled",
+   "section": "streamdeck",
+   "label": "Drive the Stream Deck",
+   "type": "bool",
+   "default": true,
+   "applies": "live",
+   "help": "Off: Imperatorium lets the deck go at once - its keys go blank and Elgato's own software can have it. Also the deck button beside Settings in the main window."
+  },
+  {
    "key": "streamdeck.keys",
    "section": "streamdeck",
    "label": "Pinned projects",

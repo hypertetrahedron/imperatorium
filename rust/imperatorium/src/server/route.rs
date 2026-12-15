@@ -305,6 +305,11 @@ impl Shared {
             }
             _ => {}
         }
+        // The deck switched off in Imperatorium: what a surface still sends
+        // is refused (deck.rs).
+        if deck::refused(path, p, from_window, self.deck_enabled()) {
+            return (200, Body::Json(json!({"ok": false, "error": "the Stream Deck is switched off in Imperatorium"})));
+        }
         if route.gate == Gate::Mod {
             let Some(link) = self.modlink.as_ref() else {
                 return (403, Body::Json(json!({"ok": false, "error": "not the Imperatorium mod"})));
@@ -731,6 +736,7 @@ impl Shared {
             ("GET", "/api/hosts") => (200, Body::Json(self.hosts_status())),
             ("GET", "/api/remote/job") => (200, Body::Json(self.remote_add_status())),
             ("GET", "/api/service") => (200, Body::Json(self.service_status())),
+            ("GET", "/api/streamdeck") => (200, Body::Json(self.api_streamdeck(&q))),
             ("GET", "/api/voice/status") => (200, Body::Json(self.voice_status(arg("devices") == "1"))),
             ("GET", "/api/job") => {
                 let kind = arg("kind");

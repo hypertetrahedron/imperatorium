@@ -1503,17 +1503,17 @@ fn remote_last_plan(fleet: Option<&crate::remote::Fleet>, host: &str, sid: &str)
 /// reply before the turn in progress, or the last N turns as text.
 fn remote_turns_text(items: &[Value], a: &Attach) -> Option<String> {
     // The turn that asks is the newest: it starts at the last item of yours.
-    let last_you = items.iter().rposition(|i| i["speaker"] == "you")?;
+    let last_you = items.iter().rposition(crate::conversation::starts_turn)?;
     let before = &items[..last_you];
     match a {
         Attach::Turns(n) => {
-            let starts: Vec<usize> = before.iter().enumerate().filter(|(_, i)| i["speaker"] == "you").map(|(k, _)| k).collect();
+            let starts: Vec<usize> = before.iter().enumerate().filter(|(_, i)| crate::conversation::starts_turn(i)).map(|(k, _)| k).collect();
             let from = starts.len().checked_sub(*n).and_then(|k| starts.get(k)).copied().unwrap_or(0);
             let t = crate::mcp::conversation_text(&json!({"items": before[from..].to_vec()}));
             (!t.trim().is_empty()).then_some(t)
         }
         _ => {
-            let reply: Vec<String> = before.iter().rev().take_while(|i| i["speaker"] != "you")
+            let reply: Vec<String> = before.iter().rev().take_while(|i| !crate::conversation::starts_turn(i))
                 .filter(|i| i["speaker"] == "claude")
                 .flat_map(|i| i["blocks"].as_array().cloned().unwrap_or_default())
                 .filter(|b| b["kind"] == "text").filter_map(|b| b["text"].as_str().map(str::to_string))

@@ -163,7 +163,9 @@ const RUNNING = {busy: "working", shell: "running a command"};
 // `speaker` derived from content; this only has to name it.
 // `system` is Claude Code itself (a task finishing, a command's output); the
 // item's `note` says which.
-const SPEAKER = {you: "you", claude: "Claude", tool: "tool result", system: "Claude Code"};
+// `peer` is a turn another session, a Helper or Imperatorium sent in (a
+// request, a reply to one): its item's `from` says who (2026-12-14).
+const SPEAKER = {you: "you", claude: "Claude", tool: "tool result", system: "Claude Code", peer: "another session"};
 
 // -- formatters: one per kind (2026-12-12) -------------------------------------
 // Every panel says tokens, money, durations, clock times and folder names

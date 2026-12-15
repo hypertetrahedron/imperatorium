@@ -8,6 +8,47 @@ function openSettingsAt(section){
   else w.focus();
 }
 
+// -- the Stream Deck switch (2026-12-14) ---------------------------------------
+// Beside Settings: whether Imperatorium drives the Stream Deck (Settings >
+// Stream Deck > Drive the Stream Deck). Off, the surface lets the deck go at
+// once and Elgato's own software can have it. Shown while a surface runs, or
+// while the switch is off so it can be turned back on.
+let deckNow = null;
+// Pure: how the button looks for GET /api/streamdeck's answer `d`.
+function deckLook(d){
+  if (!d || !d.ok || (d.enabled && !d.running)) return {hidden: true};
+  const which = d.device ? " (" + d.device + (d.keys ? ", " + d.keys + " keys" : "") + ")" : "";
+  const title = !d.enabled ? "Imperatorium is not driving the Stream Deck - Elgato's software can have it. Click to drive it again."
+    : !d.connected ? "Imperatorium drives the Stream Deck, but none is connected. Click to stop driving it."
+    : "Imperatorium drives the Stream Deck" + which + ". Click to let it go, for Elgato's software.";
+  return {hidden: false, on: !!d.enabled, dim: !!d.enabled && !d.connected, title};
+}
+function drawDeck(d){
+  const b = $("#deckbtn"), l = deckLook(d);
+  deckNow = d;
+  b.hidden = l.hidden;
+  if (l.hidden) return;
+  b.title = l.title;
+  b.setAttribute("aria-pressed", l.on ? "true" : "false");
+  b.classList.toggle("on", l.on);
+  b.classList.toggle("off", !l.on);
+  b.classList.toggle("dim", l.dim);
+}
+async function showDeck(){
+  try { drawDeck(await get("/api/streamdeck")); } catch (e) { /* down or restarting: ask again next time */ }
+}
+$("#deckbtn").onclick = async () => {
+  if (!deckNow) return;
+  const on = !deckNow.enabled;
+  let r = null;
+  try { r = await post("/api/settings", {changes: {"streamdeck.enabled": on}}); } catch (e) {}
+  if (!r || !r.ok) { say("the Stream Deck switch was not saved: " + ((r && (r.error || Object.values(r.errors || {}).join(", "))) || "no answer")); return; }
+  say(on ? "Imperatorium drives the Stream Deck again" : "Imperatorium let the Stream Deck go - Elgato's software can have it");
+  drawDeck(Object.assign({}, deckNow, {enabled: on}));
+  showDeck();
+};
+whileVisible(10000, showDeck, true);
+
 // -- remote machines that stop answering (2026-11-24) -------------------------
 // Their sessions stay on the list, marked; the Host Line under the filter
 // names each machine that is not answering, with Retry now - which was only
@@ -360,6 +401,8 @@ window.addEventListener("blur", closePathMenu);
 $("#tvtext").addEventListener("click", pathClicked);
 
 $("#log").addEventListener("click", e => {
+  const cp = e.target.closest && e.target.closest(".cpb");
+  if (cp){ e.preventDefault(); copyClicked(cp); return; }
   if (pathClicked(e)) return;
   if (e.target.closest && e.target.closest("[data-showwin]")){ act("show"); return; }
   const un = e.target.closest && e.target.closest("[data-unpend]");
@@ -563,6 +606,7 @@ $("#sessions").addEventListener("click", e => {
   if (t.closest("[data-done-toggle]")) return foldDone(!doneOpen);
   if (t.closest("[data-idle-toggle]")) return foldIdle(!idleOpen);
   if (t.closest("[data-watches-toggle]")) return foldWatches(!watchesOpen);
+  if (t.closest("[data-sched-toggle]")) return foldScheduled(!scheduledOpen);
   const watch = t.closest("[data-watch]");
   if (watch && s.dataset.k === selected){
     if (/^https:\/\//.test(watch.dataset.watch)) window.open(watch.dataset.watch, "_blank", "noopener");

@@ -164,3 +164,41 @@ fn a_connection_outside_the_tree_is_the_session_its_environment_names() {
     assert_eq!(res["group"], "address", "nothing named it");
     assert!(res["exe"].as_array().unwrap().contains(&json!("powershell")), "{res}");
 }
+
+/// 2026-12-14 (Scheduled): work a session's command left to the machine's
+/// scheduler is on its Map node and its tile's task list, outlives nothing
+/// it should not: a Windows task Windows does not have is dropped once
+/// Windows is asked, and one deleted the same way is gone at once.
+#[test]
+fn jobs_left_to_the_machines_scheduler_are_listed_and_checked() {
+    let fx = Fx::start("taskmap-os", vec![], vec![], &[]);
+    let s = sid(7);
+    fx.record(&s, json!({"status": "idle", "name": "sched"}));
+    fx.session_start(&s, None, None);
+    let post = |jobs: Value, id: &str| {
+        fx.hook(json!({"hook_event_name": "PostToolUse", "session_id": s, "cwd": fx.proj_a.to_string_lossy(), "tool_name": "Bash",
+                       "tool_use_id": id, "tool_input": {"command": "..."}, "os_scheduled": jobs}));
+    };
+    let scheduled = || -> Vec<Value> {
+        map(&fx)["nodes"].as_array().unwrap().iter().find(|n| n["session"] == json!(s))
+            .and_then(|n| n["scheduled"].as_array().cloned()).unwrap_or_default()
+    };
+    let ids = || scheduled().iter().map(|j| j["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    post(json!([{"scheduler": "crontab", "op": "create", "name": null, "when": "15 3 * * 1", "command": "/home/me/backup.sh"},
+                {"scheduler": "schtasks", "op": "create", "name": "Imperatorium no such task 9c1d", "when": "/sc DAILY /st 02:30",
+                 "command": "C:\\tools\\x.cmd"}]), "toolu_os1");
+    assert!(wait_for(Duration::from_secs(10), || ids().contains(&"os:crontab:15 3 * * 1 /home/me/backup.sh".to_string())), "{:?}", scheduled());
+    let cron = scheduled().into_iter().find(|j| j["source"] == "crontab").unwrap();
+    assert_eq!((cron["outlives_session"].clone(), cron["confirmed"].clone(), cron["tool_id"].clone()),
+               (json!(true), json!(false), json!("toolu_os1")), "{cron}");
+    // Windows has no such task: once asked, it leaves the list.
+    assert!(wait_for(Duration::from_secs(30), || !ids().iter().any(|i| i.starts_with("os:windows:"))), "{:?}", scheduled());
+    // The tile's task list has it too, as a scheduled row.
+    let (_, aw) = fx.d.get(&format!("/api/awaited?session={s}"));
+    let row = aw["tasks"].as_array().unwrap().iter().find(|t| t["source"] == "crontab").cloned()
+        .unwrap_or_else(|| panic!("{aw}"));
+    assert_eq!((row["kind"].clone(), row["label"].clone()), (json!("wakeup"), json!("/home/me/backup.sh")), "{row}");
+    // `crontab -r` removes every cron line kept for this machine.
+    post(json!([{"scheduler": "crontab", "op": "delete", "name": null, "when": "", "command": ""}]), "toolu_os2");
+    assert!(wait_for(Duration::from_secs(10), || scheduled().is_empty()), "{:?}", scheduled());
+}

@@ -109,6 +109,7 @@ describe("TileTasks", () => {
     evalJson(cat(
       "const RUNNING = {busy: 1, shell: 1};\n",
       "function age(t){ return t ? Math.round(Date.now()/1000 - t) + 's' : ''; }\n",
+      "const clock = () => '14:07', timeZone = 'local';\n",
       between(SCRIPT, "const TASK_MARK", "function foldTasks("), "\n", code));
 
   it("the list and its summary", () => {
@@ -167,7 +168,7 @@ describe("TileTasks", () => {
       "const localStorage = {getItem: () => null, setItem() {}};\n",
       "const box = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
       "const wt = {open: null, classList: {toggle(c, on) { wt.open = on; }}, dataset: {}, innerHTML: ''};\n",
-      "const document = {querySelector: q => q.includes('.wt') ? wt : box};\n",
+      "const document = {querySelector: q => q.includes('.sc') ? sc : q.includes('.wt') ? wt : box}; const sc = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
       "let selected = 'a', procFor = 'a', procTasks = [];\n",
       "const current = () => ({status: 'idle', artifact_watches: ", j(watches), "});\n",
       between(SCRIPT, "let tasksOpen = false", "const taskShown"),
@@ -222,7 +223,7 @@ describe("TileTasks", () => {
       "const localStorage = {getItem: () => null, setItem() {}};\n",
       "const box = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
       "const wt = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
-      "const document = {querySelector: q => q.includes('.wt') ? wt : box};\n",
+      "const document = {querySelector: q => q.includes('.sc') ? sc : q.includes('.wt') ? wt : box}; const sc = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
       "let selected = 'a', procFor = 'a', procTasks = ", j(tasks), ";\n",
       "const current = () => ({status: 'idle'});\n",
       between(SCRIPT, "let tasksOpen = false", "const taskShown"),
@@ -282,7 +283,7 @@ describe("TileTasks", () => {
       " taskWhen({kind: 'wakeup', fires_at: now + 600}, now),",
       " taskWhen({kind: 'wakeup', fires_at: now - 5}, now),",
       " taskWhen({kind: 'shell', done: true, ended: now - 30}, now)]));"));
-    assert.deepEqual(got, [0, "in 600s", "due", "30s ago"]);
+    assert.deepEqual(got, [0, "14:07 · in 600s", "due", "30s ago"]);
   });
 });
 
@@ -440,12 +441,14 @@ describe("WorkPulseTests", () => {
     const got = evalJson(cat(ESC, `
 let taskView = null;
 const TASK_MARK = {}, STATUS_WORD = {}, taskWhen = () => "";
+const SCHED_MARK = {}, schedWhen = () => "", schedLines = () => [];
 `, fn, `
 const row = (t, running) => /class="tki([^"]*)"/.exec(taskRow(t, 0, false, running))[1];
 process.stdout.write(JSON.stringify([
   row({id: "a", kind: "shell"}, true), row({id: "b", kind: "wakeup"}, true),
   row({id: "c", kind: "shell", done: true}), row({id: "d", kind: "mcp"})]));`));
-    assert.deepEqual(got, [" run", "", " done", ""]);
+    // A scheduled job is drawn as one (2026-12-14), never as running.
+    assert.deepEqual(got, [" run", " sched", " done", ""]);
   });
 });
 

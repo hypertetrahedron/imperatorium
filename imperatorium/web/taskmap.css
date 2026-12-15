@@ -159,4 +159,8 @@
 .mcard .mk.k-helper{color:var(--prov)}
 .mcard .mk.k-relay{color:var(--mcp)}
 .mcard.mnet .mk{color:var(--ok)}
+.mcard.mnet.g-sched{border-style:dotted;border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.mcard.mnet.g-sched .mk{color:var(--warn)}
+.mcard.mnet.g-sched.os{border-style:double;border-width:3px}
+.mcard.mnet.g-sched.on{border-color:var(--busy);border-style:solid}
 #mapbar .lg-bridge svg{stroke:var(--muted);stroke-width:1.6;fill:none}

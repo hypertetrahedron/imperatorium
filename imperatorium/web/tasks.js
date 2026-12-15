@@ -52,12 +52,13 @@ function drawProcs(){
 // Teammates waiting for a message fold under their own "Idle Agents" row,
 // between what runs and what ended; one that takes up work again is back
 // among the running rows on the next poll.
-let tasksOpen = false, doneOpen = false, idleOpen = false, watchesOpen = false, taskView = null, taskLast = null, tvShown = "";
+let tasksOpen = false, doneOpen = false, idleOpen = false, watchesOpen = false, scheduledOpen = false, taskView = null, taskLast = null, tvShown = "";
 try {
   tasksOpen = localStorage.getItem("imperatorium.tasksOpen") === "1";
   doneOpen = localStorage.getItem("imperatorium.doneOpen") === "1";
   idleOpen = localStorage.getItem("imperatorium.idleOpen") === "1";
   watchesOpen = localStorage.getItem("imperatorium.watchesOpen") === "1";
+  scheduledOpen = localStorage.getItem("imperatorium.scheduledOpen") === "1";
 } catch (e) {}
 const TASK_MARK = {tool: "tool", shell: "$", monitor: "mon", agent: "agent", wakeup: "wake",
                    process: "proc", mcp: "mcp", hooks: "hook", watch: "watch", other: "task", helper: "help"};
@@ -65,14 +66,16 @@ const TASK_KINDS_SAID = [["tool", "tool call"], ["shell", "shell"], ["monitor", 
                          ["agent", "subagent"], ["helper", "Helper"], ["wakeup", "wakeup"], ["process", "process"]];
 const LIVE_KINDS = new Set(["shell", "monitor", "agent", "wakeup", "helper"]);
 
-// Pure: {running, idle, done, extra, watches, mcp} for row `s`, given what
+// Pure: {running, idle, done, extra, watches, scheduled, mcp} for row `s`, given what
 // /api/awaited said. `idle` is teammates waiting for a message; `extra` is
 // what describes the session rather than runs in it; `watches` are its
-// artifact watches, drawn under a Watches line of their own; `mcp` (its MCP
+// artifact watches, drawn under a Watches line of their own; `scheduled`
+// what it set to run later (a wakeup or cron job, soonest first), under a
+// Scheduled line of its own below Watches (2026-12-14); `mcp` (its MCP
 // servers) is drawn apart from the Task List, as a line of the tile's own
 // summary.
 function taskList(s, tasks){
-  const out = {running: [], idle: [], done: [], extra: [], watches: [], mcp: null};
+  const out = {running: [], idle: [], done: [], extra: [], watches: [], scheduled: [], mcp: null};
   if (!s) return out;
   if (s.doing && (RUNNING[s.status] || s.state === "working"))
     out.running.push({id: "tool", kind: "tool", label: s.doing, started: s.doing_since});
@@ -80,6 +83,7 @@ function taskList(s, tasks){
     if (t.done) out.done.push(t);
     else if (t.idle) out.idle.push(t);
     else if (t.kind === "mcp") out.mcp = t;
+    else if (t.kind === "wakeup") out.scheduled.push(t);
     else if (LIVE_KINDS.has(t.kind)) out.running.push(t);
     else out.extra.push(t);
   }
@@ -98,6 +102,7 @@ function taskList(s, tasks){
   for (const w of s.artifact_watches || [])
     out.watches.push({id: "watch:" + (w.id || w.url), kind: "watch", url: w.url,
                       label: w.url || "an artifact"});
+  out.scheduled.sort((a, b) => (a.fires_at || Infinity) - (b.fires_at || Infinity));
   return out;
 }
 // Pure: "2 shells · 1 subagent · 3 processes", or "none running". Every row
@@ -115,8 +120,38 @@ function taskSummary(list){
   return said.join(" · ") || "none running";
 }
 const taskWhen = (t, now) => t.done ? (t.ended ? age(t.ended) + " ago" : "")
-  : t.kind === "wakeup" ? (t.fires_at ? (t.fires_at > now ? "in " + age(2 * now - t.fires_at) : "due") : "")
+  : t.kind === "wakeup" ? schedWhen(t, now)
   : age(t.started);
+// Pure: when a scheduled job runs: "14:07 · in 3 h", "due" once its time is
+// past (a job runs only while its session is idle), "" with no time.
+function schedWhen(t, now){
+  if (!t.fires_at) return "";
+  if (t.fires_at <= now) return "due";
+  return clock(t.fires_at, {zone: timeZone}) + " · in " + age(2 * now - t.fires_at);
+}
+// What set a scheduled job, as its row's mark says it.
+const SCHED_MARK = {CronCreate: "cron", ScheduleWakeup: "wake", schtasks: "task", "Register-ScheduledTask": "task",
+                    crontab: "cron", at: "at", "systemd-run": "timer", "systemd timer": "timer", launchd: "launchd"};
+// Pure: a scheduled job's details, for its row's tooltip and its view.
+function schedLines(t, now){
+  const at = f => f ? new Date(f * 1000).toLocaleString([], {weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}) : "";
+  // A job left to the machine's own scheduler (a Windows task, a cron line,
+  // a timer) outlives the session, and runs whether or not it is idle.
+  if (t.outlives_session) return [
+    (t.source || "the machine's scheduler") + (t.cron ? ": " + t.cron : "") + (t.host ? ", on " + t.host : ""),
+    t.fires_at ? "Next run: " + at(t.fires_at) + (t.fires_at > now ? " (in " + age(2 * now - t.fires_at) + ")" : "") +
+      (t.state ? " - Windows says it is " + t.state : "")
+      : t.confirmed ? "Windows says it has no next run" + (t.state ? " (" + t.state + ")" : "") + "." : "When: as the command said; not checked with the machine.",
+    "It outlives its session: the machine runs it until it is deleted.",
+  ];
+  return [
+    (t.source || "a scheduled job") + (t.recurring ? ", repeating" + (t.cron ? " (" + t.cron + ")" : "") : t.cron ? " (" + t.cron + ")" : ""),
+    t.fires_at ? "Next run: " + at(t.fires_at) + (t.fires_at > now ? " (in " + age(2 * now - t.fires_at) + ")" : " - due, once the session is idle") : "",
+    t.late_up_to >= 60 ? "Claude Code may run it up to " + Math.round(t.late_up_to / 60) + " min late." : "",
+    t.expires_at ? "Its last run: " + at(t.expires_at) + " (a repeating job ends after 30 days)." : "",
+    "It ends with its session.",
+  ].filter(Boolean);
+}
 const STATUS_WORD = {completed: "done", failed: "failed", killed: "killed", stopped: "stopped",
                      cancelled: "cancelled", fired: "fired", "timed out": "timed out"};
 function foldTasks(open){
@@ -134,12 +169,22 @@ function foldIdle(open){
   try { localStorage.setItem("imperatorium.idleOpen", open ? "1" : "0"); } catch (e) {}
   drawTileTasks();
 }
+function foldScheduled(open){
+  scheduledOpen = open;
+  try { localStorage.setItem("imperatorium.scheduledOpen", open ? "1" : "0"); } catch (e) {}
+  drawTileTasks();
+}
 function foldWatches(open){
   watchesOpen = open;
   try { localStorage.setItem("imperatorium.watchesOpen", open ? "1" : "0"); } catch (e) {}
   drawTileTasks();
 }
 function taskRow(t, now, sub, running){
+  if (t.kind === "wakeup" && !t.done)
+    return `<div class="tki sched${taskView && taskView.id === t.id ? " on" : ""}" data-task="${esc(t.id)}" title="${
+      esc([t.prompt || t.label || ""].concat(schedLines(t, now)).filter(Boolean).join("\n") + "\n\nClick for the whole prompt and where it was set.")
+    }"><span class=k>${SCHED_MARK[t.source] || TASK_MARK.wakeup}</span><span class=l>${t.recurring ? "&#8635; " : ""}${
+      esc(t.label || t.prompt || t.id)}</span><span class=a>${esc(schedWhen(t, now))}</span></div>`;
   if (t.kind === "watch")
     return `<div class="tki" data-watch="${esc(t.url || "")}" title="${
       esc("Claude Code watches this artifact for comments and republishes, and tells the session; nothing waits on it. Click to open it.")
@@ -317,6 +362,24 @@ function drawTileTasks(){
     wbox.classList.toggle("open", watchesOpen);
     if (wbox.dataset.sig !== w){ wbox.innerHTML = w; wbox.dataset.sig = w; }
   }
+  const sbox = document.querySelector("#sessions .s.on .sc");
+  if (sbox){
+    const h = scheduledHtml(l.scheduled, now);
+    sbox.classList.toggle("open", scheduledOpen);
+    if (sbox.dataset.sig !== h){ sbox.innerHTML = h; sbox.dataset.sig = h; }
+  }
+}
+// Pure: the open tile's Scheduled line, below Watches and folded like it:
+// what the session set to run later, soonest first (2026-12-14, user
+// request: an agent acting hours after the last prompt should not be a
+// mystery). "" when there is nothing scheduled.
+function scheduledHtml(list, now){
+  if (!list.length) return "";
+  const next = schedWhen(list[0], now);
+  return `<button type=button class=tkh data-sched-toggle aria-expanded="${scheduledOpen}" title="${
+    esc("what this session set to run later, by itself: wakeups and cron jobs (they end with the session), and jobs it left to the machine's scheduler (they outlive it)")
+  }"><span class=ar>&#9656;</span>Scheduled · ${list.length}${next ? `<span class=nx>next ${esc(next)}</span>` : ""}</button><div class=tkl>${
+    list.map(t => taskRow(t, now)).join("")}</div>`;
 }
 // Pure: the open tile's Watches line, folded like Tasks: the artifacts Claude
 // Code watches for this session (comments and republishes reach it). "" when
@@ -348,6 +411,23 @@ function jumpToTool(){
   const t = [...$("#log").querySelectorAll(".tool")].pop();
   if (!t) return;
   t.scrollIntoView({block: "center"});
+  logFollow = logAtEnd($("#log"));
+  markAway();
+}
+
+// The tool call `id` in the chat (a scheduled job's, by its call): every
+// turn drawn first if it is further back than the chat shows.
+function jumpToCall(id){
+  let at = null;
+  logItems.forEach((it, i) => (it.blocks || []).forEach((b, j) => { if (!at && b.kind === "tool" && b.id === id) at = i + "." + j; }));
+  if (!at) return say("the call that set it is no longer in the conversation (compacted away)");
+  let btn = $("#log").querySelector(`[data-cpb="${at}"]`);
+  if (!btn){ showEarlier(true); btn = $("#log").querySelector(`[data-cpb="${at}"]`); }
+  const blk = btn && btn.closest(".blk");
+  if (!blk) return say("the call that set it is hidden - see View > Display shapes");
+  blk.scrollIntoView({block: "center"});
+  blk.classList.add("flash");
+  setTimeout(() => blk.classList.remove("flash"), 1600);
   logFollow = logAtEnd($("#log"));
   markAway();
 }
@@ -384,6 +464,8 @@ function taskActions(t){
   if (!t) return "";
   if (t.text && (t.kind === "shell" || t.kind === "monitor")) out.push(`<button class="ghost sm" data-tvact="copy">Copy output</button>`);
   if (t.path) out.push(`<button class="ghost sm" data-tvact="path" title="${esc(t.path)}">Copy path</button>`);
+  if (t.kind === "wakeup" && t.tool_id)
+    out.push(`<button class="ghost sm" data-tvact="call" title="the tool call that set it, in the chat">Show where it was set</button>`);
   // A Helper (2026-12-04) is the dispatcher's own child: stopped directly.
   if (t.kind === "helper" && !t.done)
     out.push(`<button class="ghost sm${tvArm === "hstop" ? " danger" : ""}" data-tvact="hstop" title="stop this Helper; nothing is sent to the session">${
@@ -437,7 +519,8 @@ function drawTaskView(){
     return;
   }
   const text = show.kind === "wakeup"
-    ? (show.fires_at ? "Fires at " + clock(show.fires_at) + (show.recurring ? ", and again after that" : "") + ".\n\n" : "") + (show.label || "")
+    ? (show.done ? "" : schedLines(show, now).join("\n") + "\n\n") + (show.outlives_session ? "What it runs:\n\n" : "What it will be asked:\n\n") +
+      (show.prompt || show.label || "")
     : show.kind === "hooks" ? (show.errors || []).map(e => (e.at ? clock(e.at) + "  " : "") + e.event + ": " + e.error).join("\n")
     : show.kind === "mcp" ? "MCP servers connected to this session:\n\n" + (show.servers || []).map(n => "  " + n).join("\n")
     : show.text || "";
@@ -486,6 +569,7 @@ $("#taskview").addEventListener("click", async e => {
       catch (x) { act.textContent = "copy failed"; }
       return;
     }
+    if (what === "call"){ closeTask(); jumpToCall(t.tool_id); return; }
     if (what === "hstop"){
       if (tvArm !== "hstop"){ tvArm = "hstop"; $("#tvhead").dataset.sig = ""; return drawTaskView(); }
       tvArm = "";

@@ -26,7 +26,7 @@ function stampHtml(b){
 
 function categoryOf(it, b){
   if (it.note) return "system";
-  if (b.kind === "text") return it.speaker === "you" ? "prompt" : "reply";
+  if (b.kind === "text") return it.speaker === "you" || it.speaker === "peer" ? "prompt" : "reply";
   return b.kind;
 }
 
@@ -67,6 +67,97 @@ function groupHtml(bs, inner, k, open){
     g.failed ? `<span class="gf">${g.failed} failed</span>` : ""}</summary><div class="gb">${inner}</div></details>`;
 }
 
+// -- turns from other sessions (2026-12-14) -------------------------------------
+// A request another session sent, the reply to one this session sent, or a
+// message Imperatorium delivered for someone else is not the person's: the
+// dispatcher gives it speaker `peer` and says who in `from`, and it is drawn
+// in a colour of its own. In a Helper's own conversation, its prompts are
+// the starting session's (`helperOf`, its name).
+function peerFrom(it, helperOf){
+  if (it.note) return "";
+  if (it.speaker === "peer") return it.from || SPEAKER.peer;
+  if (it.speaker === "you" && helperOf && !mateTurn(it)) return "from " + helperOf;
+  return "";
+}
+// Pure-ish: the name of the session that started Helper session `s`, or "".
+function helperStarter(s){
+  if (!s || !s.helper) return "";
+  const p = parentKey(s), parent = p && sessions.find(x => key(x) === p);
+  return parent ? nameOf(parent) : (s.helper.parent_name || "the session that started it");
+}
+
+// -- copying a block -----------------------------------------------------------
+// Every block of the chat has a copy button, and so does each code block in
+// it (2026-12-14, user request: no selecting and ctrl+C). It copies the
+// block's own text - a reply's Markdown, not the page drawn from it; a tool
+// call's command or argument; a result as the window has it (cut short if
+// the dispatcher cut it).
+const COPY_ICON = `<svg viewBox="0 0 16 16" width=12 height=12 aria-hidden=true><rect x=5.5 y=5.5 width=8 height=9 rx=1.5 /><path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h1" /></svg>`;
+const COPIED_ICON = `<svg viewBox="0 0 16 16" width=12 height=12 aria-hidden=true><path d="M3 8.5l3.2 3.2L13 4.8" stroke-linecap=round stroke-linejoin=round /></svg>`;
+const copyButton = (attr, what) =>
+  `<button type=button class=cpb ${attr} title="copy ${what}" aria-label="copy ${what}">${COPY_ICON}</button>`;
+
+// Pure: what a block's button says it copies.
+function copyWhat(it, b){
+  if (b.kind === "tool") return b.questions && b.questions.length ? "the questions"
+    : SHELL_TOOLS.test(b.name) ? "the command" : "the call";
+  if (b.kind === "result") return b.truncated ? "the result (as cut short here)" : "the result";
+  if (it.speaker === "peer") return "the message";
+  return {prompt: "the prompt", reply: "the reply", thinking: "the thinking", system: "the text"}[categoryOf(it, b)] || "the text";
+}
+
+// Pure: the text a block's button copies.
+function blockSource(b){
+  if (b.kind === "text"){
+    const mates = teammateParts(b.text);
+    return mates ? mates.map(p => p.text || p.summary || "").filter(Boolean).join("\n\n") : String(b.text == null ? "" : b.text);
+  }
+  if (b.kind === "tool"){
+    if (b.questions && b.questions.length)
+      return b.questions.map(q => [q.question].concat((q.options || []).map(o => "- " + (o.label || ""))).join("\n")).join("\n\n");
+    return [String(b.summary || b.name || ""), b.diff || ""].filter(Boolean).join("\n\n");
+  }
+  return String(b.text == null ? "" : b.text);
+}
+
+// Pure: each code block in `html` with a copy button of its own.
+function withCodeCopy(html){
+  return html.replace(/<pre class="code[\s\S]*?<\/pre>/g, m => `<div class=cwrap>${copyButton("data-cpc", "the code")}${m}</div>`);
+}
+
+// Pure: block `b` of turn `it`, drawn as `html`, with its copy button. `k`
+// is its place ("turn.block"), which the button names.
+function blockWrap(it, b, k, html){
+  return `<div class=blk>${copyButton(`data-cpb="${k}"`, copyWhat(it, b))}${withCodeCopy(html)}</div>`;
+}
+
+// Pure: the text a copy button in the chat names, from the conversation
+// (`items`) and the prompts on their way (`pend`); null when it is gone.
+function copySource(attrs, items, pend){
+  if (attrs.cpb != null){
+    const [i, j] = String(attrs.cpb).split(".").map(Number);
+    const b = items[i] && (items[i].blocks || [])[j];
+    return b ? blockSource(b) : null;
+  }
+  if (attrs.cpp != null){
+    const p = (pend || []).find(x => String(x.id) === String(attrs.cpp));
+    return p ? String(p.text || "") : null;
+  }
+  return null;
+}
+
+// A copy button was clicked: copy, and show it was done on the button.
+async function copyClicked(btn){
+  const pre = btn.dataset.cpc != null && btn.parentElement && btn.parentElement.querySelector("pre");
+  const text = pre ? pre.textContent : copySource(btn.dataset, logItems, pendingSent[selected]);
+  if (text == null) return say("that block is no longer here");
+  const ok = await copyText(text);
+  say(ok ? "copied" : "the browser would not copy it");
+  if (!ok) return;
+  btn.innerHTML = COPIED_ICON; btn.classList.add("done");
+  setTimeout(() => { btn.innerHTML = COPY_ICON; btn.classList.remove("done"); }, 1200);
+}
+
 // One turn's blocks as the controls say. `k` names a block by its place in
 // the conversation, so one opened by hand stays open across repaints; a
 // group is named "g" + its first block's.
@@ -75,7 +166,7 @@ function shapeBlocks(it, i, opened){
     const m = shapeOf(categoryOf(it, b));
     if (m === "hidden") return "";
     const k = i + "." + j;
-    return stampHtml(b) + (m === "compact" ? compactBlock(b, k, opened.has(k)) : renderBlock(b));
+    return stampHtml(b) + blockWrap(it, b, k, m === "compact" ? compactBlock(b, k, opened.has(k)) : renderBlock(b));
   };
   if (!groupTools) return it.blocks.map(one).join("");
   let out = "", run = [];
@@ -139,7 +230,7 @@ function setLog(items, sig, force){
     finds.at = Math.min(Math.max(finds.at, 0), finds.hits.length - 1);
   }
   drawLog(force);
-  const asked = items.filter(it => it.speaker === "you" && !mateTurn(it)).pop();
+  const asked = items.filter(it => (it.speaker === "you" || it.speaker === "peer") && !mateTurn(it)).pop();
   currentPrompt = asked ? asked.blocks.filter(b => b.kind === "text").map(b => b.text).join("\n\n") : "";
   drawCurrent();
 }
@@ -231,6 +322,8 @@ function drawLog(force){
   const earlier = start ? `<div class="earlier"><button data-earlier="1">show ${Math.min(start, LOG_STEP)} earlier</button>${
     start > LOG_STEP ? ` <button data-earlier="all">show all ${start}</button>` : ""}</div>` : "";
   const findSet = new Set(finds.hits);
+  // A Helper's own prompts come from the session that started it.
+  const helperOf = helperStarter(current());
   toolNames = new Map(); toolResults = new Map();
   for (const it of logItems) for (const b of it.blocks){
     if (b.kind === "tool" && b.id){ toolNames.set(b.id, b.name); if (b.questions) b.session = selected; }
@@ -251,14 +344,15 @@ function drawLog(force){
     let html;
     if (it.note === SUMMARY_NOTE)
       html = shapeOf("system") === "hidden" ? "" : `<details class="compact"><summary>compacted here - show the summary it kept</summary>${
-        renderBlocks(it.blocks)}</details>`;
+        it.blocks.map((b, j) => blockWrap(it, b, i + "." + j, renderBlock(b))).join("")}</details>`;
     else if (helperHead(it))
       html = helperTurnHtml(it, helperHead(it), shapeBlocks(it, i, opened), i, findSet.has(i));
     else {
       const body = shapeBlocks(it, i, opened);
       const mate = mateTurn(it);
-      html = !body ? "" : `<div class="turn${mate ? " mate-turn" : it.speaker === "you" ? " you-turn" : ""}${it.note ? " sys" : ""}${findSet.has(i) ? " found" : ""}" data-i="${i}"><div class="who ${mate ? "mate" : esc(it.speaker || it.role)}">${
-        esc(mate ? "teammate" : it.note || SPEAKER[it.speaker] || it.speaker || it.role)}${it.via ? ` <span class="via" title="arrived through the session inbox: the window, the palette, impctl or another session">via inbox</span>` : ""}</div>${body}</div>`;
+      const from = peerFrom(it, helperOf);
+      html = !body ? "" : `<div class="turn${mate ? " mate-turn" : from ? " peer-turn" : it.speaker === "you" ? " you-turn" : ""}${it.note ? " sys" : ""}${findSet.has(i) ? " found" : ""}" data-i="${i}"><div class="who ${mate ? "mate" : from ? "peer" : esc(it.speaker || it.role)}">${
+        esc(mate ? "teammate" : from || it.note || SPEAKER[it.speaker] || it.speaker || it.role)}${it.via && !from ? ` <span class="via" title="arrived through the session inbox: the window, the palette, impctl or another session">via inbox</span>` : ""}</div>${body}</div>`;
     }
     if (html) want.push({i, html, sig: findSet.has(i) ? html + "\0" + finds.q : html});
   });
@@ -312,8 +406,8 @@ function pendingHtml(p){
   return `<div class="turn you-turn pend ${p.state}" data-pend="${p.id}"><div class="who you">${esc(SPEAKER.you)}<span class="pnote">${
     esc(note)}</span>${p.state === "sending" ? "" : `<button class="ghost tiny" data-unpend="${p.id}" title="${
     p.state === "failed" ? "dismiss - the text is still in the prompt box" : "stop showing this here - it was sent"}" aria-label="dismiss">&#10005;</button>`}${
-    p.state === "failed" && p.show ? `<button class="ghost tiny" data-showwin title="bring this session's terminal window to the front, to run it there">Show Window</button>` : ""}</div>${
-    renderText(p.text)}</div>`;
+    p.state === "failed" && p.show ? `<button class="ghost tiny" data-showwin title="bring this session's terminal window to the front, to run it there">Show Window</button>` : ""}</div><div class=blk>${
+    copyButton(`data-cpp="${p.id}"`, "the prompt")}${withCodeCopy(renderText(p.text))}</div></div>`;
 }
 
 function addPending(k, text){

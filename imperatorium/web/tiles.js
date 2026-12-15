@@ -248,7 +248,7 @@ function tile(s, short, depth){
       // Pin and close sit in the open tile's top right corner (2026-11-16);
       // a closed tile has none.
       open && !s.provisional ? `<span class="acts">${acts}</span>` : ""}</div><div class="stl st-${dot}" title="${esc(label)}">${
-      esc(label)}</div>${lines}${details}${open && !s.provisional ? `<div class="tk"></div><div class="wt"></div>` : ""}
+      esc(label)}</div>${lines}${details}${open && !s.provisional ? `<div class="tk"></div><div class="wt"></div><div class="sc"></div>` : ""}
   </div>`;
 }
 
@@ -334,7 +334,7 @@ function forkOrder(list){
 // as its header, the answer folded beneath it (2026-12-04).
 // Pure: the header's parts, or null for any other turn.
 function helperHead(it){
-  if (!it || it.speaker !== "you") return null;
+  if (!it || (it.speaker !== "you" && it.speaker !== "peer")) return null;
   const b = (it.blocks || []).find(x => x.kind === "text");
   // A prompt the mod delivered may still lead with the dispatcher's
   // "[Delivered by Imperatorium ...]" note (conversation.rs ORIGIN_NOTE).

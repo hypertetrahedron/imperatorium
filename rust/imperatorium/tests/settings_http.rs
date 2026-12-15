@@ -316,3 +316,48 @@ fn the_settings_css_has_no_control_characters() {
     assert!(bad.is_empty(), "{bad:?}");
     assert!(css.contains("content:\" \\2022\""));
 }
+
+/// 2026-12-14 (user request): the button beside Settings, and Settings >
+/// Stream Deck, switch whether Imperatorium drives the deck. The switch is
+/// saved like any setting, applies at once, and while it is off the deck's
+/// own presses are refused.
+#[test]
+fn the_stream_deck_switch_applies_at_once_and_refuses_the_deck_while_off() {
+    let d = start();
+    let (code, got) = d.get("/api/streamdeck");
+    assert_eq!(code, 200, "{got}");
+    assert_eq!(got["enabled"], json!(true), "on unless set off: {got}");
+    assert_eq!(got["running"], json!(false), "no surface has asked: {got}");
+
+    // The surface's poll says what it holds; the window reads it back.
+    let (_, got) = d.get("/api/streamdeck?beat=1&connected=1&device=Mk2&keys=15");
+    assert_eq!((got["running"].clone(), got["connected"].clone()), (json!(true), json!(true)), "{got}");
+    let (_, got) = d.get("/api/streamdeck");
+    assert_eq!((got["device"].clone(), got["keys"].clone()), (json!("Mk2"), json!(15)), "{got}");
+
+    // Only the window switches it.
+    let (code, _) = d.post_raw("/api/settings", &json!({"changes": {"streamdeck.enabled": false}}));
+    assert_eq!(code, 403);
+    let got = save(&d, json!({"streamdeck.enabled": false}));
+    assert_eq!(got["ok"], true, "{got}");
+    assert_eq!(got["restart"], json!([]), "applies at once: {got}");
+    assert_eq!(on_disk(&d)["streamdeck"]["enabled"], json!(false));
+    assert_eq!(field(&d, "streamdeck.enabled")["value"], json!(false));
+    let (_, got) = d.get("/api/streamdeck?beat=1&connected=0&keys=0");
+    assert_eq!(got["enabled"], json!(false), "{got}");
+    assert_eq!(got["connected"], json!(false), "the surface let it go: {got}");
+
+    // A press that names the deck is refused; one that does not is not.
+    let (_, got) = d.post_raw("/api/focus", &json!({"project": "nowhere", "who": "streamdeck"}));
+    assert_eq!(got["ok"], json!(false), "{got}");
+    assert!(got["error"].as_str().unwrap_or("").contains("switched off"), "{got}");
+    let (_, got) = d.post_raw("/api/focus", &json!({"project": "nowhere"}));
+    assert!(!got.to_string().contains("switched off"), "{got}");
+
+    // Back on: the deck's presses go through again.
+    assert_eq!(save(&d, json!({"streamdeck.enabled": true}))["ok"], true);
+    let (_, got) = d.get("/api/streamdeck");
+    assert_eq!(got["enabled"], json!(true), "{got}");
+    let (_, got) = d.post_raw("/api/focus", &json!({"project": "nowhere", "who": "streamdeck"}));
+    assert!(!got.to_string().contains("switched off"), "{got}");
+}

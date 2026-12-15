@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
+use crate::locks::LockExt;
 use crate::pyish::{py_str, truthy};
 
 type Row = Map<String, Value>;
@@ -323,7 +324,7 @@ impl Surface {
             return None; // the info key, or a decision key not yet armed
         }
         let sl = self.slots.get(key)?;
-        let mut payload = json!({"project": sl.project});
+        let mut payload = json!({"project": sl.project, "who": "streamdeck"});
         if let Some(r) = &sl.row {
             payload["session_id"] = r.get("sessionId").cloned().unwrap_or(Value::Null);
         }
@@ -469,14 +470,40 @@ fn api(path: &str, payload: Option<&Value>) -> Result<Value, String> {
 }
 
 struct Board {
+    /// Imperatorium may drive the deck (`streamdeck.enabled`).
+    enabled: bool,
     sessions: Vec<Row>,
     pending: Vec<Value>,
     by_path: HashMap<String, String>,
 }
 
-/// One poll: sessions, parked requests, the catalogue. Err while the
-/// dispatcher is restarting - the keys say so rather than the surface exit.
-fn poll() -> Result<Board, String> {
+/// What the surface holds, told to the dispatcher on each poll.
+#[derive(Clone, Default)]
+struct Held {
+    connected: bool,
+    device: String,
+    keys: usize,
+}
+
+/// Pure: the query of the surface's poll of the switch.
+fn beat_query(h: &Held) -> String {
+    let device: String = h.device.chars().filter(char::is_ascii_alphanumeric).collect();
+    format!("/api/streamdeck?beat=1&connected={}&device={device}&keys={}", u8::from(h.connected), h.keys)
+}
+
+/// Pure: whether the switch is on, from its answer. A dispatcher too old
+/// to have the switch (an error) drives the deck, as before.
+fn switch_on(answer: Result<Value, String>) -> bool {
+    answer.ok().and_then(|v| v.get("enabled").and_then(Value::as_bool)).unwrap_or(true)
+}
+
+/// One poll: the switch, then (while it is on) sessions, parked requests,
+/// the catalogue. Err while the dispatcher is restarting - the keys say so
+/// rather than the surface exit.
+fn poll(held: &Held) -> Result<Board, String> {
+    if !switch_on(api(&beat_query(held), None)) {
+        return Ok(Board { enabled: false, sessions: vec![], pending: vec![], by_path: HashMap::new() });
+    }
     let sessions = api("/api/sessions", None)?
         .get("sessions")
         .and_then(Value::as_array)
@@ -505,7 +532,7 @@ fn poll() -> Result<Board, String> {
             }
         }
     }
-    Ok(Board { sessions, pending, by_path })
+    Ok(Board { enabled: true, sessions, pending, by_path })
 }
 
 fn pinned(home: Option<&str>) -> Vec<String> {
@@ -536,7 +563,7 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
     if let Some(dir) = preview {
         let fonts = Fonts::load();
         let mut surface = Surface::new(15, pinned(home));
-        let board = match poll() {
+        let board = match poll(&Held::default()) {
             Ok(b) => b,
             Err(e) => {
                 eprintln!("streamdeck: dispatcher unreachable: {e}");
@@ -555,48 +582,153 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
         }
         return 0;
     }
-    let hid = match elgato_streamdeck::new_hidapi() {
+    let mut hid = match elgato_streamdeck::new_hidapi() {
         Ok(h) => h,
         Err(e) => {
             eprintln!("streamdeck: {e}");
             return 1;
         }
     };
-    let Some((kind, serial)) = elgato_streamdeck::list_devices(&hid).into_iter().next() else {
-        eprintln!("no Stream Deck found");
-        return 1;
-    };
-    let deck = match elgato_streamdeck::StreamDeck::connect(&hid, kind, &serial) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("streamdeck: {e:?}");
-            return 1;
+    let held = std::sync::Arc::new(std::sync::Mutex::new(Held::default()));
+    // Polls on their own thread: a slow dispatcher never stalls the keys.
+    let (tx, rx) = mpsc::channel::<Result<Board, String>>();
+    {
+        let held = std::sync::Arc::clone(&held);
+        std::thread::spawn(move || loop {
+            let now = held.lk().clone();
+            if tx.send(poll(&now)).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs_f64(POLL_SECONDS));
+        });
+    }
+    let fonts = Fonts::load();
+    // Not taken until the first poll says the switch is on: a deck switched
+    // off is never taken, not even for a moment at start.
+    let mut enabled = false;
+    let mut first: Option<Result<Board, String>> = None;
+    let mut missing_said = false;
+    loop {
+        // Not driving the deck: wait for the switch, then for a deck.
+        match rx.recv_timeout(Duration::from_secs_f64(POLL_SECONDS * 2.0)) {
+            Ok(got) => {
+                if let Ok(b) = &got {
+                    enabled = b.enabled;
+                }
+                first = Some(got);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return 1,
         }
-    };
+        if wanted(enabled, false) != Step::Take {
+            continue;
+        }
+        let _ = elgato_streamdeck::refresh_device_list(&mut hid);
+        let Some((kind, serial)) = elgato_streamdeck::list_devices(&hid).into_iter().next() else {
+            if !missing_said {
+                eprintln!("no Stream Deck found; waiting for one");
+                missing_said = true;
+            }
+            continue;
+        };
+        let deck = match elgato_streamdeck::StreamDeck::connect(&hid, kind, &serial) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("streamdeck: {e:?}");
+                continue;
+            }
+        };
+        missing_said = false;
+        let keys = kind.key_count() as usize;
+        *held.lk() = Held { connected: true, device: format!("{kind:?}"), keys };
+        println!("{kind:?}, {keys} keys");
+        let why = drive(&deck, &rx, &fonts, brightness, once, pinned(home), first.take());
+        *held.lk() = Held::default();
+        match why {
+            Let::Off => {
+                // Blank keys, then the deck's own logo: it is no longer
+                // ours, and Elgato's software may take it.
+                let _ = deck.clear_all_button_images();
+                let _ = deck.flush();
+                let _ = deck.reset();
+                enabled = false;
+                println!("switched off in Imperatorium: the deck is let go");
+            }
+            Let::Gone => println!("the deck went away; waiting for it"),
+            Let::Once => return 0,
+            Let::Quit => return 1,
+        }
+        // `deck` is dropped here: the device is closed.
+    }
+}
+
+/// What the surface does about the deck, given the switch and whether it
+/// holds one.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Take,
+    Keep,
+    LetGo,
+    Wait,
+}
+
+/// Pure: the switch and the deck held decide what to do.
+fn wanted(enabled: bool, holding: bool) -> Step {
+    match (enabled, holding) {
+        (true, false) => Step::Take,
+        (true, true) => Step::Keep,
+        (false, true) => Step::LetGo,
+        (false, false) => Step::Wait,
+    }
+}
+
+/// Why `drive` gave the deck back.
+enum Let {
+    /// Switched off in Imperatorium.
+    Off,
+    /// Unplugged, or it stopped answering.
+    Gone,
+    /// `--once`: one frame drawn.
+    Once,
+    /// The poll thread is gone.
+    Quit,
+}
+
+/// Draws the keys and reads the presses until the deck is switched off or
+/// goes away. `first` is a poll already taken, if any.
+fn drive(
+    deck: &elgato_streamdeck::StreamDeck,
+    rx: &mpsc::Receiver<Result<Board, String>>,
+    fonts: &Fonts,
+    brightness: u8,
+    once: bool,
+    pinned: Vec<String>,
+    first: Option<Result<Board, String>>,
+) -> Let {
+    let kind = deck.kind();
     let _ = deck.reset();
     let _ = deck.set_brightness(brightness);
     let keys = kind.key_count() as usize;
     let size = kind.key_image_format().size;
     let size = (size.0 as u32, size.1 as u32);
-    println!("{kind:?}, {keys} keys");
-    let fonts = Fonts::load();
-    let mut surface = Surface::new(keys, pinned(home));
-
-    // Polls on their own thread: a slow dispatcher never stalls the keys.
-    let (tx, rx) = mpsc::channel::<Result<Board, String>>();
-    std::thread::spawn(move || loop {
-        if tx.send(poll()).is_err() {
-            return;
-        }
-        std::thread::sleep(Duration::from_secs_f64(POLL_SECONDS));
-    });
+    let mut surface = Surface::new(keys, pinned);
     let mut slots: Vec<Slot> = vec![];
     let mut down = vec![false; keys];
+    let mut waiting = first;
     loop {
         let mut fresh = false;
-        while let Ok(got) = rx.try_recv() {
+        loop {
+            let got = match waiting.take() {
+                Some(g) => g,
+                None => match rx.try_recv() {
+                    Ok(g) => g,
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => return Let::Quit,
+                },
+            };
             fresh = true;
             match got {
+                Ok(b) if wanted(b.enabled, true) == Step::LetGo => return Let::Off,
                 Ok(b) => {
                     surface.set_decision(&b.pending, crate::timing::now());
                     slots = surface.layout(&b.sessions, &b.by_path);
@@ -610,14 +742,14 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
         }
         if fresh || surface.flashing() {
             for (key, look) in surface.paint(slots.clone(), crate::timing::now()) {
-                if let Err(e) = deck.set_button_image(key as u8, render(&fonts, size, &look)) {
+                if let Err(e) = deck.set_button_image(key as u8, render(fonts, size, &look)) {
                     eprintln!("key {key}: {e:?}");
                     surface.repaint_all();
                 }
             }
             let _ = deck.flush();
             if once && fresh {
-                return 0; // --once: one frame from one poll
+                return Let::Once; // --once: one frame from one poll
             }
         }
         match deck.read_input(Some(Duration::from_millis(100))) {
@@ -638,8 +770,8 @@ pub fn main(args: &[String], home: Option<&str>) -> i32 {
             }
             Ok(_) => {}
             Err(e) => {
-                eprintln!("streamdeck: {e:?}; the deck went away");
-                return 1;
+                eprintln!("streamdeck: {e:?}");
+                return Let::Gone;
             }
         }
     }
@@ -897,6 +1029,29 @@ mod surface_tests {
     }
 
     #[test]
+    fn the_switch_decides_whether_the_deck_is_held() {
+        assert_eq!(wanted(true, false), Step::Take);
+        assert_eq!(wanted(true, true), Step::Keep);
+        assert_eq!(wanted(false, true), Step::LetGo);
+        assert_eq!(wanted(false, false), Step::Wait);
+    }
+
+    #[test]
+    fn the_poll_tells_the_dispatcher_what_it_holds() {
+        assert_eq!(beat_query(&Held::default()), "/api/streamdeck?beat=1&connected=0&device=&keys=0");
+        let h = Held { connected: true, device: "Mk2 (rev 2)&x=1".into(), keys: 15 };
+        assert_eq!(beat_query(&h), "/api/streamdeck?beat=1&connected=1&device=Mk2rev2x1&keys=15");
+    }
+
+    #[test]
+    fn an_older_dispatcher_without_the_switch_still_gets_the_deck_driven() {
+        assert!(switch_on(Ok(json!({"enabled": true}))));
+        assert!(!switch_on(Ok(json!({"enabled": false}))));
+        assert!(switch_on(Err("/api/streamdeck answered 404".into())));
+        assert!(switch_on(Ok(json!({"error": "no such path"}))));
+    }
+
+    #[test]
     fn a_press_on_an_empty_slot_does_nothing() {
         let s = Surface::new(15, vec![]);
         assert_eq!(s.press(7, 0.0), None); // no slots: no API call
@@ -908,7 +1063,7 @@ mod surface_tests {
         s.slots = s.layout(&[row("Y:/projects-software/gem-trip", json!({"sessionId": "x"}))], &by_path());
         let (path, payload) = s.press(0, 0.0).unwrap();
         assert_eq!(path, "/api/focus");
-        assert_eq!(payload, json!({"project": "gem-trip", "session_id": "x"}));
+        assert_eq!(payload, json!({"project": "gem-trip", "session_id": "x", "who": "streamdeck"}));
     }
 
     #[test]

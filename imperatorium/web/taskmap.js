@@ -105,6 +105,19 @@ function mapModel(data, rows, opts, open){
   const resAll = new Map(((opts.network !== false && netData.resources) || [])
     .filter(r => opts.claude || r.group !== "claude").map(r => [r.id, Object.assign({}, r, {kind: "resource"})]));
   const netLinks = (netData.links || []).filter(l => resAll.has(l.to) && by.has(l.from));
+  // What each session set to run later (2026-12-14, user request): a pill
+  // at the end of its row, as a host is; the Map Bar's Scheduled shows them.
+  // A session with one keeps its row even when nothing else would show it.
+  if (opts.scheduled !== false) for (const n of nodes){
+    if (n.kind !== "session") continue;
+    // A finished session's own jobs ended with it; the machine's did not.
+    for (const it of (n.scheduled || []).filter(x => n.state !== "finished" || x.outlives_session)){
+      const id = "sched:" + n.id + ":" + it.id;
+      resAll.set(id, Object.assign({}, it, {id, item: it.id, kind: "resource", group: "sched", live: false,
+        name: it.label || it.prompt || it.source || "a scheduled job", last: it.fires_at}));
+      netLinks.push({from: n.id, to: id, sched: true, live: false, last: it.fires_at, via: [it.source || "scheduled"]});
+    }
+  }
   // A shared Helper shows while it (or a fork) works or needs you, has a
   // request on the map, or reached the network; an idle one folds into the
   // "N idle shared Helpers" button (2026-12-12), and All sessions shows it.
@@ -161,7 +174,10 @@ function mapModel(data, rows, opts, open){
     r.dim = dimming && mine.every(l => !focus.has(l.from));
   }
   for (const l of links) l.dim = dimming && !focus.has(l.from);
-  for (const n of nodes) n.hosts = links.filter(l => l.from === n.id).length;
+  for (const n of nodes){
+    n.hosts = links.filter(l => l.from === n.id && !l.sched).length;
+    n.scheduledN = links.filter(l => l.from === n.id && l.sched).length;
+  }
   return {tasks, orphans, alone, aloneShown: [], shared, shown, idleShared: idleShared.length, idleOpen, reqs, by, dimming, now: data && data.now,
           net: {resources, links, by: new Map(resources.map(r => [r.id, r]))},
           counts: {tasks: tasks.length, agents: shown.length, needs: needs.length, alone: alone.length}};
@@ -182,6 +198,7 @@ function mapAgo(now, t){
 // Pure: a host's pill at the end of a row. `r.also` is how many other rows
 // reached it too.
 function mapNetCardHtml(r, sel, now){
+  if (r.group === "sched") return mapSchedCardHtml(r, sel, now);
   const meta = [r.live ? "open now" : mapAgo(now, r.last), r.also ? "in " + (r.also + 1) + " rows" : ""].filter(Boolean).join(" · ");
   const cls = ["mcard", "mnet", "g-" + r.group, r.live ? "live" : "", r.id === sel ? "on" : "", r.dim ? "dim" : "", r.far ? "far" : ""].filter(Boolean).join(" ");
   const tip = [r.name].concat(r.addrs || []).join("\n");
@@ -197,7 +214,48 @@ function mapNetVia(l){
 }
 
 // Pure: the details of a host picked.
+// -- scheduled jobs (2026-12-14) --------------------------------------------
+// What a session set to run later (scheduled.rs on the dispatcher): a pill at
+// the end of its row, after the hosts, picked as a host is.
+const MAP_SCHEDKIND = {CronCreate: "CRON", ScheduleWakeup: "WAKEUP", schtasks: "WINDOWS TASK", "Register-ScheduledTask": "WINDOWS TASK",
+  crontab: "CRONTAB", at: "AT", "systemd-run": "TIMER", "systemd timer": "TIMER", launchd: "LAUNCHD"};
+// Pure: when a scheduled job runs, from `now`: "in 3 h", "in 12 min", "due".
+function mapIn(now, t){
+  if (!t) return "";
+  const s = t - (now || 0);
+  return s <= 0 ? "due" : s < 3600 ? "in " + Math.max(1, Math.round(s / 60)) + " min"
+    : s < 2 * 86400 ? "in " + Math.round(s / 3600) + " h" : "in " + Math.round(s / 86400) + " days";
+}
+// Pure: a scheduled job's pill.
+function mapSchedCardHtml(r, sel, now){
+  const meta = [mapIn(now, r.fires_at), r.recurring ? "repeats" : "", r.also ? "in " + (r.also + 1) + " rows" : ""].filter(Boolean).join(" · ");
+  const cls = ["mcard", "mnet", "g-sched", r.outlives_session ? "os" : "", r.id === sel ? "on" : "", r.dim ? "dim" : "", r.far ? "far" : ""].filter(Boolean).join(" ");
+  const tip = [r.prompt || r.name, r.cron ? "cron " + r.cron : "", "click for when, and what set it"].filter(Boolean).join("\n");
+  return `<button class="${cls}" data-mapnode="${esc(r.id)}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px" title="${esc(tip)}">` +
+    `<span class=ml><span class=mk>${esc(MAP_SCHEDKIND[r.source] || "SCHEDULED")}</span> <b>${esc(r.name)}</b></span>` +
+    `<span class=ml>${r.recurring ? "&#8635; " : ""}${esc(meta)}</span></button>`;
+}
+// Pure: the details of a scheduled job picked.
+function mapSchedDetailHtml(r, m, clock){
+  const link = ((m.net && m.net.links) || []).find(l => l.to === r.id);
+  const n = link && m.by.get(link.from);
+  const late = r.late_up_to >= 60 ? "up to " + Math.round(r.late_up_to / 60) + " min late" : "";
+  const rows = [["Set by", (r.source || "a scheduled job") + (n ? " in " + n.name : "")],
+    ["Next run", r.fires_at ? (clock(r.fires_at) || "") + " (" + mapIn(m.now, r.fires_at) + ")" : "not known"],
+    ["Repeats", r.recurring ? "yes" + (r.cron ? ", " + r.cron : "") + (late ? "; " + late : "") : r.cron ? "no (" + r.cron + ")" : ""],
+    ["Last run", r.expires_at ? (clock(r.expires_at) || "") + " (a repeating job ends after 30 days)" : ""],
+    ["Set", r.created ? (clock(r.created) || "") + " (" + mapAgo(m.now, r.created) + ")" : ""],
+    ["Machine", r.outlives_session ? (r.host || "this one") + (r.confirmed ? (r.state ? "; Windows says " + r.state : "") : "; not checked with the machine") : ""]];
+  return `<div class=mkind>${esc(MAP_SCHEDKIND[r.source] || "SCHEDULED")}</div><h2 class=mname>${esc(r.name)}</h2>` +
+    `<span class=mpill>${esc(mapIn(m.now, r.fires_at) || "scheduled")}</span>` +
+    `<dl class=mdl>${rows.filter(x => x[1]).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` +
+    `<h3 class=mh3>${r.outlives_session ? "What it runs" : "What it will be asked"}</h3><div class=mq><div class=mmute>${esc(r.prompt || r.name)}</div></div>` +
+    `<div class=mmute>${r.outlives_session ? "The machine's scheduler runs it, whether or not the session is there, until it is deleted."
+      : "It runs in its session, only while that session is idle, and ends with it."}</div>`;
+}
+
 function mapNetDetailHtml(r, m, clock){
+  if (r.group === "sched") return mapSchedDetailHtml(r, m, clock);
   const links = ((m.net && m.net.links) || []).filter(l => l.to === r.id).sort((a, b) => (b.live - a.live) || (b.last || 0) - (a.last || 0));
   const rows = [["Kind", MAP_NETGROUP[r.group] || r.group], ["Addresses", (r.addrs || []).join(", ")],
     ["Ports", (r.ports || []).join(", ")], ["Programs", (r.exe || []).join(", ")],
@@ -506,6 +564,7 @@ function mapCardHtml(n, sel, far){
     ? [n.model ? n.model + " builds" : "", (n.reviewers || []).join(" + ") + ((n.reviewers || []).length ? " review" : ""), fmtMoney(n.cost)]
     : [n.model, n.kind === "helper" ? n.access : "", n.worktree ? "worktree" : "", n.host ? "on " + n.host : "", fmtMoney(n.cost)];
   if (n.hosts) meta.push(n.hosts + " host" + (n.hosts === 1 ? "" : "s"));
+  if (n.scheduledN) meta.push(n.scheduledN + " scheduled");
   const name = n.kind === "relay" ? n.id + (n.task ? " · " + n.task : "") : n.name;
   const lines = [`<span class=ml><span class="mk k-${n.kind === "session" ? "session" : n.kind === "relay" ? "relay" : "helper"}">${mapKindWord(n)}</span> <b>${esc(name)}</b></span>`,
     `<span class=ml>${esc(meta.filter(Boolean).join(" · "))}</span>`];
@@ -648,12 +707,18 @@ function mapDetailHtml(n, m, clock){
     `<div class=mbtns>${btns.map(([a, l, c]) => `<button class="sm ${c}" data-mapact="${a}">${esc(l)}</button>`).join("")}</div><div id=mapnote class=mmute></div>`;
 }
 
-// Pure: the hosts a card reaches, for its details ("" when none).
+// Pure: the hosts a card reaches, then what it set to run later, for its
+// details ("" when neither).
 function mapNetOfHtml(n, m){
   const net = m.net || {};
-  const links = (net.links || []).filter(l => l.from === n.id).sort((a, b) => (b.live - a.live) || (b.last || 0) - (a.last || 0));
-  if (!links.length) return "";
-  return `<h3 class=mh3>Network</h3>` + links.map(l => {
+  const mine = (net.links || []).filter(l => l.from === n.id);
+  const links = mine.filter(l => !l.sched).sort((a, b) => (b.live - a.live) || (b.last || 0) - (a.last || 0));
+  const sched = mine.filter(l => l.sched).map(l => net.by && net.by.get(l.to)).filter(Boolean);
+  const later = !sched.length ? "" : `<h3 class=mh3>Scheduled</h3>` + sched.map(r =>
+    `<div class=mq><div><b>${esc(r.name)}</b> <span class=mqs>${esc(mapIn(m.now, r.fires_at))}${r.recurring ? " · repeats" : ""}</span></div>` +
+    `<div class=mmute>${esc(r.source || "scheduled")}</div></div>`).join("");
+  if (!links.length) return later;
+  return later + `<h3 class=mh3>Network</h3>` + links.map(l => {
     const r = net.by && net.by.get(l.to);
     return `<div class=mq><div><b>${esc(r ? r.name : l.to)}</b> <span class="mqs${l.live ? " open" : ""}">${esc(l.live ? "open now" : mapAgo(m.now, l.last))}</span></div>` +
       `<div class=mmute>${esc(mapNetVia(l))}</div></div>`;
@@ -710,7 +775,7 @@ function mapTimeHtml(lay, data, now, clock){
 const mapHost = {shown: () => false, openSession: k => {}, counted: m => {}};
 let mapData = null, mapSel = null, mapTicks = 0, mapLoading = false;
 const mapOpen = new Set(), mapProjects = new Map();
-const mapOpts = {finished: true, focus: false, all: false, network: true, claude: false};
+const mapOpts = {finished: true, focus: false, all: false, network: true, claude: false, scheduled: true};
 try { Object.assign(mapOpts, JSON.parse(localStorage.getItem("imperatorium.map") || "{}")); } catch (e) {}
 const MAP_SUB = "how the sessions, Helpers and Relays on each task work together - click a card for its details, double-click to open its conversation";
 
@@ -728,6 +793,7 @@ function mapFrameHtml(extra){
     `<button class=tiny data-mapopt=all aria-pressed=false title="also show the sessions working on their own">All sessions</button>` +
     `<button class=tiny data-mapopt=network aria-pressed=true title="show the hosts each card reached in the last hour: what its tool calls named and what its processes connected to">Network</button>` +
     `<button class=tiny data-mapopt=claude aria-pressed=false title="also show Claude Code's own traffic (the model API, telemetry, sign-in), which every session has">Claude Code traffic</button>` +
+    `<button class=tiny data-mapopt=scheduled aria-pressed=true title="show what each session set to run later by itself: wakeups and cron jobs">Scheduled</button>` +
     (extra || "") + `</span></div>` +
     `<div id=mapbody><div id=mapscroll><div id=mapcanvas></div></div><aside id=mapside aria-label="the card picked"></aside></div><div id=maptime></div>`;
 }
