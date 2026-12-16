@@ -3,8 +3,8 @@
 // session asks it something; the Map Button (beside the Matrix Button,
 // 2026-12-12) shows the task as a tree, the card she clicks in detail, and a
 // timeline; Focus fades all but what needs her; picking a session's tile
-// leaves the Map; Pop out moves it to its own window and Back to main window
-// brings it back.
+// leaves the Map; Pop out moves it to its own window, and closing that
+// window and clicking the Map Button brings it back.
 import { makeProject } from "../lib/sandbox.mjs";
 
 export default {
@@ -113,9 +113,10 @@ export default {
       // The button brings the popped-out window forward rather than a second map here.
       await d.click("#mapbtn");
       d.observe("viewAfterButton", await page.evaluate(() => view));
-      const closed = p2.waitForEvent("close", { timeout: 8000 });
-      await p2.locator("#mapdock").click();
-      await closed;
+      // No Back to main window since 2026-12-15: closing the window is the way back.
+      await p2.close();
+      await d.waitFor("the button unlit once the window closed", { fn: () => !document.querySelector("#mapbtn").classList.contains("on"), arg: null }, { timeout: 8000 });
+      await d.click("#mapbtn");
       await d.waitFor("the Map back here", { fn: () => view === "map" && !document.querySelector("#mapview").hidden, arg: null }, { timeout: 8000 });
       d.observe("backHere", await page.evaluate(() => [view, document.querySelector("#mapcanvas .mcard") !== null]));
       await d.click("#mapbtn");

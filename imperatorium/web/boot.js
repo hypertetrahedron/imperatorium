@@ -500,8 +500,8 @@ function reloadForNewDispatcher(){
 
 // Named, so a popped-out Chat Matrix or Map can find this window again;
 // opened by one to show a session, it selects that session once it is
-// listed, and opened by Back to main window, it shows that view (once
-// views.js, after this file, has loaded).
+// listed, and opened with ?view=matrix or ?view=map, it shows that view
+// (once views.js, after this file, has loaded).
 window.name = "imperatorium-main";
 {
   const q = new URLSearchParams(location.search), asked = q.get("session"), v = q.get("view");

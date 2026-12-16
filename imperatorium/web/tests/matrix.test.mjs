@@ -162,11 +162,14 @@ describe("ChatMatrix", () => {
     assert.deepEqual(run("map", true), ["raise matrix"]);
   });
 
-  it("the popped-out page is a page of its own, with a way to dock it", () => {
+  it("the popped-out page is a page of its own, the grid in the whole window", () => {
+    // 2026-12-15 (user request): no bar with the name, a line about it and
+    // Back to main window; closing the window is the way back.
     const page = renderMatrix();
     assertIn("<title>Chat Matrix</title>", page);
-    assertIn("<body class=mxpage>", page);
-    assertIn("id=mxdock", page);
+    assertIn("<body class=mxpage><div id=mx>", page);
+    assertNotIn("id=mxbar", page);
+    assertNotIn(">Back to main window<", page);
   });
 
   it("its styles stay inside the matrix, so the main window's tiles are left alone", () => {
@@ -217,7 +220,7 @@ describe("ChatMatrix", () => {
     assertIn(".tile.attn{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}", MATRIX_CSS);
   });
 
-  it("the main window selects what the popped-out matrix asks for, and takes it back", () => {
+  it("the main window selects what the popped-out matrix asks for, and hears it close", () => {
     const got = evalJson(cat(
       "let sent = [], picked = [], followed = [], shown = [], seen = [], sessions = [{sessionId: 'a'}];",
       "const key = s => s.sessionId, select = id => picked.push(id),",
@@ -228,11 +231,11 @@ describe("ChatMatrix", () => {
       "popHeard('matrix', {select: 'a'});",
       "popHeard('matrix', {select: 'later'});",
       "popHeard('matrix', 'open'); seen.push(pops.matrix.seen);",
-      "popHeard('matrix', {dock: true}); seen.push(pops.matrix.seen, pops.matrix.win);",
+      "popHeard('matrix', 'closed'); seen.push(pops.matrix.seen);",
       "process.stdout.write(JSON.stringify([sent, picked, followed, seen, shown]));"));
     const [sent, picked, followed, seen, shown] = got;
-    assert.deepEqual(sent, [{ selected: "a" }, { selected: "later" }, { docked: true }]);
-    assert.deepEqual([picked, followed, seen, shown], [["a"], ["later"], [5, 0, null], ["matrix"]]);
+    assert.deepEqual(sent, [{ selected: "a" }, { selected: "later" }]);
+    assert.deepEqual([picked, followed, seen, shown], [["a"], ["later"], [5, 0], []]);
   });
 
   it("no custom property refers to itself", () => {

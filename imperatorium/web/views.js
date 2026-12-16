@@ -2,8 +2,8 @@
 // User request: the Matrix Button and the Map Button beside it show the Chat
 // Matrix (matrix.js) or the Task Map (taskmap.js) where the chat goes, as
 // Fleet does. Pop out moves either to a window of its own (/matrix, /map)
-// that can sit on another screen, and that window's Back to main window
-// brings it back here. Both show the whole system, not one session, so the
+// that can sit on another screen; closed, the button shows it here again
+// (2026-12-15: no Back to main window, user request). Both show the whole system, not one session, so the
 // prompt box and the session's controls step aside while one shows.
 const SYS = {
   matrix: {el: "#matrixview", btn: "#matrixbtn", url: "/matrix", title: "Chat Matrix",
@@ -27,22 +27,14 @@ function popUp(which){
   const p = pops[which];
   return (p.win && !p.win.closed) || Date.now() - p.seen < 2500;
 }
-// What a popped-out window says: it is up, it closed, open this session's
-// conversation (answered, so it does not open another main window), or
-// put me back where the chat goes.
+// What a popped-out window says: it is up, it closed, or open this
+// session's conversation (answered, so it does not open another main
+// window).
 function popHeard(which, m){
   const p = pops[which];
   if (m && m.select){
     p.channel.postMessage({selected: m.select});
     if (sessions.some(x => key(x) === m.select)) select(m.select); else follow(m.select);
-    window.focus();
-    return;
-  }
-  if (m && m.dock){
-    p.channel.postMessage({docked: true});
-    p.win = null;
-    p.seen = 0;
-    openSysView(which);
     window.focus();
     return;
   }

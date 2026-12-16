@@ -5,12 +5,9 @@
 #mapview{flex:1;display:flex;flex-direction:column;min-height:0}
 #mapbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 16px;
   border-bottom:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--muted)}
-#mapbar .mlegend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;flex:1;min-width:0}
-#mapbar .mlegend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-#mapbar .mlegend svg{stroke-width:2;fill:none}
 #mapbar .mtools{display:flex;flex-wrap:wrap;gap:6px}
 #mapbar button.tiny.on{color:var(--ink);border-color:var(--busy);background:var(--sel)}
-#mapfoot{white-space:nowrap}
+#mapfoot{flex:1;min-width:0;white-space:nowrap}
 #mapbody{flex:1;display:flex;min-height:0}
 #mapscroll{flex:1;min-width:0;overflow:auto;background:var(--bg)}
 #mapcanvas{padding:4px}
@@ -97,9 +94,6 @@
 #mapnote{margin-top:6px;font-size:12px}
 
 .tlhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin-bottom:6px;font-size:13px}
-.tlkey{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--muted)}
-.tlkey span{display:inline-flex;align-items:center;gap:4px}
-.tlkey i{position:static;display:inline-block;width:12px;height:8px;border-radius:2px}
 .tlgrid{display:grid;grid-template-columns:150px minmax(0,1fr);row-gap:5px;align-items:center;font-size:12px}
 .tlname{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:8px}
 .tltrack{position:relative;height:12px;background:color-mix(in srgb,var(--line) 35%,transparent);border-radius:3px}
@@ -111,12 +105,8 @@
 .tl-review{background:var(--prov)}
 .tltrack i.tl-complete,.tltrack i.tl-finished,.tltrack i.tl-stopped{top:5px;height:2px;background:var(--done)}
 .tltrack i.tl-failed,.tltrack i.tl-unresolved{top:5px;height:2px;background:var(--fail)}
-.tlkey i.tl-complete{height:2px;background:var(--done)}
-.tlkey i.tl-failed{height:2px;background:var(--fail)}
 .tlaxis{position:relative;height:16px;color:var(--muted);font-size:11px}
 .tlaxis span{position:absolute;transform:translateX(-50%);white-space:nowrap}
-#mapbar .lg-start svg{stroke:var(--muted)}
-#mapbar .lg-req svg{stroke:var(--busy);stroke-dasharray:6 5}
 
 /* The Network area (2026-12-12; network.rs): the hosts the cards reach, a
    column to the right of all, grouped by kind. A link is solid while its
@@ -141,7 +131,6 @@
    session is faded until it leaves the map an hour later. */
 .medges path.start.cmd{stroke-dasharray:9 3 2 3}
 .medges path.start.probable{opacity:.5}
-#mapbar .lg-cmd svg{stroke:var(--muted);stroke-dasharray:9 3 2 3}
 .mcard.c-finished,.mcard.c-stopped{opacity:.55}
 .mcard.c-finished:hover,.mcard.c-stopped:hover,.mcard.c-finished.on,.mcard.c-stopped.on{opacity:1}
 #mapfoot button{margin-left:6px}
@@ -163,4 +152,3 @@
 .mcard.mnet.g-sched .mk{color:var(--warn)}
 .mcard.mnet.g-sched.os{border-style:double;border-width:3px}
 .mcard.mnet.g-sched.on{border-color:var(--busy);border-style:solid}
-#mapbar .lg-bridge svg{stroke:var(--muted);stroke-width:1.6;fill:none}

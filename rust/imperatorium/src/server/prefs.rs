@@ -60,6 +60,7 @@ impl Shared {
             "quick.phrases",
             "budget.thresholds",
             "list.hide_finished_hours",
+            "map.active_network_seconds",
             "worktrees.confirm",
             "roots",
             "streamdeck.enabled",

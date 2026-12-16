@@ -282,9 +282,9 @@ relay, send, cancel)
 ## Chat Matrix window
 
 The same grid fills `#mx` in the Matrix View and in its own window
-(`body.mxpage`), whose Matrix Bar `#mxbar` has the Back Button `#mxdock`
-(back to the main window). The Map's own window (`/map`, `body.mappage`)
-has its Back Button `#mapdock` at the end of the Map Bar's toggles.
+(`body.mxpage`), where it has the whole window: no bar, and closing the
+window is the way back (2026-12-15). The Map's own window (`/map`,
+`body.mappage`) has no Back Button either.
 
 The Map is laid out by depth (2026-12-13): a **Map Row** (`.mband`) per session you started, the **No-Starter Row** (`.mband.orphan`, labelled *No starter on the map*) on top; **Host Pills** (`.mcard.mnet`, `data-mapnode="net:..."`) at the end of each row; **Map Lines** (`#mapcanvas path`: `.start`, `.start.cmd`, `.req.open`, `.req.done`; `.far` when not joined to the card picked), each leaving its card at a **Line Dot** (`.mnetport`) and bridging where it crosses another. The Map Bar's *Network* and *Claude Code traffic* toggles (`data-mapopt=network`, `claude`) show the hosts and Claude Code's own traffic.
 
