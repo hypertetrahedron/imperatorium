@@ -390,7 +390,7 @@ Next to it, the grid icon shows the **Chat Matrix** where the chat goes
 (click again to go back to the chat), with a tile for every running session.
 **Pop out**, at the top right while it shows, moves it to a window of its own
 that can sit on another screen; the icon then stays lit and brings that window
-forward, and the window's *Back to main window* puts it back in the chat's place.
+forward. Close that window and the icon shows it in the chat's place again.
 The grid is whichever one makes 1-by-1.5 tiles biggest for the space it has;
 the tiles then stretch to fill it. Each holds only Claude's
 replies, newest at the bottom with a dashed rule between turns (older
@@ -941,9 +941,15 @@ does:
   bridges over the other. A dot marks where each line leaves a card.
   Clicking a card brightens what it started, what started it, what it asked
   or was asked by and the hosts it reached, and fades the rest.
-- **Hosts** (the Network area, 2026-12-12): the hosts each row reached in
-  the last hour are pills at the end of the row, repeated in every row that
-  reached them ("in 2 rows"), with no lines. Two sources make them, neither
+- **Hosts** (the Network area, 2026-12-12): the hosts each row reached are
+  pills at the end of the row, repeated in every row that reached them ("in
+  2 rows"), with no lines. The Map Bar's *Network* button cycles through
+  three settings: *last 30 s* (the default: hosts open now or reached within
+  Settings > Task Map > Active network window, 30 seconds unless changed,
+  25 at least since remote machines report every 20), *last hour*, and
+  *off*. Addresses go newest first. A row with more than eight hosts shows
+  seven (those open now, then the latest reached) and a *+N more hosts*
+  pill that opens the rest. Two sources make them, neither
   needing administrator rights:
   - **What the tool calls name**, read by the PreToolUse hook on the
     session's machine: WebFetch's host, Web search, a remote MCP server's
@@ -965,7 +971,7 @@ does:
   only when a command named its host. Hosts' sessions are read the same way
   on the host (Linux; macOS through `lsof`, untested); hosts get the tool
   hooks for it, kept current at each dispatcher start where `remote add`
-  installed ours. *Network* hides the hosts. Click a host for its
+  installed ours. Click a host for its
   addresses, ports, programs and who reached it; a card's details list its
   hosts.
 

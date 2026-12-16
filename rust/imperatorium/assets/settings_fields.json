@@ -329,6 +329,17 @@
    "help": "Claude Code keeps listing a background session that has finished until you open it in its agent view. After this many hours without activity it leaves the list here too; its conversation stays in History. 0 keeps it until you take it off with its ✕."
   },
   {
+   "key": "map.active_network_seconds",
+   "section": "map",
+   "label": "Active network window (seconds)",
+   "type": "int",
+   "min": 25,
+   "max": 3600,
+   "default": 30,
+   "applies": "live",
+   "help": "With the Map Bar's Network set to Active, a host shows only while a connection to it is open or a session reached it within this many seconds. Remote machines report every 20 seconds, so a shorter window would make their hosts blink in and out."
+  },
+  {
    "key": "notify.ntfy.enabled",
    "section": "notify",
    "label": "Push to phone (ntfy)",
@@ -896,6 +907,10 @@
   [
    "background",
    "Background sessions"
+  ],
+  [
+   "map",
+   "Task Map"
   ],
   [
    "worktrees",

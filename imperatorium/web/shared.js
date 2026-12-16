@@ -1104,12 +1104,9 @@ function spawnDialog(title, ask){
 // the handle it opened it with. `which` is "matrix" or "map".
 function poppedOut(which){
   const channel = "BroadcastChannel" in window ? new BroadcastChannel("imperatorium-" + which) : null;
-  let answered = null, docked = false;
+  let answered = null;
   if (channel){
-    channel.onmessage = e => {
-      if (e.data && e.data.selected) answered = e.data.selected;
-      else if (e.data && e.data.docked){ docked = true; window.close(); }
-    };
+    channel.onmessage = e => { if (e.data && e.data.selected) answered = e.data.selected; };
     const beat = () => channel.postMessage("open");
     beat();
     // Not paused when hidden: the main window takes a silence of 2.5 s for
@@ -1131,13 +1128,6 @@ function poppedOut(which){
       answered = null;
       toMain({select: sid}, () => answered === sid,
         () => window.open("/?session=" + encodeURIComponent(sid), "imperatorium-main"));
-    },
-    // Back to the main window: it shows the view where the chat goes, and
-    // this window closes.
-    dock(){
-      docked = false;
-      toMain({dock: true}, () => docked,
-        () => { window.open("/?view=" + which, "imperatorium-main"); window.close(); });
     },
   };
 }

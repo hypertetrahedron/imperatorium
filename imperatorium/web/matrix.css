@@ -3,11 +3,10 @@
    grid fills #mx either way; everything here is inside it, so the main
    window's own .tile/.why/.cur are left alone. */
 body.mxpage{overflow:hidden}
-.mxpage #mx{position:fixed;inset:30px 0 0}
-#mxbar{position:fixed;top:0;left:0;right:0;height:30px;display:flex;align-items:center;gap:10px;
-  padding:0 10px;box-sizing:border-box;font-size:12px;color:var(--muted)}
-#mxbar .mxname{font-weight:600;color:var(--ink)}
-#mxbar button{margin-left:auto}
+/* Popped out, the grid has the whole window (2026-12-15, user request: the
+   bar with its name and Back to main window took a strip for nothing;
+   closing the window is the way back). */
+.mxpage #mx{position:fixed;inset:0}
 #matrixview{flex:1;display:flex;flex-direction:column;min-height:0}
 #matrixview #mx{position:relative;flex:1;min-height:0;overflow:hidden}
 #grid{position:absolute;display:grid}

@@ -262,6 +262,7 @@ describe("TaskMapTimeline", () => {
     assertIn('class="tl-complete"', h);
     assertIn("tlaxis", h);
     assertLess(h.indexOf(">ledger<"), h.indexOf(">Helper h-a<"));
+    assertNotIn("tlkey", h, "no legend (2026-12-15, user feedback)");
   });
 });
 
@@ -302,11 +303,13 @@ describe("TaskMapInTheWindow", () => {
     assertIn("<div id=spawnbox class=popup hidden>", page);
     new Function(MAP_SCRIPT);
     for (const needle of ['const mapPop = poppedOut("map");', "mapHost.shown = () => true;",
-                          "mapHost.openSession = k => mapPop.open(k);", '$("#mapdock").onclick = () => mapPop.dock();',
+                          "mapHost.openSession = k => mapPop.open(k);", '$("#mapview").innerHTML = mapFrameHtml();',
                           'get("/api/sessions")']) {
       assertIn(needle, MAP_SCRIPT);
     }
     assertIn('map: {el: "#mapview", btn: "#mapbtn", url: "/map"', VIEWS);
+    assertNotIn("mapdock", MAP_SCRIPT, "no Back to main window (2026-12-15, user request)");
+    assertNotIn("dock(){", MAP_SCRIPT);
   });
   it("End and Stop Relay are outlined, not filled red under red words", () => {
     assertIn(".mbtns button.danger{background:transparent;color:var(--fail);", TASKMAP_CSS);
@@ -344,6 +347,19 @@ describe("TaskMapNetworkLayout", () => {
     assert.deepEqual(l.pills.map(p => rowOf(p[2])), [0, 0, 0, 1], "ledger's row has three, solo's one");
     assert.equal(l.netSegs, 0);
   });
+  it("a row's addresses go newest first, by when it first reached each; other kinds keep their order", () => {
+    // 2026-12-15 (user request): sorted by address they told nothing.
+    const d = JSON.parse(JSON.stringify(NET_DATA));
+    d.network.resources.splice(4, 0,
+      {id: "net:ip:1.1.1.1", kind: "resource", group: "address", name: "1.1.1.1", ports: [443], addrs: ["1.1.1.1"], live: false, last: NOW - 60, nodes: 1, exe: []},
+      {id: "net:ip:8.8.8.8", kind: "resource", group: "address", name: "8.8.8.8", ports: [443], addrs: ["8.8.8.8"], live: false, last: NOW - 600, nodes: 1, exe: []});
+    d.network.links.find(l => l.to === "net:ip:93.184.216.34").first = NOW - 900;
+    d.network.links.push({from: "S1", to: "net:ip:1.1.1.1", live: false, first: NOW - 2000, last: NOW - 60, via: ["curl connection"], confirmed: true, ports: [443]},
+                         {from: "h-a", to: "net:ip:8.8.8.8", live: false, first: NOW - 600, last: NOW - 600, via: ["curl connection"], confirmed: true, ports: [443]});
+    const l = run(`const m = mapModel(${j(d)}, [], {finished: true}, new Set()); const lay = mapLayout(m);
+      process.stdout.write(JSON.stringify(lay.net.map(r => r.id)))`);
+    assert.deepEqual(l.slice(0, 5), ["net:build01", "net:github.com", "net:ip:8.8.8.8", "net:ip:93.184.216.34", "net:ip:1.1.1.1"]);
+  });
   it("a host reached from two rows says so", () => {
     const d = JSON.parse(JSON.stringify(NET_DATA));
     d.network.links.push({from: "S3", to: "net:build01", live: false, last: NOW - 5, via: ["ssh"], confirmed: false, ports: []});
@@ -352,6 +368,70 @@ describe("TaskMapNetworkLayout", () => {
     assert.deepEqual(l, [1, 1]);
     const h = html(`const m = mapModel(${j(d)}, [], {finished: true}, new Set()); const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, null, () => ""))`);
     assertIn("in 2 rows", h);
+  });
+});
+
+describe("TaskMapActiveNetwork", () => {
+  // 2026-12-15 (user request): Network cycles Active (the last
+  // map.active_network_seconds, 30 by default), Last hour, Off.
+  const ids = (d, opts) => run(`const m = mapModel(${j(d)}, [], ${j(Object.assign({finished: true}, opts))}, new Set());
+    process.stdout.write(JSON.stringify({res: m.net.resources.map(r => r.id), tasks: m.tasks.map(n => n.id), mode: m.net.mode, s: m.net.activeS}))`);
+  it("Active keeps what is open now or was reached within the window", () => {
+    const got = ids(NET_DATA, {network: "active"});
+    assert.deepEqual(got.res, ["net:build01", "net:docs.example", "net:ip:93.184.216.34"], "github.com, 20 min ago, is left out");
+    assert.deepEqual([got.mode, got.s], ["active", 30]);
+    const d = Object.assign({}, NET_DATA, {network_active_s: 25});
+    const tight = ids(d, {network: "active"});
+    assert.deepEqual(tight.res, ["net:build01", "net:ip:93.184.216.34"], "docs.example, 30 s ago, is out at 25 s");
+    assert.deepEqual(tight.tasks, ["S1"], "solo reached nothing lately: not a row");
+  });
+  it("Last hour, the old on, and no say all show the hour; off and the old off none", () => {
+    const hour = ["net:build01", "net:github.com", "net:docs.example", "net:ip:93.184.216.34"];
+    for (const v of ["hour", true, undefined]) assert.deepEqual(ids(NET_DATA, {network: v}).res, hour, String(v));
+    for (const v of ["off", false]) assert.deepEqual(ids(NET_DATA, {network: v}).res, [], String(v));
+  });
+  it("the button says the mode and what a click does; a stored on starts at Active", () => {
+    const got = run(`process.stdout.write(JSON.stringify([mapNetWords("active", 30).label, mapNetWords("hour", 30).label, mapNetWords("off", 30).label,
+      mapNetWords("active", 45).tip, mapNetMode(true, "active"), mapNetMode(false, "active"), mapNetMode("bogus", "active"), mapNetMode("hour", "active")]))`);
+    assert.deepEqual(got.slice(0, 3), ["Network: last 30 s", "Network: last hour", "Network: off"]);
+    assertIn("last 45 s", got[3]);
+    assert.deepEqual(got.slice(4), ["active", "off", "active", "hour"]);
+  });
+});
+
+describe("TaskMapHostFold", () => {
+  // 2026-12-15 (user request): a row past MAP_MAX_HOSTS (8) shows 7 and a
+  // "+N more" pill; open, all and a pill to fold them again.
+  const many = () => {
+    const d = JSON.parse(JSON.stringify(NET_DATA));
+    for (let i = 0; i < 10; i++){
+      const id = "net:ip:10.1.0." + i;
+      d.network.resources.splice(4, 0, {id, kind: "resource", group: "address", name: "10.1.0." + i, ports: [443], addrs: [], live: false, last: NOW - 100 * (i + 1), nodes: 1, exe: []});
+      d.network.links.push({from: "S1", to: id, live: false, first: NOW - 2000 + i, last: NOW - 100 * (i + 1), via: ["curl connection"], confirmed: true, ports: [443]});
+    }
+    return d;
+  };
+  const pills = (d, open) => run(`const m = mapModel(${j(d)}, [], {finished: true}, new Set()); const lay = mapLayout(m, new Set(${j(open || [])}));
+    process.stdout.write(JSON.stringify(lay.net.map(r => r.group === "more" ? ["more", r.count, r.open, r.row] : r.id)))`);
+  it("folds past eight, keeping what is open now and the latest reached", () => {
+    const got = pills(many());
+    const row0 = got.slice(0, got.findIndex(p => Array.isArray(p)) + 1);
+    assert.equal(row0.length, 8, JSON.stringify(got));
+    assert.deepEqual(row0[7], ["more", 6, false, "S1"]);
+    assert.ok(row0.includes("net:build01") && row0.includes("net:ip:93.184.216.34"), "open now: kept");
+    assert.ok(row0.includes("net:ip:10.1.0.0") && !row0.includes("net:ip:10.1.0.9"), "latest kept, oldest folded");
+    assert.ok(got.includes("net:docs.example"), "solo's row is not folded");
+  });
+  it("opened, the row shows them all and a pill to fold them", () => {
+    const got = pills(many(), ["hosts:S1"]);
+    const more = got.find(p => Array.isArray(p));
+    assert.deepEqual(more, ["more", 0, true, "S1"]);
+    assert.equal(got.filter(p => typeof p === "string" && p.startsWith("net:ip:10.1.0.")).length, 10);
+  });
+  it("the pill is a button that names the count, escaped like the rest", () => {
+    const h = html(`const m = mapModel(${j(many())}, [], {finished: true}, new Set()); const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, null, () => ""))`);
+    assertIn('data-maphosts="S1"', h);
+    assertIn("+6 more hosts", h);
   });
 });
 

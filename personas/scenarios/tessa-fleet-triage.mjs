@@ -122,7 +122,7 @@ export default {
       d.observe("viewAfterSecondClick", await page.evaluate(() => view));
     });
 
-    await d.step("the matrix on another screen", "Pop out the matrix, then put it back in the main window", async () => {
+    await d.step("the matrix on another screen", "Pop out the matrix, then close that window and show it in the main window again", async () => {
       await d.click("#matrixbtn");
       await page.locator("#matrixview #grid .tile").first().waitFor({ timeout: 15000 });
       await d.shot("matrix-here");
@@ -134,9 +134,10 @@ export default {
       await p2.screenshot({ path: d.outDir + "/tessa-matrix-popped.png" }).catch(() => {});
       d.observe("mainAfterPop", await page.evaluate(() => view));
       await d.waitFor("the button lit for the popped-out matrix", "#matrixbtn.on", { timeout: 5000 });
-      const closed = p2.waitForEvent("close", { timeout: 8000 });
-      await p2.locator("#mxdock").click();
-      await closed;
+      // No Back to main window since 2026-12-15: closing the window is the way back.
+      await p2.close();
+      await d.waitFor("the button unlit once the window closed", { fn: () => !document.querySelector("#matrixbtn").classList.contains("on"), arg: null }, { timeout: 8000 });
+      await d.click("#matrixbtn");
       await d.waitFor("the matrix back here", { fn: () => view === "matrix", arg: null }, { timeout: 8000 });
       d.observe("tilesBackHere", await page.locator("#matrixview #grid .tile").count());
       await d.click("#matrixbtn");

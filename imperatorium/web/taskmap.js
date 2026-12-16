@@ -34,6 +34,31 @@ const MAP_FINAL = new Set(["complete", "failed", "stopped", "unresolved", "finis
 const MAP_NETW = 210, MAP_NETH = 54;
 const MAP_NETGROUP = {ssh: "SSH hosts", git: "Git remotes", mcp: "MCP servers", web: "Web", pkg: "Package registries",
   net: "Other hosts", search: "Web search", address: "Addresses", claude: "Claude Code"};
+// More hosts than this in a row fold into one "+N more" pill until it is
+// opened (2026-12-15, user request: a session with hundreds of connections
+// made a row thousands of pixels tall). What it set to run later is not
+// counted and always shows.
+const MAP_MAX_HOSTS = 8;
+// The Map Bar's Network (2026-12-15, user request): only the hosts reached in
+// the last `map.active_network_seconds` (Settings > Task Map; /api/map gives
+// it as network_active_s), every host of the last hour, or none. A click
+// moves to the next.
+const MAP_NETMODES = ["active", "hour", "off"];
+// Pure: a Network setting as one of MAP_NETMODES; on (the old true) or none
+// is `dflt`.
+function mapNetMode(v, dflt){
+  return v === false || v === "off" ? "off" : MAP_NETMODES.includes(v) ? v : dflt;
+}
+// Pure: the Network button's words and tooltip in each mode.
+function mapNetWords(mode, activeS){
+  const s = activeS + " s";
+  if (mode === "off") return {label: "Network: off", tip: "the hosts are hidden - click: show the ones reached in the last " + s};
+  if (mode === "hour") return {label: "Network: last hour", tip: "every host each card reached in the last hour: what its tool calls named and what its processes connected to - click: hide them"};
+  return {label: "Network: last " + s, tip: "the hosts open now or reached in the last " + s + " (Settings > Task Map) - click: the last hour"};
+}
+// The kinds in the order their pills stack at a row's end (network.rs KINDS),
+// what each session set to run later after them.
+const MAP_NETORDER = ["ssh", "git", "mcp", "web", "pkg", "net", "search", "address", "claude", "sched"];
 const MAP_NETKIND = {ssh: "SSH", git: "GIT", mcp: "MCP", web: "WEB", pkg: "PACKAGES", net: "HOST", search: "SEARCH",
   address: "ADDRESS", claude: "CLAUDE CODE"};
 
@@ -101,10 +126,15 @@ function mapModel(data, rows, opts, open){
   }
   const reqs = ((data && data.requests) || []).filter(q => (opts.finished !== false || q.open) && (by.has(q.from) || by.has(q.to)));
   // The Network area's data: the resources reached, and who reached them.
+  // Active keeps a link open now or reached within the window; Last hour
+  // (also what no say means) all the dispatcher has.
   const netData = (data && data.network) || {};
-  const resAll = new Map(((opts.network !== false && netData.resources) || [])
+  const netMode = mapNetMode(opts.network, "hour");
+  const activeS = Number(data && data.network_active_s) || 30, nowS = (data && data.now) || 0;
+  const recent = l => netMode !== "active" || l.live || nowS - (l.last || 0) <= activeS;
+  const resAll = new Map(((netMode !== "off" && netData.resources) || [])
     .filter(r => opts.claude || r.group !== "claude").map(r => [r.id, Object.assign({}, r, {kind: "resource"})]));
-  const netLinks = (netData.links || []).filter(l => resAll.has(l.to) && by.has(l.from));
+  const netLinks = (netData.links || []).filter(l => resAll.has(l.to) && by.has(l.from) && recent(l));
   // What each session set to run later (2026-12-14, user request): a pill
   // at the end of its row, as a host is; the Map Bar's Scheduled shows them.
   // A session with one keeps its row even when nothing else would show it.
@@ -179,7 +209,7 @@ function mapModel(data, rows, opts, open){
     n.scheduledN = links.filter(l => l.from === n.id && l.sched).length;
   }
   return {tasks, orphans, alone, aloneShown: [], shared, shown, idleShared: idleShared.length, idleOpen, reqs, by, dimming, now: data && data.now,
-          net: {resources, links, by: new Map(resources.map(r => [r.id, r]))},
+          net: {resources, links, by: new Map(resources.map(r => [r.id, r])), mode: netMode, activeS},
           counts: {tasks: tasks.length, agents: shown.length, needs: needs.length, alone: alone.length}};
 }
 
@@ -199,6 +229,8 @@ function mapAgo(now, t){
 // reached it too.
 function mapNetCardHtml(r, sel, now){
   if (r.group === "sched") return mapSchedCardHtml(r, sel, now);
+  if (r.group === "more")
+    return `<button class="mcard mnet more${r.far ? " far" : ""}" data-maphosts="${esc(r.row)}" aria-expanded=${!!r.open} style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px" title="${r.open ? "show only the latest" : "show them all"}">${r.open ? "Show fewer hosts" : "+" + r.count + " more host" + (r.count === 1 ? "" : "s")}</button>`;
   const meta = [r.live ? "open now" : mapAgo(now, r.last), r.also ? "in " + (r.also + 1) + " rows" : ""].filter(Boolean).join(" · ");
   const cls = ["mcard", "mnet", "g-" + r.group, r.live ? "live" : "", r.id === sel ? "on" : "", r.dim ? "dim" : "", r.far ? "far" : ""].filter(Boolean).join(" ");
   const tip = [r.name].concat(r.addrs || []).join("\n");
@@ -313,13 +345,42 @@ function mapLayout(m, open){
     };
     let cur = 0;
     for (const r of g.roots) cur = place(r, g.orphan ? 1 : 0, cur) + MAP_ROW;
-    return {orphan: g.orphan, nodes: list, treeH: Math.max(0, cur - MAP_ROW), maxCol};
+    return {orphan: g.orphan, key: g.orphan ? "orphan" : g.roots[0].id, nodes: list, treeH: Math.max(0, cur - MAP_ROW), maxCol};
   });
   const links = (m.net && m.net.links) || [], resBy = (m.net && m.net.by) || new Map();
   for (const r of rows){
     const ids = new Set(r.nodes.map(n => n.id));
     const mine = links.filter(l => ids.has(l.from) || ids.has((m.by.get(l.from) || {}).shownAs));
-    r.hosts = [...new Set(mine.map(l => l.to))].map(id => resBy.get(id)).filter(Boolean);
+    // In the server's order (by kind, then name), except that addresses go
+    // newest first, by when this row first reached each (2026-12-15, user
+    // request: sorted by address they told nothing).
+    const since = new Map();
+    for (const l of mine) since.set(l.to, Math.min(since.get(l.to) ?? Infinity, l.first || l.last || 0));
+    const rank = new Map([...resBy.keys()].map((id, i) => [id, i]));
+    r.hosts = [...since.keys()].map(id => resBy.get(id)).filter(Boolean).sort((a, b) =>
+      MAP_NETORDER.indexOf(a.group) - MAP_NETORDER.indexOf(b.group)
+      || (a.group === "address" && b.group === "address" ? since.get(b.id) - since.get(a.id) : 0)
+      || rank.get(a.id) - rank.get(b.id));
+    // Past MAP_MAX_HOSTS, the ones open now and then the latest reached
+    // stay, in the same order, and a pill says how many more; opened, all
+    // show and the pill folds them again.
+    const hosts = r.hosts.filter(h => h.group !== "sched");
+    if (hosts.length > MAP_MAX_HOSTS){
+      const opened = open.has("hosts:" + r.key);
+      let keep = hosts;
+      if (!opened){
+        const lastIn = new Map(), liveIn = new Set();
+        for (const l of mine){
+          lastIn.set(l.to, Math.max(lastIn.get(l.to) || 0, l.last || 0));
+          if (l.live) liveIn.add(l.to);
+        }
+        const ids = new Set(hosts.slice().sort((a, b) => (liveIn.has(b.id) - liveIn.has(a.id)) || (lastIn.get(b.id) - lastIn.get(a.id)))
+          .slice(0, MAP_MAX_HOSTS - 1).map(h => h.id));
+        keep = hosts.filter(h => ids.has(h.id));
+      }
+      r.hosts = keep.concat([{kind: "hostmore", id: "hostmore:" + r.key, group: "more", row: r.key, count: hosts.length - keep.length, open: opened}],
+        r.hosts.filter(h => h.group === "sched"));
+    }
     r.h = Math.max(r.treeH, r.hosts.length ? r.hosts.length * (MAP_NETH + MAP_PINGAP) - MAP_PINGAP : 0);
   }
   const R = rows.length;
@@ -491,9 +552,9 @@ function mapLayout(m, open){
   const cards = rows.flatMap(r => r.nodes);
   const net = [], extras = [], labels = [], ports = [];
   const hostRows = new Map();
-  for (const r of rows) for (const h of r.hosts) hostRows.set(h.id, (hostRows.get(h.id) || 0) + 1);
+  for (const r of rows) for (const h of r.hosts) if (h.group !== "more") hostRows.set(h.id, (hostRows.get(h.id) || 0) + 1);
   rows.forEach(r => r.hosts.forEach((h, j) => net.push(Object.assign({}, h, {
-    x: G.hostsX, y: r.top + MAP_PAD + j * (MAP_NETH + MAP_PINGAP), w: MAP_NETW, h: MAP_NETH, also: hostRows.get(h.id) - 1}))));
+    x: G.hostsX, y: r.top + MAP_PAD + j * (MAP_NETH + MAP_PINGAP), w: MAP_NETW, h: MAP_NETH, also: (hostRows.get(h.id) || 1) - 1}))));
   for (const n of cards){
     const forks = n.kind !== "more" && n.shared ? (n.forks || []) : [];
     if (!forks.length) continue;
@@ -619,6 +680,7 @@ function mapJoined(m, lay, sel){
 function mapHtml(m, lay, sel, clock){
   if (!lay.cards.length)
     return `<div class=mempty>No task has more than one agent on it yet, and no session has reached the network. When a session starts a Helper or a Relay, forks, sends another session a request or reaches a host, it shows here.${
+      m.net && m.net.mode === "active" ? ` Network shows the hosts reached in the last ${esc(m.net.activeS)} s: click it for the last hour.` : ""}${
       m.counts.alone ? `<br>${m.counts.alone} session${m.counts.alone === 1 ? " is" : "s are"} working on ${m.counts.alone === 1 ? "its" : "their"} own: <b>All sessions</b> shows them.` : ""}</div>`;
   const joined = mapJoined(m, lay, sel);
   const farCard = id => !!sel && !joined.cards.has(id);
@@ -763,9 +825,7 @@ function mapTimeHtml(lay, data, now, clock){
   const ticks = [];
   for (let t = Math.ceil(start / (step * 60)) * step * 60; t <= now; t += step * 60) ticks.push(t);
   const axis = ticks.map(t => `<span style="left:${pct(t).toFixed(2)}%">${esc(clock(t) || "")}</span>`).join("");
-  const key = [["working", "working"], ["background", "waiting on background work"], ["needs_you", "needs you"], ["check", "check"], ["review", "review"], ["complete", "complete"], ["failed", "failed"]]
-    .map(([c, w]) => `<span><i class="tl-${c}"></i>${w}</span>`).join("");
-  return `<div class=tlhead><b>Timeline</b><span class=tlkey>${key}</span></div><div class=tlgrid>${body}<div></div><div class=tlaxis>${axis}</div></div>`;
+  return `<div class=tlhead><b>Timeline</b></div><div class=tlgrid>${body}<div></div><div class=tlaxis>${axis}</div></div>`;
 }
 
 // -- map: wherever it shows -----------------------------------------------------
@@ -775,26 +835,25 @@ function mapTimeHtml(lay, data, now, clock){
 const mapHost = {shown: () => false, openSession: k => {}, counted: m => {}};
 let mapData = null, mapSel = null, mapTicks = 0, mapLoading = false;
 const mapOpen = new Set(), mapProjects = new Map();
-const mapOpts = {finished: true, focus: false, all: false, network: true, claude: false, scheduled: true};
+const mapOpts = {finished: true, focus: false, all: false, network: "active", claude: false, scheduled: true};
 try { Object.assign(mapOpts, JSON.parse(localStorage.getItem("imperatorium.map") || "{}")); } catch (e) {}
+// Before 2026-12-15 Network was on or off; on now starts at Active.
+mapOpts.network = mapNetMode(mapOpts.network, "active");
 const MAP_SUB = "how the sessions, Helpers and Relays on each task work together - click a card for its details, double-click to open its conversation";
 
-// The view's frame, the same in both pages: the legend and the toggles, the
-// map with the card picked beside it, the timeline under them. `extra` goes
-// at the end of the toggles (the popped-out window's way back).
-function mapFrameHtml(extra){
-  const line = `<svg width=26 height=8 aria-hidden=true><path d="M0 4H26"></path></svg>`;
-  return `<div id=mapbar><span class=mlegend><span class=lg-start>${line}started</span><span class=lg-cmd>${line}started by command</span><span class=lg-req>${line}request</span>` +
-    `<span><span class="dot d-busy"></span>working</span><span><span class="dot d-attn"></span>needs you</span>` +
-    `<span><span class="dot d-busy d-review"></span>reviewing</span><span><span class="dot d-comp"></span>complete</span>` +
-    `<span><span class="dot d-fail"></span>failed</span><span class=lg-bridge><svg width=26 height=14 aria-hidden=true><path d="M0 7H26"></path><path d="M13 1 A 6 6 0 0 1 13 13"></path></svg>crossing</span><span id=mapfoot></span></span><span class=mtools>` +
+// The view's frame, the same in both pages: the foot and the toggles, the
+// map with the card picked beside it, the timeline under them. No legend of
+// the lines and states, and no Back to main window in the popped-out one
+// (2026-12-15, user feedback: not needed).
+function mapFrameHtml(){
+  return `<div id=mapbar><span id=mapfoot></span><span class=mtools>` +
     `<button class=tiny data-mapopt=finished aria-pressed=true title="also show the requests of the last hour that have ended, faded">Finished requests</button>` +
     `<button class=tiny data-mapopt=focus aria-pressed=false title="fade everything but what needs you, what it hangs from, and who it is waiting on">Focus: needs you</button>` +
     `<button class=tiny data-mapopt=all aria-pressed=false title="also show the sessions working on their own">All sessions</button>` +
-    `<button class=tiny data-mapopt=network aria-pressed=true title="show the hosts each card reached in the last hour: what its tool calls named and what its processes connected to">Network</button>` +
+    `<button class=tiny data-mapopt=network aria-pressed=true>Network</button>` +
     `<button class=tiny data-mapopt=claude aria-pressed=false title="also show Claude Code's own traffic (the model API, telemetry, sign-in), which every session has">Claude Code traffic</button>` +
     `<button class=tiny data-mapopt=scheduled aria-pressed=true title="show what each session set to run later by itself: wakeups and cron jobs">Scheduled</button>` +
-    (extra || "") + `</span></div>` +
+    `</span></div>` +
     `<div id=mapbody><div id=mapscroll><div id=mapcanvas></div></div><aside id=mapside aria-label="the card picked"></aside></div><div id=maptime></div>`;
 }
 
@@ -817,8 +876,13 @@ function drawMap(){
   setHtml("#mapside", mapDetailHtml(n || null, m, mapClock));
   if (note && $("#mapnote")) $("#mapnote").textContent = note;
   setHtml("#maptime", mapTimeHtml(lay, mapData, mapData.now || Date.now() / 1000, mapClock));
+  for (const b of document.querySelectorAll("[data-mapopt=network]")){
+    const w = mapNetWords(mapOpts.network, m.net.activeS);
+    setText(b, w.label);
+    b.title = w.tip;
+  }
   for (const b of document.querySelectorAll("[data-mapopt]")){
-    const on = !!mapOpts[b.dataset.mapopt];
+    const opt = b.dataset.mapopt, on = opt === "network" ? mapOpts.network !== "off" : !!mapOpts[opt];
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", on ? "true" : "false");
   }
@@ -899,11 +963,14 @@ $("#mapview").addEventListener("click", e => {
   if (more){ mapOpen.add("more:" + more.dataset.mapmore); drawMap(); return; }
   const idle = t.closest("[data-mapidle]");
   if (idle){ if (mapOpen.has("idle:shared")) mapOpen.delete("idle:shared"); else mapOpen.add("idle:shared"); drawMap(); return; }
+  const hosts = t.closest("[data-maphosts]");
+  if (hosts){ const k = "hosts:" + hosts.dataset.maphosts; if (mapOpen.has(k)) mapOpen.delete(k); else mapOpen.add(k); drawMap(); return; }
   const forks = t.closest("[data-mapforks]");
   if (forks){ const k = "forks:" + forks.dataset.mapforks; if (mapOpen.has(k)) mapOpen.delete(k); else mapOpen.add(k); drawMap(); return; }
   const opt = t.closest("[data-mapopt]");
   if (opt){
-    mapOpts[opt.dataset.mapopt] = !mapOpts[opt.dataset.mapopt];
+    const o = opt.dataset.mapopt;
+    mapOpts[o] = o === "network" ? MAP_NETMODES[(MAP_NETMODES.indexOf(mapOpts.network) + 1) % MAP_NETMODES.length] : !mapOpts[o];
     try { localStorage.setItem("imperatorium.map", JSON.stringify(mapOpts)); } catch (e) {}
     drawMap();
     return;
