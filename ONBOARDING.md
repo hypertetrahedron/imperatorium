@@ -18,16 +18,24 @@ first from [claude.com/claude-code](https://claude.com/claude-code), then run
 The install script downloads the binary for this machine from the newest
 preview, checks its SHA-256 against the release's manifest, puts it in
 `%LOCALAPPDATA%\Programs\imperatorium` (`~/.local/bin` on Linux and macOS),
-and starts the setup in step 2. No administrator rights or sudo.
+and starts the setup in step 2. No administrator rights or sudo. Run the one
+line for your system.
 
-```
-# Windows (PowerShell)
+Windows, in PowerShell:
+
+```powershell
 $env:IMPERATORIUM_CHANNEL='preview'; irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 | iex
+```
 
-# Windows, when PowerShell's policy blocks that (cmd.exe)
+Windows, in cmd.exe (when PowerShell's execution policy blocks the line above):
+
+```bat
 curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.cmd && set "IMPERATORIUM_CHANNEL=preview" && install.cmd
+```
 
-# Linux / macOS
+Linux or macOS:
+
+```sh
 curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh | IMPERATORIUM_CHANNEL=preview sh
 ```
 
@@ -41,10 +49,24 @@ run it with `--dry-run`, or `curl ... | IMPERATORIUM_CHANNEL=preview sh -s -- --
 
 ### From a checkout
 
-```
+You need Rust (rustup and cargo) and git.
+
+Windows, in PowerShell 7 (`pwsh`; Windows PowerShell 5.1 can stop the build on
+cargo's progress output):
+
+```powershell
 git clone https://github.com/hypertetrahedron/imperatorium.git
 cd imperatorium/rust
-sh build.sh                     # Windows: powershell -File build.ps1
+pwsh -File build.ps1
+.\target\release\imperatorium.exe install
+```
+
+Linux or macOS:
+
+```sh
+git clone https://github.com/hypertetrahedron/imperatorium.git
+cd imperatorium/rust
+sh build.sh
 target/release/imperatorium install
 ```
 

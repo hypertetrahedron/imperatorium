@@ -16,6 +16,21 @@ node report.mjs results/<stamp>  # writes results/<stamp>/report.md
 
 `--headed` shows the browser; `--keep` keeps each sandbox folder.
 
+## Screenshots
+
+`node screenshots.mjs` retakes `docs/images/*.png` (the README's and the
+introduction site's pictures) from the real window against a staged demo:
+made-up projects under `C:\code`, sessions in every state, two Helpers, a
+request between sessions, the hosts they reach and a scheduled job. Nothing
+from this machine shows. Rebuild the binary first (`cargo build -p
+imperatorium`): the window is embedded in it. `--out DIR` writes elsewhere
+to compare first; `--root DIR` stages somewhere other than `C:\code`, which
+must not exist (nor `DIR-sandbox`); both are made by the script and removed
+afterwards (`--keep` keeps them). The pictures are copied to `--out` only
+when all seven were taken and the Map showed exactly the staged hosts; a
+failed step's picture goes to `results/screenshots-failed`. Look at every
+picture before committing it.
+
 ## What is real and what is simulated
 
 - **Real:** the dispatcher binary (production timings, no time scale), the

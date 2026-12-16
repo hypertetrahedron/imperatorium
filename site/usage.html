@@ -6,6 +6,7 @@
 <title>Usage and cost · Imperatorium</title>
 <meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
 <link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
 </head>
 <body>
 <header class="site"><div class="inner">
@@ -15,6 +16,8 @@
 <a href="window.html">The window</a>
 <a href="sending.html">Sending work</a>
 <a href="parallel.html">Parallel sessions</a>
+<a href="models.html">Other models</a>
+<a href="map.html">Task Map</a>
 <a href="attention.html">Attention</a>
 <a href="fleet.html">Fleet</a>
 <a href="usage.html" aria-current="page">Usage</a>
@@ -36,6 +39,10 @@ per window and for the open sessions. A usage-based Team or Enterprise login sho
 monthly budget instead, as "$558 of $1000 left". A session on AWS Bedrock, Google Vertex
 AI, Microsoft Foundry or an API key has no windows, and the meter names the provider
 instead.</p>
+<p>With an <a href="models.html">OpenRouter key</a> in Settings &gt; Providers, the meters
+show it beside Claude's: "Claude 5h", "Claude 7d", and the key's share of its limit (when the
+key has one); hover over it for the dollars left and spent today, this month and in all. You can see which service has room
+left before you pick a model.</p>
 <p>Usage alerts warn at the thresholds you choose (80% and 95% by default) on the
 notification channels you have on.</p>
 
@@ -49,7 +56,10 @@ and which one has gone cold.</p>
 <p>Cost and tokens are read from the transcripts, subagents included, and estimated at API
 list prices, so a restart loses nothing. The status panel under each chat shows the
 session's cost, context, tokens, model, permission mode, compactions and branch. A
-subagent opened from the Tasks list shows its own model, tokens and cost.</p>
+subagent opened from the Tasks list shows its own model, tokens and cost. A session on a
+provider model is estimated at the price of the host that served each request, when known.
+<a href="models.html">Helpers</a> can be given a budget each and a daily total per
+session.</p>
 <p><strong>Insights</strong> estimates the last 7, 30 or 90 days by day, project and model,
 and tallies tool failures across projects. The Chat Matrix's status tile shows what the open
 sessions have cost and each one's share. A Fleet watch can alert you when a session costs

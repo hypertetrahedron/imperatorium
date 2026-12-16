@@ -6,6 +6,7 @@
 <title>The window · Imperatorium</title>
 <meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
 <link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
 </head>
 <body>
 <header class="site"><div class="inner">
@@ -15,6 +16,8 @@
 <a href="window.html" aria-current="page">The window</a>
 <a href="sending.html">Sending work</a>
 <a href="parallel.html">Parallel sessions</a>
+<a href="models.html">Other models</a>
+<a href="map.html">Task Map</a>
 <a href="attention.html">Attention</a>
 <a href="fleet.html">Fleet</a>
 <a href="usage.html">Usage</a>
@@ -62,6 +65,9 @@ results, thinking, subagent reports and Claude Code's own messages, back through
 compaction. Each kind of text can be shown in full, as one line, or hidden. Markdown is
 rendered by the window itself, so the page loads with no network.</p>
 <ul>
+  <li><strong>Copy</strong>: every block has a copy button at its top right, and so does each code block in it. A reply copies as its Markdown, a shell call as its command, other tools as their arguments.</li>
+  <li><strong>Whose words</strong>: your prompts sit in a tinted band; a request or reply from another session or Helper sits in a violet one, labelled with who sent it, so it is never taken for yours.</li>
+  <li><strong>Group tool calls</strong> (View menu) folds each run of tool calls and their results into one line.</li>
   <li><strong>Find</strong> (ctrl+F) searches all text, tool calls only, or failed results only.</li>
   <li><strong>Click a file path</strong> to open it or its folder.</li>
   <li><strong>Show Current Prompt</strong> pins what the session is working on above the chat.</li>
@@ -72,8 +78,9 @@ rendered by the window itself, so the page loads with no network.</p>
 <p>While a session works, a drawer under the chat follows each running shell, Monitor and
 subagent live. The tile's <strong>Tasks</strong> line lists everything the session has
 going: the tool call in flight, background shells, subagents with the call each is in,
-scheduled wakeups, the processes its shells started, its MCP servers and any hook
-failures. Click one to see its output, read a subagent as a chat of its own (with its
+the processes its shells started, its MCP servers and any hook failures. A
+<strong>Scheduled</strong> line lists what the session set to run later (wakeups, cron jobs,
+tasks in the machine's own scheduler), soonest first. Click one to see its output, read a subagent as a chat of its own (with its
 model, tokens and cost), or end a stray process.</p>
 
 <h2>Changes, Activity, Worktrees</h2>
@@ -86,12 +93,19 @@ the diff, where clicking a line leaves a review comment that goes to the session
   <figcaption>The Changes tab. (Demo data.)</figcaption>
 </figure>
 
-<h2>The Chat Matrix</h2>
-<p>A second window with a tile for every running session, sized to fill the screen. Each
-tile holds only Claude's replies and the one step in flight, outlined in its state's
-colour. Put it on a spare monitor and watch twenty sessions at once; double-click a tile
-to open that session in the main window. Spare cells become a status tile with the usage
-meters, model mix and what the open sessions have cost.</p>
+<h2>The Chat Matrix and the Map</h2>
+<p>The grid button at the top of the session list shows the <strong>Chat Matrix</strong> in
+the chat's place: a tile for every running session, sized to fill the space. Each tile holds
+only Claude's replies and the one step in flight, outlined in its state's colour; the mouse
+wheel scrolls back through older replies. <strong>Pop out</strong> moves it to a window of its
+own, for a spare monitor where you can watch twenty sessions at once; close that window to
+have it back. Double-click a tile to open that session's conversation. Spare cells become a
+status tile with the usage meters, model mix and what the open sessions have cost.</p>
+<figure>
+  <img src="images/matrix.png" alt="The Chat Matrix: a tile per running session with its latest replies, outlined in its state's colour, and a status tile with the usage meters, model mix and cost">
+  <figcaption>The Chat Matrix in the chat's place. (Demo data.)</figcaption>
+</figure>
+<p>The button beside it shows the <a href="map.html">Task Map</a> the same way.</p>
 
 <h2>Settings, History, Insights</h2>
 <p>Settings is a window of its own with a search box, for everything you would otherwise

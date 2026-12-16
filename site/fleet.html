@@ -6,6 +6,7 @@
 <title>Fleet · Imperatorium</title>
 <meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
 <link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
 </head>
 <body>
 <header class="site"><div class="inner">
@@ -15,6 +16,8 @@
 <a href="window.html">The window</a>
 <a href="sending.html">Sending work</a>
 <a href="parallel.html">Parallel sessions</a>
+<a href="models.html">Other models</a>
+<a href="map.html">Task Map</a>
 <a href="attention.html">Attention</a>
 <a href="fleet.html" aria-current="page">Fleet</a>
 <a href="usage.html">Usage</a>
@@ -59,12 +62,15 @@ session's message, never as you, so it cannot approve anything. Nothing in Fleet
 permission request or a question.</p>
 
 <h2>Any Claude Code session as the "super agent"</h2>
-<p><code>imperatorium mcp</code> is a stdio MCP server over the same data. Register it once
-and every Claude Code session can see the fleet: status, a session's detail and recent
-conversation, events, spend and project changes. It can propose watches and actions, and
-only propose. Text taken from a session's transcript is handed back marked as data, not
-instructions.</p>
-<pre><code>claude mcp add --scope user imperatorium -- "%LOCALAPPDATA%\Programs\imperatorium\imperatorium.exe" mcp</code></pre>
+<p><code>imperatorium mcp</code> is a stdio MCP server over the same data, and the
+Imperatorium mod brings it to every session. A session can see the fleet (status, a
+session's detail and recent conversation, events, spend and project changes), start
+<a href="models.html">Helpers and Relays</a>, send other sessions requests and wait on them.
+Watches and Fleet actions it can only propose. Text taken from a session's transcript is
+handed back marked as data, not instructions.</p>
+<p>Without the mod, register it once for every project (in cmd.exe; elsewhere, give the
+binary's path):</p>
+<pre data-copy><code>claude mcp add --scope user imperatorium -- "%LOCALAPPDATA%\Programs\imperatorium\imperatorium.exe" mcp</code></pre>
 <nav class="pager"><a href="attention.html">← Attention</a><a href="usage.html">Usage →</a></nav>
 </main>
 <footer class="site"><div class="inner">

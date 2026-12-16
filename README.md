@@ -18,6 +18,58 @@ New here? The [introduction site](https://hypertetrahedron.github.io/imperatoriu
 walks through what Imperatorium does, area by area. This README is the full
 reference.
 
+## What sets it apart
+
+Most ways of working with Claude are built around one conversation.
+Imperatorium is built around many of them at once, so you can see which
+sessions need you next:
+
+- **Every session, on every machine, in one list.** Local sessions, SSH
+  hosts and containers, grouped by what each needs from you. Any one's full
+  conversation, running tasks, cost and prompt cache are a click away, with
+  no trip to its terminal. ([The window](#the-window),
+  [Other machines](#other-machines))
+- **Send work without visiting.** In the window, pick any session and type
+  or dictate; it reaches that session even mid-turn. From a terminal, a
+  script or another session, `imperatorium send -p "laser ledger" "run the
+  tests"` reaches that project's running session, or opens one. Only a
+  certain match acts without asking.
+  ([How dispatch actually works](#how-dispatch-actually-works))
+- **Other models as colleagues.** A session can hand part of its work to
+  GPT, Gemini, Kimi, GLM or another Claude: "have this plan reviewed by
+  gpt-6.2 sol". Each Helper is a real Claude Code session of its own, with
+  hooks, approvals and this window, on your login or a provider such as
+  OpenRouter. ([Helpers](#helpers-another-model-on-part-of-the-work),
+  [Models from OpenRouter](#models-from-openrouter))
+- **Build with one model, review with another.** A Relay builds in a
+  worktree of its own, runs the project's check if you set one, then has
+  another model review and the first fix, until the reviewers approve or
+  the rounds run out (two by default).
+  ([Relay](#relay-build-with-one-model-review-with-another))
+- **Sessions that ask each other.** With the mod, a session can send
+  another session or a Helper a request and get back the exact reply of the
+  turn it started. It never arrives as you, and by default you confirm a
+  request to a session in Fleet before it is delivered.
+  ([Requests between sessions](#requests-between-sessions))
+- **A map of the work.** The Task Map draws how the sessions, Helpers,
+  Relays and requests on each task connect, the hosts each one reaches on
+  the network, what each set to run later, and a timeline of their states.
+  ([Map](#map-how-the-agents-on-a-task-are-arranged),
+  [Scheduled](#scheduled-what-a-session-set-to-run-later))
+- **Approvals that remove prompts, never answers.** An optional policy
+  answers the cheap, routine asks. Everything else is the prompt you would
+  have had, except an agent changing the approval machinery itself, which is
+  denied. ([Auto-approval](#auto-approval))
+- **Parallel work in separate checkouts.** By default a new session gets a
+  git worktree of its own when its folder is taken, and Project changes
+  shows which files two lines of work both touch before you merge.
+  ([New sessions and worktrees](#new-sessions-and-worktrees))
+- **One local binary.** The dispatcher listens on 127.0.0.1 by default, has
+  no cloud service of its own, transcribes dictation on your machine, and
+  its releases are signed. It runs beside ordinary Claude Code sessions
+  rather than replacing Claude Code. ([Install](#install),
+  [Dictation](#dictation))
+
 ## Install
 
 You need [Claude Code](https://claude.com/claude-code) 2.1.234+ (2.1.224 on
@@ -37,16 +89,24 @@ including other machines.
 **From nothing** - the install script downloads the binary for this machine
 from the newest preview, checks its SHA-256 against the release's manifest,
 puts it in `%LOCALAPPDATA%\Programs\imperatorium` (`~/.local/bin` elsewhere)
-and runs `imperatorium install`:
+and runs `imperatorium install`. Run the one line for your system; each block
+has its own copy button.
 
-```
-# Windows (PowerShell)
+Windows, in PowerShell:
+
+```powershell
 $env:IMPERATORIUM_CHANNEL='preview'; irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 | iex
+```
 
-# Windows, when PowerShell's policy blocks that (cmd.exe)
+Windows, in cmd.exe (when PowerShell's execution policy blocks the line above):
+
+```bat
 curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.cmd && set "IMPERATORIUM_CHANNEL=preview" && install.cmd
+```
 
-# Linux / macOS
+Linux or macOS:
+
+```sh
 curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh | IMPERATORIUM_CHANNEL=preview sh
 ```
 
@@ -57,19 +117,32 @@ is, the links become `releases/latest/download/...` and the stable channel.
 that release exactly, for reproducible installs or to go back to one that
 worked.
 
-**Read it first** - each script is short. Download it, read it, then run it;
-add `--dry-run` to see what `imperatorium install` would do without changing
-anything:
+**Read it first** - each script is short. Download it and read it, then run
+it. The script always puts the binary in place; `--dry-run` makes
+`imperatorium install` only say what it would do to your config, hooks and
+service (drop it to install for real).
 
+Windows, in PowerShell - download and read:
+
+```powershell
+irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 -OutFile install.ps1; notepad install.ps1
 ```
-# Windows (PowerShell)
-irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 -OutFile install.ps1
-notepad install.ps1
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Channel preview --dry-run
 
-# Linux / macOS
-curl -fsSLO https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh
-less install.sh
+then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Channel preview --dry-run
+```
+
+Linux or macOS - download and read:
+
+```sh
+curl -fsSLO https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh && less install.sh
+```
+
+then run:
+
+```sh
 IMPERATORIUM_CHANNEL=preview sh install.sh --dry-run
 ```
 
@@ -91,20 +164,24 @@ can be run again safely, and your existing `config.json` and `policy.json` are
 never overwritten. Restart running Claude Code sessions afterwards so they
 pick up the hooks.
 
-```
-imperatorium check                  # what is present and missing; changes nothing
-imperatorium install --dry-run      # what install would do
-imperatorium install --yes          # all defaults, no questions
-imperatorium uninstall              # hooks, mod and service; config and state stay
-imperatorium uninstall --purge      # ...and the config and state folders too
-imperatorium service status         # install | uninstall | restart | status
-imperatorium remote add HOST        # onboard another machine (see "Other machines")
-imperatorium remote check           # every configured host, piece by piece
-imperatorium update                 # self-update from the releases; the manifest's signature
-                                    # and the binary's SHA-256 are checked
-imperatorium update --version 0.4.0 # a specific release, newer or older
-imperatorium update --rollback      # back to the binary before the last update
-```
+| Command | What it does |
+|---|---|
+| `imperatorium check` | what is present and missing; changes nothing |
+| `imperatorium install --dry-run` | what install would do |
+| `imperatorium install --yes` | all defaults, no questions |
+| `imperatorium uninstall` | hooks, mod and service; config and state stay |
+| `imperatorium uninstall --purge` | ...and the config and state folders too |
+| `imperatorium service status` | also `install`, `uninstall`, `restart` |
+| `imperatorium remote add HOST` | onboard another machine (see [Other machines](#other-machines)) |
+| `imperatorium remote check` | every configured host, piece by piece |
+| `imperatorium update` | self-update from the releases; the manifest's signature and the binary's SHA-256 are checked |
+| `imperatorium update --version 0.4.0` | a specific release, newer or older |
+| `imperatorium update --rollback` | back to the binary before the last update |
+
+Installing does not change PATH. `~/.local/bin` is usually on it already on
+Linux and macOS; on Windows, use the full path
+(`%LOCALAPPDATA%\Programs\imperatorium\imperatorium.exe`) or add that folder
+to PATH yourself. The window needs neither: open `http://127.0.0.1:8792/`.
 
 The Settings window does most of this too: Settings > Updates checks, updates,
 installs a given version (newer or older) and rolls back; Settings > Service
@@ -123,7 +200,7 @@ How releases are made, versioned and checked is in
 Hook entries in `~/.claude/settings.json` point at the installed binary, so if
 you move it, run `imperatorium install` again.
 
-To build it yourself, `rust/build.ps1` (Windows) or `sh rust/build.sh` makes
+To build it yourself, `pwsh rust/build.ps1` (Windows, PowerShell 7) or `sh rust/build.sh` makes
 the binary and the two static Linux builds remote machines run (`cargo build
 --release`, then each `--target *-unknown-linux-musl`; Rust's own rust-lld
 links them, no cross toolchain needed); `imperatorium install` run from
@@ -388,6 +465,11 @@ is refused.
 
 Next to it, the grid icon shows the **Chat Matrix** where the chat goes
 (click again to go back to the chat), with a tile for every running session.
+
+![The Chat Matrix: a tile per running session with its latest replies, outlined in its state's colour, and a status tile with the usage meters, model mix and cost](docs/images/matrix.png)
+
+*The Chat Matrix in the chat's place. (Demo data.)*
+
 **Pop out**, at the top right while it shows, moves it to a window of its own
 that can sit on another screen; the icon then stays lit and brings that window
 forward. Close that window and the icon shows it in the chat's place again.
@@ -488,18 +570,21 @@ Settings window (gear), under Notifications.
   that command exits. Found by counting the shells under its `claude`
   process; background subagents run in-process and are not seen.
 - **Attention** - Claude Code hooks push `permission_prompt`, `idle_prompt`
-  and `agent_needs_input` here the moment they happen, so the board shows what
+  and `agent_needs_input` here the moment they happen, so the window shows what
   is waiting and for how long. Claude Code 2.1.303+ no longer sends
   `idle_prompt`, so the dispatcher raises it itself a minute after `Stop`
   when the session is idle with nothing running in the background and no
   self-scheduled wakeup pending.
 - **Reload on restart** - each dispatcher has a random boot id (in the pages
-  and in `/api/health`); an open window, Matrix or Settings page that sees it
+  and in `/api/health`); an open window, Matrix, Map or Settings page that sees it
   change reloads, so it never keeps running the last dispatcher's code.
 - **Dispatch** - "project: laser ledger, implement the new feature as
   recommended" is matched to a project and delivered to that project's running
   session. With no session running, it opens one with the prompt pre-filled.
-- **Board** - a self-contained page for a spare monitor or a tablet on the LAN.
+- **The window** - one page at `http://127.0.0.1:8792/`, served by the
+  dispatcher and needing no network: the session list, the conversation, the
+  Chat Matrix and the Map. The Matrix and the Map each pop out to a window of
+  their own for a spare monitor.
 
 ## Requirements
 
@@ -722,7 +807,7 @@ project's; that branch is noted in git config
 against it and merges into it, in whichever checkout has it. Left to Claude
 Code, the worktree would come from the remote's default branch. A folder
 that is not a git repository runs the session in place. It still reports
-through the same hooks, so it shows on the board and turns its key orange if
+through the same hooks, so it shows in the window and turns its key orange if
 it gets blocked. Options for it live under `background` in `config.json`.
 
 ### New sessions and worktrees
@@ -892,6 +977,11 @@ other requests, a task can have many agents on it. **Map** draws them
 (2026-12-12; amber while something on it needs you), shows it in the chat's
 place, and **Pop out** moves it to a window of its own, as the Chat Matrix's
 does:
+
+![The Task Map: a row per session with the Helpers it started, a dashed request line to another session, and the hosts and a scheduled job at the end of each row, with a timeline underneath](docs/images/map.png)
+
+*A session with two Helpers and a request to another session, the hosts each
+row reached, a session's scheduled job, and the timeline. (Demo data.)*
 
 - **Each session you started is a row, its work a tree to the right**: a
   solid line from a session to each Helper, Relay or fork it started.
@@ -1727,8 +1817,8 @@ an atomic rename-over is not always allowed.
 
 Hosts listed under `remote` in `config.json` are polled over SSH with the same
 `claude agents --json` that answers locally, so a host needs no agent, no
-daemon and no open port - just a key you already use. Their sessions appear on
-the board tagged with the host.
+daemon and no open port - just a key you already use. Their sessions appear in
+the window tagged with the host.
 
 ```
 imperatorium remote-probe                      # poll the configured hosts once and print their sessions
@@ -1884,7 +1974,7 @@ Configure in `policy.json`; `"enabled": false` turns it off without touching
 hooks. Per-project keys are `auto_edit`, `allow_reads_outside_cwd`,
 `safe_bash` and `never_auto_approve`, and the most specific matching project
 path wins. Every verdict lands in `%LOCALAPPDATA%\imperatorium\decisions.jsonl`
-and on the board, so it is never a black box.
+and in the window, so it is never a black box.
 
 The hook does no network I/O at all - it is on the critical path of every
 prompt, so it must not depend on the dispatcher being up. Silence means "ask",
@@ -1938,7 +2028,7 @@ debugging (stop the service first).
 
 The dispatcher has to outlive any single Claude Code session: started from a
 session's shell it is a child of that session and dies with it, taking the
-board and the Stream Deck with it.
+window and the Stream Deck with it.
 
 Two things about Task Scheduler are worth knowing before changing this.
 `RestartCount` does not bring back a process that was *killed* - the task

@@ -6,6 +6,7 @@
 <title>Imperatorium</title>
 <meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
 <link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
 </head>
 <body>
 <header class="site"><div class="inner">
@@ -15,6 +16,8 @@
 <a href="window.html">The window</a>
 <a href="sending.html">Sending work</a>
 <a href="parallel.html">Parallel sessions</a>
+<a href="models.html">Other models</a>
+<a href="map.html">Task Map</a>
 <a href="attention.html">Attention</a>
 <a href="fleet.html">Fleet</a>
 <a href="usage.html">Usage</a>
@@ -28,8 +31,9 @@
   <h1>Run twenty Claude Code sessions without hunting for a single window.</h1>
   <p class="lede">Imperatorium is one place to see every Claude Code session on your
   machine and on the machines you reach over SSH, and one way to send work to any of
-  them. It is a single native binary that runs beside the real Claude Code, not a
-  replacement for it.</p>
+  them. Sessions can hand work to other models, GPT, Gemini, Kimi and more, and the Task
+  Map shows how they all work together. It is a single native binary that runs beside the
+  real Claude Code, not a replacement for it.</p>
   <div class="cta">
     <a class="btn" href="install.html">Install</a>
     <a class="btn ghost" href="https://github.com/hypertetrahedron/imperatorium">Source on GitHub</a>
@@ -41,6 +45,16 @@
   <img src="images/window.png" alt="The Imperatorium window: sessions grouped by what they need on the left, the selected session's conversation in the middle, its status panel underneath">
   <figcaption>Sessions down the left, grouped by what they need from you; the selected session's conversation, prompt box and status panel on the right. (Demo data.)</figcaption>
 </figure>
+
+<h2>What sets it apart</h2>
+<ul>
+  <li><strong>Every session, on every machine, in one list</strong>, grouped by what each needs from you, with any one's full conversation, tasks, cost and cache a click away. <a href="window.html">The window</a></li>
+  <li><strong>Send work without visiting</strong>: pick any session in the window and type or dictate, even mid-turn; from a terminal or another session, <code>imperatorium send -p "laser ledger" "run the tests"</code> reaches that project's session. <a href="sending.html">Sending work</a></li>
+  <li><strong>Other models as colleagues</strong>: "have this plan reviewed by gpt-6.2 sol" starts a Helper, a real Claude Code session on that model, and brings its answer back. A Relay builds with one model and reviews with another until it is approved. <a href="models.html">Other models</a></li>
+  <li><strong>A map of the work</strong>: how the sessions, Helpers, Relays and requests on each task connect, which hosts each reaches on the network, and what each set to run later. <a href="map.html">Task Map</a></li>
+  <li><strong>Approvals that remove prompts, never answers</strong>: an optional policy answers the cheap, routine asks and leaves the rest to you. <a href="attention.html">Attention</a></li>
+  <li><strong>Parallel work in separate checkouts</strong>: by default a new session gets its own git worktree when its folder is taken, and file overlaps show before the merge. <a href="parallel.html">Parallel sessions</a></li>
+</ul>
 
 <h2>The idea</h2>
 <p>Most ways of working with Claude are built around <em>one</em> conversation: a chat
@@ -56,6 +70,8 @@ most of the hunting stops being necessary.</p>
   <a class="card" href="window.html"><h3>The window</h3><p>Every session in one list, grouped by what it needs. Its full conversation, live tasks, cost and cache, without switching to its terminal.</p></a>
   <a class="card" href="sending.html"><h3>Sending work</h3><p>Dispatch a prompt to any session by name, queue it for the end of a turn, or run slash commands from the window, including the ones that draw pickers.</p></a>
   <a class="card" href="parallel.html"><h3>Parallel sessions and worktrees</h3><p>New sessions get their own git worktree when another is already working in the folder. See every branch, merge back, open a PR.</p></a>
+  <a class="card" href="models.html"><h3>Other models</h3><p>Helpers on GPT, Gemini, Kimi or another Claude, OpenRouter models, Relays that build with one model and review with another, and requests between sessions.</p></a>
+  <a class="card" href="map.html"><h3>Task Map</h3><p>How the agents on each task connect, the hosts they reach, what they set to run later, and a timeline of their states.</p></a>
   <a class="card" href="attention.html"><h3>Attention and approvals</h3><p>Permission prompts and questions arrive in the window the moment they happen. Cheap, provably safe asks can be answered for you.</p></a>
   <a class="card" href="fleet.html"><h3>Fleet</h3><p>Ask "who needs me?" across every session, set watches that alert you, and give any Claude Code session read access to the whole fleet.</p></a>
   <a class="card" href="usage.html"><h3>Usage and cost</h3><p>5-hour and weekly meters, prompt-cache countdowns, list-price cost per session and per model, and budget alerts.</p></a>
@@ -73,8 +89,10 @@ top of working with Claude one session at a time:</p>
   <tbody>
     <tr><td>Scale</td><td>One conversation per window; you track the rest yourself.</td><td>Every session on this machine and your SSH hosts, in one list, sorted by who needs you.</td></tr>
     <tr><td>Knowing when you are needed</td><td>Go and look, or watch for a terminal bell.</td><td>Permission prompts, questions, finished and failed turns push to the window, the desktop, your phone or a Stream Deck key the moment they happen.</td></tr>
-    <tr><td>Sending work</td><td>Switch to the session, then type.</td><td>Type or say "project: laser ledger, run the tests" from anywhere; it reaches that project's session, or opens one.</td></tr>
+    <tr><td>Sending work</td><td>Switch to the session, then type.</td><td>Pick the session in the window and type or dictate, without going to its terminal; or <code>imperatorium send -p "laser ledger" "run the tests"</code> from anywhere reaches that project's session, or opens one.</td></tr>
     <tr><td>Approvals</td><td>Every ask stops the session until you get to it.</td><td>Answer from the window, the deck or the command line. Optionally, a policy answers the provably cheap ones and leaves the rest to you.</td></tr>
+    <tr><td>Other models</td><td>A separate tool per model, and you carry the context between them.</td><td>Ask for a review by GPT or Gemini in plain words; the Helper is a Claude Code session with the same approvals, and its answer comes back into the conversation.</td></tr>
+    <tr><td>Seeing how agents work together</td><td>Not shown.</td><td>The Task Map: who started whom, who asked whom, which hosts each one reached, and what each set to run later.</td></tr>
     <tr><td>Parallel work</td><td>Two sessions in one folder edit the same checkout.</td><td>A new session gets a worktree when the folder is taken, and the window shows every branch, its sessions and what would conflict.</td></tr>
     <tr><td>Cost</td><td>A number per session, if you ask.</td><td>Spend per session, per project and per model, the cache expiry on every tile, and alerts before a limit.</td></tr>
     <tr><td>Remote machines</td><td>A separate terminal per host.</td><td>Hosts over SSH show beside local sessions; prompts, approvals and conversations work the same.</td></tr>
@@ -84,10 +102,10 @@ top of working with Claude one session at a time:</p>
 
 <h2>Principles</h2>
 <ul>
-  <li><strong>Real Claude Code, untouched.</strong> Sessions are ordinary Claude Code sessions in your terminal. Imperatorium reads their transcripts, talks to them through Claude Code's own hooks, inbox and mod interfaces, and <code>imperatorium uninstall</code> takes its hooks, mod and service back out.</li>
+  <li><strong>Real Claude Code.</strong> Sessions are ordinary Claude Code sessions in your terminal. Imperatorium reads their transcripts, talks to them through Claude Code's own hooks, inbox and mod interfaces, and <code>imperatorium uninstall</code> takes its hooks, mod and service back out.</li>
   <li><strong>Remove prompts, never answers.</strong> Auto-approval only answers what is provably cheap. Anything else is exactly the prompt you would have had.</li>
   <li><strong>A wrong target is worse than a typo.</strong> A misheard project name would fire a prompt at the wrong repository, so matching only acts silently when it is certain, and voice fills the prompt, never the project.</li>
-  <li><strong>Nothing on the network by default.</strong> The dispatcher listens on 127.0.0.1 only, the window works offline, and phone pushes are off until you turn them on.</li>
+  <li><strong>Nothing on the network by default.</strong> The dispatcher listens on 127.0.0.1 by default, the window works offline, and phone pushes are off until you turn them on.</li>
 </ul>
 <nav class="pager"><span></span><a href="window.html">The window →</a></nav>
 </main>

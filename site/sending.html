@@ -6,6 +6,7 @@
 <title>Sending work · Imperatorium</title>
 <meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
 <link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
 </head>
 <body>
 <header class="site"><div class="inner">
@@ -15,6 +16,8 @@
 <a href="window.html">The window</a>
 <a href="sending.html" aria-current="page">Sending work</a>
 <a href="parallel.html">Parallel sessions</a>
+<a href="models.html">Other models</a>
+<a href="map.html">Task Map</a>
 <a href="attention.html">Attention</a>
 <a href="fleet.html">Fleet</a>
 <a href="usage.html">Usage</a>
@@ -42,9 +45,10 @@ the box at the cursor.</p>
 </figure>
 
 <h2>By project name, from anywhere</h2>
-<p>"project: laser ledger, implement the new feature as recommended" is matched to a
-project and delivered to that project's running session. With none running, it opens one
-with the prompt filled in.</p>
+<p>From a terminal, a script or another session, name the project instead of the session:
+it is matched to a project and delivered to that project's running session. With none
+running, it opens one with the prompt filled in. (In the window, the prompt always goes to
+the session you picked.)</p>
 <pre><code>imperatorium send -p "gem trip" "fix the failing test"
 imperatorium send -p "gem trip" --dry-run "fix it"    # which session would it reach?</code></pre>
 <p>A wrong match does not garble text, it fires a prompt at the wrong repository. So
@@ -59,6 +63,13 @@ message, which Claude Code treats as a request rather than your consent: it cann
 permission prompt or change settings. Dispatch sends work; approving what that work then
 asks for stays a human job.</p>
 
+<h2>Change a running session</h2>
+<p>On an idle session on this machine, click the permission mode on the status line to
+change it, or use Change mode in <code>/permissions</code>. Claude Code has no command for
+that, so the session restarts in the new mode on the same model, with the same conversation.
+<code>/model</code> can move an idle session between Claude and an
+<a href="models.html">OpenRouter model</a> the same way.</p>
+
 <h2>Slash commands, from the window</h2>
 <p>A message starting with <code>/</code> runs as a command in the session, not as text.
 Typing <code>/</code> lists the session's commands (built-in, plugin, skill and MCP), and
@@ -72,6 +83,8 @@ itself:</p>
 </ul>
 
 <h2>From scripts and other agents</h2>
+<p>A session can also send work to another session itself, and get its exact reply back:
+see <a href="models.html">requests between sessions</a>.</p>
 <p>The same things the window does are an HTTP API on 127.0.0.1, so a script, a Stream
 Deck or another tool can drive it. POSTs must be JSON and carry no <code>Origin</code>
 header, so a web page you happen to have open cannot. The command line covers the common

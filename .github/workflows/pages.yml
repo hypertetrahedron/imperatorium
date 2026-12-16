@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site/images _site/fonts
-          cp site/*.html site/style.css _site/
+          cp site/*.html site/style.css site/*.js _site/
           cp docs/images/*.png _site/images/
           cp imperatorium/fonts/*.woff2 imperatorium/fonts/OFL-*.txt _site/fonts/
           # Every page and image a page names must be there.

@@ -14,6 +14,46 @@ are optional.
 
 ### Added
 
+- The Task Map: how the sessions, Helpers, Relays and forks on each task are
+  arranged. The Map button beside the Chat Matrix's shows it in the chat's
+  place, and Pop out moves it to a window of its own.
+  - Each session you started is a row, with what it started to its right.
+    Lines show who started whom (dash-dot for a session started by another's
+    `claude --bg` command) and who asked whom.
+  - A Relay is one card with its steps. A card whose worktree changes the
+    same files as another's says so.
+  - Focus: needs you fades all but what needs you and what it waits on.
+  - A timeline under the map shows each card's states over two hours.
+  - Click a card for its details and Stop turn, Compact or End; double-click
+    opens its conversation.
+- The Network area on the Map: the hosts each session reaches, as pills at
+  the end of its row. They are found from what its tool calls name (web
+  fetches, ssh, git remotes, curl, package managers, MCP servers) and from
+  what its processes connect to, on remote hosts too. No administrator rights
+  are needed.
+  - The Network button cycles last 30 s (the default), last hour and off.
+    Settings > Task Map sets the seconds (`map.active_network_seconds`).
+  - Addresses are listed newest first.
+  - A row with more than eight hosts shows seven and a "+N more hosts" pill.
+- Scheduled: what a session set to run later (`ScheduleWakeup`,
+  `CronCreate`, `schtasks`, `crontab`, `at`, systemd timers, launchd) is
+  listed on its tile and as pills on the Map. Windows tasks on this machine
+  are checked with Windows every minute. Each run of a job shows in the chat with the prompt
+  it sent.
+- Requests between sessions: a session can send another session or a Helper
+  a request and get back the exact reply of the turn it started. The target
+  needs the mod (0.6 or later). It arrives as from another session, never as
+  you, and by default a request to a session waits for you to confirm it in
+  Fleet. Each request has a receipt with its state, and one whose target
+  ends is never sent somewhere else.
+- The Chat Matrix shows where the chat goes, like Fleet, with Pop out to a
+  window of its own.
+- A copy button on every block of the chat, and on each code block in it.
+- Requests and replies from other sessions and Helpers are drawn in a violet
+  band, labelled with who sent them, instead of as your prompts.
+- The deck button beside Settings, and Settings > Stream Deck > Drive the
+  Stream Deck, let go of the Stream Deck so Elgato's software can have it,
+  and take it back.
 - Relay: one model builds and another reviews, in a fixed loop, until the
   reviewer approves or the rounds run out. "implement the new feature using
   claude opus 5.5 and then review with gpt-6.2 sol" in the prompt box
@@ -190,6 +230,9 @@ are optional.
 
 ### Changed
 
+- The popped-out Chat Matrix and Map have no Back to main window button, and
+  the Matrix's window no bar at all: close the window and the button shows it
+  in the main window again. The Map's legend and its timeline's key are gone.
 - Complete is white, not violet, which read too much like working's blue
   (dark in the light theme), and its mark is a grey double circle, a state
   machine's accepting state. Reviewed, for a session that needed you or
@@ -292,6 +335,11 @@ are optional.
 
 ### Security
 
+- On Windows, a command a session ran through a shell whose parent had
+  already exited could pass as you on the routes only you may use: Git Bash
+  runs every program that way, and `start` can too. The check now follows the
+  process line past exited parents and refuses any process that carries a
+  Claude Code session's `CLAUDE_PID`.
 - serde_json 1.0.157, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (a
   stack overflow parsing deeply nested untrusted JSON).
 - Auto-approval no longer lets a chained command through as read-only. A lone
