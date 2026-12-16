@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Other models · Imperatorium</title>
+<meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
+<link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
+</head>
+<body>
+<header class="site"><div class="inner">
+<a class="brand" href="index.html">Imperatorium</a>
+<nav>
+<a href="index.html">Overview</a>
+<a href="window.html">The window</a>
+<a href="sending.html">Sending work</a>
+<a href="parallel.html">Parallel sessions</a>
+<a href="models.html" aria-current="page">Other models</a>
+<a href="map.html">Task Map</a>
+<a href="attention.html">Attention</a>
+<a href="fleet.html">Fleet</a>
+<a href="usage.html">Usage</a>
+<a href="machines.html">Other machines</a>
+<a href="hands-free.html">Voice and keys</a>
+<a href="install.html">Install</a>
+</nav>
+</div></header>
+<main class="prose">
+<h1>Other models: Helpers, Relays and requests</h1>
+<p class="lede">A session can hand part of its work to another model and get the answer
+back in its own conversation: GPT, Gemini, Kimi, GLM, DeepSeek, or another Claude. Each one
+is a real Claude Code session of its own, so it keeps the hooks, the approvals and this
+window.</p>
+
+<h2>Helpers: just ask</h2>
+<p>"Have this plan reviewed by gpt-6.2 sol." "Ask gemini why this test is flaky." "Get a
+second opinion from opus." The session starts a <strong>Helper</strong>, another Claude Code
+session on its own model, and the answer comes back to the session that asked. It comes
+with the Imperatorium mod: the <code>/helpers</code> skill and the tools of
+<code>imperatorium mcp</code>, nothing to register.</p>
+<ul>
+  <li><strong>What it sees</strong>: the brief the session writes, plus exact attachments when asked: the last plan, the last reply, recent turns, files, or a git diff. <code>fork</code> starts it on a copy of the whole conversation.</li>
+  <li><strong>What it can do</strong>: read the repository, answer from the brief alone, or do work. A Helper that writes gets a git worktree of its own by default and commits there; its branch shows in the Worktrees tab.</li>
+  <li><strong>Where it shows</strong>: as a row of its session's task list, and as a session of its own under the one that started it. Its permission prompts come to the window like any other.</li>
+  <li><strong>Limits, if you want them</strong>: a budget per Helper, a daily total per session, and how many run at once. None is set by default.</li>
+  <li><strong>Shared Helpers</strong>: a named evaluator that other sessions send work to; started <code>fresh</code>, each request runs on a fork of its brief, so requests never see each other.</li>
+</ul>
+
+<h2>Models from OpenRouter</h2>
+<p>Settings &gt; Providers takes an OpenRouter key, kept beside your config (encrypted with
+DPAPI on Windows, a file only you can read elsewhere) and only ever shown masked. Its models then appear in New session and in <code>/model</code>, grouped
+under the provider. A session on one still runs in Claude Code with hooks, approvals and the
+window as usual; only its model calls go to the provider, billed to that key. Switch an idle
+session between Claude and a provider model and it resumes the same conversation on the
+other side. The usage meters show the key's spend beside Claude's 5-hour and weekly
+windows, so you can pick the service with room left.</p>
+<p><code>imperatorium provider qualify NAME --review</code> scores each model as a reviewer on
+planted bugs, and the pickers show the result: "found 3/3 planted bugs".</p>
+
+<h2>Relay: build with one model, review with another</h2>
+<p>"Implement the new feature using claude opus 5.5 and then review with gpt-6.2 sol" in the
+prompt box brings up a plan card with the models it found. Nothing runs until Start Relay.
+Then a fixed loop, so nothing depends on a model remembering the next step:</p>
+<ol>
+  <li><strong>Implement</strong>, in a new git worktree, with commits.</li>
+  <li><strong>Check</strong>, if one is set (given with the Relay, or the project's <code>relay.checks</code>): it runs in the worktree, and a failure goes back to the implementer first.</li>
+  <li><strong>Review</strong>: another model reads the diff and ends with approve or changes. Up to three reviewers can review in parallel, and all of them must approve.</li>
+  <li><strong>Fix</strong>: the implementer verifies the findings, fixes the real ones and says why it rejects the rest. Then the review repeats.</li>
+</ol>
+<p>It ends when the reviewers approve or the rounds run out (two by default, at most five), and the outcome comes back into
+the session that started it. The branch waits in the Worktrees tab to merge, open a PR or
+discard. An optional planning step can come first: "plan it with gpt, then implement using
+opus and then review with gemini".</p>
+
+<h2>Requests between sessions</h2>
+<p>A session can send a request, plain text, to another session or Helper and get its
+reply: "ask the evaluator", "tell the ledger session to rebase onto main". The target needs
+the Imperatorium mod. By default a request to a session waits for you to confirm it in
+<a href="fleet.html">Fleet</a>; Settings &gt; Helpers, or <em>Accepts Requests</em> on a
+session, lets them through directly.</p>
+<ul>
+  <li><strong>The reply is exact</strong>: the final message of the turn that request started, never the text of a turn of yours in between. When the turn cannot be told apart, the request says so rather than return the wrong reply.</li>
+  <li><strong>It arrives as from another session, never as you</strong>, so a target cannot take it as your consent to anything.</li>
+  <li><strong>Never retargeted</strong>: if its session ends first, a request not yet delivered expires and one already running ends interrupted; it is never sent anywhere else.</li>
+  <li><strong>Seen on the map</strong>: every open and recent request is a line on the <a href="map.html">Task Map</a>.</li>
+</ul>
+
+<h2>Stop everything at once</h2>
+<p><strong>Stop All</strong> (shift+click Stop) stops a session's turn, its Helpers and Relays,
+and, for a session on this machine with a recent mod, every background task it has running,
+with no model turn. It says which ones it could not stop.</p>
+<nav class="pager"><a href="parallel.html">← Parallel sessions</a><a href="map.html">Task Map →</a></nav>
+</main>
+<footer class="site"><div class="inner">
+Imperatorium is MIT licensed. <a href="https://github.com/hypertetrahedron/imperatorium">Source</a> ·
+<a href="https://github.com/hypertetrahedron/imperatorium/releases">Releases</a> ·
+<a href="https://github.com/hypertetrahedron/imperatorium/blob/main/CHANGELOG.md">Changelog</a> ·
+<a href="https://github.com/hypertetrahedron/imperatorium/blob/main/README.md">Full reference (README)</a>.
+Not affiliated with Anthropic. Claude and Claude Code are Anthropic's.
+</div></footer>
+</body>
+</html>

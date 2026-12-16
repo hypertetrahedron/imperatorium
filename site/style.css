@@ -44,6 +44,16 @@ code, pre { font-family: "Atkinson Hyperlegible Mono", ui-monospace, "Cascadia M
 code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; }
 pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.45; }
 pre code { background: none; padding: 0; }
+.codeblock { position: relative; }
+/* Long commands wrap rather than scroll under the button; a soft wrap is not copied. */
+.codeblock pre { padding-right: 76px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.codeblock .copy {
+  position: absolute; top: 8px; right: 8px; font: inherit; font-size: 0.8em; cursor: pointer;
+  padding: 3px 10px; border-radius: 6px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink);
+}
+.codeblock .copy:hover, .codeblock .copy:focus-visible { border-color: var(--accent); }
+.copystatus { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+h3.os { font-size: 1em; margin: 1.2em 0 0.3em; }
 img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--rule); }
 figure { margin: 24px 0; }
 figcaption { color: var(--muted); font-size: 0.9em; margin-top: 6px; }

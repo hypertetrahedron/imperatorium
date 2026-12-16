@@ -6,6 +6,7 @@
 <title>Install and updates · Imperatorium</title>
 <meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
 <link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
 </head>
 <body>
 <header class="site"><div class="inner">
@@ -15,6 +16,8 @@
 <a href="window.html">The window</a>
 <a href="sending.html">Sending work</a>
 <a href="parallel.html">Parallel sessions</a>
+<a href="models.html">Other models</a>
+<a href="map.html">Task Map</a>
 <a href="attention.html">Attention</a>
 <a href="fleet.html">Fleet</a>
 <a href="usage.html">Usage</a>
@@ -31,40 +34,79 @@ macOS and Linux) and git. Claude Code 2.1.287 or later adds the Imperatorium mod
 
 <h2>Install</h2>
 <p>The script downloads the binary for your machine from the newest preview, checks its
-SHA-256 against the release's signed manifest, and runs <code>imperatorium install</code>.</p>
-<pre><code># Windows (PowerShell)
-$env:IMPERATORIUM_CHANNEL='preview'; irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 | iex
+SHA-256 against the release's signed manifest, and runs <code>imperatorium install</code>.
+No administrator rights or sudo. Copy the one line for your system.</p>
 
-# Windows, when PowerShell's policy blocks that (cmd.exe)
-curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.cmd && set &quot;IMPERATORIUM_CHANNEL=preview&quot; && install.cmd
+<h3 class="os">Windows, in PowerShell</h3>
+<pre data-copy><code>$env:IMPERATORIUM_CHANNEL='preview'; irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 | iex</code></pre>
 
-# Linux / macOS
-curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh | IMPERATORIUM_CHANNEL=preview sh</code></pre>
-<p>Prefer to read it first? Each script is short. Download it, read it, then run it with
-<code>--dry-run</code> to see what would change without changing anything. Until 0.4.0 is
-released these take the preview channel (<code>IMPERATORIUM_CHANNEL=preview</code>), the only
-builds published so far; after it, the links become <code>releases/latest/download/…</code>.</p>
+<h3 class="os">Windows, in cmd.exe</h3>
+<p>When PowerShell's execution policy blocks the line above:</p>
+<pre data-copy><code>curl -fsSLo install.cmd https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.cmd &amp;&amp; set &quot;IMPERATORIUM_CHANNEL=preview&quot; &amp;&amp; install.cmd</code></pre>
+
+<h3 class="os">Linux or macOS</h3>
+<pre data-copy><code>curl -fsSL https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh | IMPERATORIUM_CHANNEL=preview sh</code></pre>
+
+<p>Until 0.4.0 is released these take the preview channel
+(<code>IMPERATORIUM_CHANNEL=preview</code>), the only builds published so far; after it, the
+links become <code>releases/latest/download/…</code>. <code>IMPERATORIUM_VERSION=0.4.0</code>
+installs one release exactly.</p>
+
+<h2>Read it first</h2>
+<p>Each script is short. Download it and read it, then run it. The script always puts the
+binary in place; <code>--dry-run</code> makes <code>imperatorium install</code> only say what
+it would do to your config, hooks and service. Drop <code>--dry-run</code> to install for
+real.</p>
+<h3 class="os">Windows, in PowerShell</h3>
+<p>Download and read:</p>
+<pre data-copy><code>irm https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.ps1 -OutFile install.ps1; notepad install.ps1</code></pre>
+<p>Then run:</p>
+<pre data-copy><code>powershell -ExecutionPolicy Bypass -File .\install.ps1 -Channel preview --dry-run</code></pre>
+<h3 class="os">Linux or macOS</h3>
+<p>Download and read:</p>
+<pre data-copy><code>curl -fsSLO https://github.com/hypertetrahedron/imperatorium/releases/download/preview/install.sh &amp;&amp; less install.sh</code></pre>
+<p>Then run:</p>
+<pre data-copy><code>IMPERATORIUM_CHANNEL=preview sh install.sh --dry-run</code></pre>
+
+<h2>What setup does</h2>
 <p><code>imperatorium install</code> asks where your projects live and which extras you want
 (dictation, Stream Deck, auto-approval, the mod, phone push, the hotkey, start at logon).
 It writes your config, adds its hooks to <code>~/.claude/settings.json</code> (backing it up
 first), and registers a service that keeps the dispatcher running: scheduled tasks on
-Windows, a systemd user unit on Linux, a launchd agent on macOS. Every step can be run
-again safely. Restart running Claude Code sessions afterwards so they pick up the hooks,
-then open the window:</p>
-<pre><code>imperatorium open</code></pre>
+Windows, a systemd user unit on Linux, a launchd agent on macOS. It also keeps the Linux
+builds a remote machine runs beside the binary, so a Linux machine can be added at any
+time. Every step can be run again safely, and an existing <code>config.json</code> or
+<code>policy.json</code> is never overwritten. Restart running Claude Code sessions afterwards
+so they pick up the hooks, then open the window at
+<a href="http://127.0.0.1:8792/">http://127.0.0.1:8792/</a>, or run:</p>
+<pre data-copy><code>imperatorium open</code></pre>
+<p>Installing does not change PATH. <code>~/.local/bin</code> is usually on it already on
+Linux and macOS; on Windows, use the full path
+(<code>%LOCALAPPDATA%\Programs\imperatorium\imperatorium.exe</code>) or add that folder to
+PATH.</p>
 <p>The Windows and Linux builds are supported; macOS builds are built by CI but not yet
 tested on a Mac. The
 <a href="https://github.com/hypertetrahedron/imperatorium/blob/main/ONBOARDING.md">onboarding guide</a>
 walks through the whole thing step by step, including other machines.</p>
 
 <h2>Day to day</h2>
-<pre><code>imperatorium check                  # what is present and missing; changes nothing
-imperatorium status                 # is everything running
-imperatorium restart                # all, or one of dispatcher | streamdeck | hotkey
-imperatorium update                 # the latest release
-imperatorium update --rollback      # back to the binary before the last update
-imperatorium uninstall              # hooks, mod and service; config and state stay
-imperatorium uninstall --purge      # ...and the config and state too</code></pre>
+<table>
+  <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>imperatorium check</code></td><td>what is present and missing; changes nothing</td></tr>
+    <tr><td><code>imperatorium status</code></td><td>is everything running</td></tr>
+    <tr><td><code>imperatorium restart</code></td><td>all, or one of <code>dispatcher</code>, <code>streamdeck</code>, <code>hotkey</code></td></tr>
+    <tr><td><code>imperatorium update</code></td><td>the latest release</td></tr>
+    <tr><td><code>imperatorium update --rollback</code></td><td>back to the binary before the last update</td></tr>
+    <tr><td><code>imperatorium uninstall</code></td><td>hooks, mod and service; config and state stay</td></tr>
+    <tr><td><code>imperatorium uninstall --purge</code></td><td>…and the config and state too</td></tr>
+  </tbody>
+</table>
+<p>Most of this is in the window too: Settings &gt; Updates checks, updates, installs a given
+version and rolls back; Settings &gt; Service restarts and stops the dispatcher, Stream Deck
+and hotkey, and starts the other two (a stopped dispatcher is started again with
+<code>imperatorium start</code> in a terminal); Settings &gt; Event log lists the newest
+events.</p>
 
 <h2>Releases you can trust</h2>
 <ul>
@@ -81,7 +123,7 @@ and the <a href="https://github.com/hypertetrahedron/imperatorium/blob/main/CHAN
   <li>The dispatcher listens on 127.0.0.1 only. POSTs must be JSON with no <code>Origin</code> header, so a web page cannot drive it.</li>
   <li>Only the window's own page can send as you, confirm a Fleet proposal, or change a session's settings.</li>
   <li>A prompt from anywhere else arrives as another session's message, which cannot answer a permission prompt.</li>
-  <li>Remote hosts' tunnels reach a listener that takes hook events and nothing else.</li>
+  <li>A remote host's tunnel reaches a listener of its own, not the dispatcher's API. It takes that host's hook events and permission requests, its mod's beats, and, with the host's own token, its sessions' requests and Helper tools and its provider-key requests. Nothing else.</li>
 </ul>
 <nav class="pager"><a href="hands-free.html">← Voice and keys</a><span></span></nav>
 </main>

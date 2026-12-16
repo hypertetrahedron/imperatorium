@@ -6,6 +6,7 @@
 <title>Attention and approvals · Imperatorium</title>
 <meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
 <link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
 </head>
 <body>
 <header class="site"><div class="inner">
@@ -15,6 +16,8 @@
 <a href="window.html">The window</a>
 <a href="sending.html">Sending work</a>
 <a href="parallel.html">Parallel sessions</a>
+<a href="models.html">Other models</a>
+<a href="map.html">Task Map</a>
 <a href="attention.html" aria-current="page">Attention</a>
 <a href="fleet.html">Fleet</a>
 <a href="usage.html">Usage</a>
@@ -63,16 +66,22 @@ forwards everything else to you unchanged.</p>
   <li><strong>Deny</strong> is kept for one thing: an agent changing the machinery that decides what it may do (<code>settings.json</code>, <code>policy.json</code>, the hooks, <code>--dangerously-skip-permissions</code>).</li>
   <li><strong>Secrets</strong> (<code>.env</code>, keys, <code>.aws/</code>) are never auto-approved, but they are asked about rather than refused.</li>
   <li><strong>Per project</strong>: auto-edit, reads outside the project, extra safe commands, and paths never to auto-approve, in <code>policy.json</code>. The most specific project path wins.</li>
-  <li><strong>Never a black box</strong>: every verdict is logged to <code>decisions.jsonl</code> and shown on the board.</li>
+  <li><strong>Never a black box</strong>: every verdict is logged to <code>decisions.jsonl</code> and shown in the window.</li>
   <li><strong>Fails safe</strong>: the hook does no network I/O, and every failure path means "ask".</li>
 </ul>
-<p>Auto-approval is off until you turn it on in <code>policy.json</code>, so switching it on
-is always a choice.</p>
+<p>Auto-approval is off until you turn it on, during setup or in <code>policy.json</code>, so
+switching it on is always a choice.</p>
 
-<h2>Stop a turn</h2>
+<h2>Stop a turn, or everything</h2>
 <p><strong>Stop</strong> in the window (or Esc in the prompt box) ends a working
-session's turn, as Esc at its terminal would.</p>
-<nav class="pager"><a href="parallel.html">← Parallel sessions</a><a href="fleet.html">Fleet →</a></nav>
+session's turn, as Esc at its terminal would. On a session on this machine,
+<strong>Stop All</strong> (shift+click Stop, or the View menu) also stops its Helpers and
+Relays and every background task it has running, with no model turn, and says which ones it
+could not stop.</p>
+<p>A <a href="models.html">Helper's</a> permission prompts come to the same banner as any
+session's, and a request from another session can never answer one: it arrives as that
+session's message, not yours.</p>
+<nav class="pager"><a href="map.html">← Task Map</a><a href="fleet.html">Fleet →</a></nav>
 </main>
 <footer class="site"><div class="inner">
 Imperatorium is MIT licensed. <a href="https://github.com/hypertetrahedron/imperatorium">Source</a> ·

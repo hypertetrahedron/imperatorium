@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task Map · Imperatorium</title>
+<meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
+<link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
+</head>
+<body>
+<header class="site"><div class="inner">
+<a class="brand" href="index.html">Imperatorium</a>
+<nav>
+<a href="index.html">Overview</a>
+<a href="window.html">The window</a>
+<a href="sending.html">Sending work</a>
+<a href="parallel.html">Parallel sessions</a>
+<a href="models.html">Other models</a>
+<a href="map.html" aria-current="page">Task Map</a>
+<a href="attention.html">Attention</a>
+<a href="fleet.html">Fleet</a>
+<a href="usage.html">Usage</a>
+<a href="machines.html">Other machines</a>
+<a href="hands-free.html">Voice and keys</a>
+<a href="install.html">Install</a>
+</nav>
+</div></header>
+<main class="prose">
+<h1>The Task Map</h1>
+<p class="lede">When sessions start Helpers, Relays and forks and send each other requests, a
+task can have many agents on it. The Map draws how they are arranged, what each one reaches on
+the network, what each has set to run later, and how their states went over the last two
+hours.</p>
+
+<figure>
+  <img src="images/map.png" alt="The Task Map: a row per session with the Helpers it started, a dashed request line to another session, and the hosts and a scheduled job at the end of each row, with a timeline underneath">
+  <figcaption>A session with two Helpers and a request to another session, the hosts each row reached, a scheduled job, and the timeline. (Demo data.)</figcaption>
+</figure>
+
+<p>The Map button beside the Chat Matrix's, at the top of the session list, shows it in the
+chat's place; it turns amber while something on the map needs you. <strong>Pop out</strong>
+moves it to a window of its own, for another screen; close that window to have it back in the
+main one.</p>
+
+<h2>Rows and lines</h2>
+<ul>
+  <li><strong>Each session you started is a row</strong>, with everything it started to its right, a column per level: Helpers, Relays, forks, and sessions its commands started (<code>claude --bg</code>, here or over SSH).</li>
+  <li><strong>Lines</strong> leave the card that started or asked on its right and enter the other on its left. Solid is "started", dash-dot "started by a command", dashed a request: blue while open, grey once it ends.</li>
+  <li><strong>A Relay is one card</strong> with its steps, implement, check, review and fix, the current one highlighted, and its round.</li>
+  <li><strong>Overlaps</strong>: a card whose worktree changes the same files as another's says so in red, before anyone merges.</li>
+  <li><strong>Focus: needs you</strong> fades everything but what needs you, what it hangs from and who it is waiting on. <strong>All sessions</strong> adds the sessions working on their own.</li>
+</ul>
+<p>Click a card for its details: model, where it works, who started it, cost, what it is doing
+and its requests, and the actions that card allows, such as Open conversation, Stop turn,
+Compact and End, or Stop Relay for a Relay. Double-click opens its conversation.</p>
+
+<h2>The network: what each session reaches</h2>
+<p>The hosts each row reaches are pills at the end of the row: SSH hosts, Git remotes, MCP
+servers, web hosts, package registries and plain addresses. Two sources find them, neither
+needing administrator rights: what the tool calls name (WebFetch's host, the hosts in a Bash
+or PowerShell command, a remote MCP server), and what the session's processes actually connect
+to. Claude Code's own traffic folds into one pill, hidden unless you ask for it. Click a host
+for its addresses, ports, programs and who reached it.</p>
+<p>A busy session can reach hundreds of addresses, so the <strong>Network</strong> button
+cycles through three settings:</p>
+<ul>
+  <li><strong>last 30 s</strong>, the default: only connections open now or made in the last 30 seconds (Settings &gt; Task Map changes the window);</li>
+  <li><strong>last hour</strong>: everything from the last hour;</li>
+  <li><strong>off</strong>.</li>
+</ul>
+<p>Addresses are listed newest first. A row with more than eight hosts shows seven, those open
+now and then the latest reached, and a <strong>+N more hosts</strong> pill that opens the rest.</p>
+
+<h2>What sessions set to run later</h2>
+<p>An agent can set work for later, a wakeup, a cron job or a task in the machine's own
+scheduler, and act hours after your last prompt. Each one is a pill at the end of its
+session's row, after its hosts, and the open session's tile lists them too, soonest first,
+with when each runs next, when that is known, and whether it repeats. Windows scheduled tasks
+on this machine are checked with Windows every minute; jobs set with other schedulers show
+what their command said and are marked as not checked.</p>
+
+<h2>The timeline</h2>
+<p>Under the map, a row per card shows its states over the last two hours: working, waiting on
+background work, needing you, and a Relay's check and review.</p>
+<nav class="pager"><a href="models.html">← Other models</a><a href="attention.html">Attention →</a></nav>
+</main>
+<footer class="site"><div class="inner">
+Imperatorium is MIT licensed. <a href="https://github.com/hypertetrahedron/imperatorium">Source</a> ·
+<a href="https://github.com/hypertetrahedron/imperatorium/releases">Releases</a> ·
+<a href="https://github.com/hypertetrahedron/imperatorium/blob/main/CHANGELOG.md">Changelog</a> ·
+<a href="https://github.com/hypertetrahedron/imperatorium/blob/main/README.md">Full reference (README)</a>.
+Not affiliated with Anthropic. Claude and Claude Code are Anthropic's.
+</div></footer>
+</body>
+</html>

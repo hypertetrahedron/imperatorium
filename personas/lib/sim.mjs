@@ -96,8 +96,9 @@ export class Fleet {
   // `driver: true` runs on this process's own pid, so requests the persona
   // driver sends count as from this session (the dispatcher reads who asks
   // off the connection's owning process).
-  async addInteractive(cwd, { name, status = "idle", history = 0, model, sid = uuid(), host, beat = true, branch, startHook = true, driver = false } = {}) {
-    const holder = driver ? { pid: process.pid, on() {}, kill() {} } : this.sb.holdProcess();
+  // `holder`: a process of the caller's to stand for the session ({pid, on, kill}).
+  async addInteractive(cwd, { name, status = "idle", history = 0, model, sid = uuid(), host, beat = true, branch, startHook = true, driver = false, holder: given } = {}) {
+    const holder = given || (driver ? { pid: process.pid, on() {}, kill() {} } : this.sb.holdProcess());
     const now = Date.now();
     const s = { sid, cwd, name: name || path.basename(cwd) + "-" + sid.slice(0, 2), kind: "interactive", pid: holder.pid, holder,
       status, busy: status === "busy", startedAt: now - history * 60000, model: model || MODELS[sid.charCodeAt(0) % 2],

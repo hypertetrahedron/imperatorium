@@ -15,7 +15,7 @@
     rust\release\build.ps1 is the one that packages a release.
 
 .EXAMPLE
-    powershell -File rust\build.ps1
+    pwsh -File rust\build.ps1      # PowerShell 7: 5.1 can stop on cargo's stderr
     rust\target\release\imperatorium.exe install
 #>
 $ErrorActionPreference = 'Stop'

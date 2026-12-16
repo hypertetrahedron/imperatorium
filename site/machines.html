@@ -6,6 +6,7 @@
 <title>Other machines · Imperatorium</title>
 <meta name="description" content="Imperatorium: one place to see and steer every Claude Code session on your machines.">
 <link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
 </head>
 <body>
 <header class="site"><div class="inner">
@@ -15,6 +16,8 @@
 <a href="window.html">The window</a>
 <a href="sending.html">Sending work</a>
 <a href="parallel.html">Parallel sessions</a>
+<a href="models.html">Other models</a>
+<a href="map.html">Task Map</a>
 <a href="attention.html">Attention</a>
 <a href="fleet.html">Fleet</a>
 <a href="usage.html">Usage</a>
@@ -53,6 +56,10 @@ terminal, never in Imperatorium. A box on the form installs Claude Code on the h
   <li><strong>Conversations, cache and cost</strong>: read on the host by the same code that reads local ones, over one kept SSH channel, so a read takes milliseconds.</li>
   <li><strong>Approvals</strong>: the host's requests show in your window's banner, led by its name. Nothing is auto-approved on a remote host.</li>
 </ul>
+<p>Sessions on a host can use <a href="models.html">OpenRouter models</a> too: the
+dispatcher hands the key to that host's sessions through the tunnel and never stores it
+there. With the mod on the host, its sessions take requests from other sessions, and the
+<a href="map.html">Task Map</a> shows the hosts they reach.</p>
 <p>Remote projects are named with their host, <code>devbox/laser-ledger</code>, because
 firing a prompt at the wrong machine is the same mistake as firing it at the wrong
 repository.</p>

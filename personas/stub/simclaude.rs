@@ -104,6 +104,11 @@ fn main() {
                 println!("{}", file("catalog.out", CATALOG));
                 return;
             }
+            // A Helper's turn: print.delay_ms (none: at once) keeps it running,
+            // as a real one is while it works (the screenshots use it).
+            if let Ok(ms) = file("print.delay_ms", "0").trim().parse::<u64>() {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
             println!("{}", file("print.out", "(simulated answer) Everything is on track."));
             return;
         }
