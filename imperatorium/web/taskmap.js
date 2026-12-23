@@ -566,17 +566,20 @@ function mapLayout(m, open){
     // actively using (2026-12-19, user design), fold into one "+N more" pill;
     // opened, all show (the inactive faded) and the pill folds them again.
     const act = new Set(mine.filter(l => l.active).map(l => l.to));
+    // Open now and last used by this row's own cards (2026-12-23, user
+    // request: a host open in one row pulsed in every row it was in).
+    const lastIn = new Map(), liveIn = new Set(), focusIn = new Set();
+    for (const l of mine){
+      lastIn.set(l.to, Math.max(lastIn.get(l.to) || 0, l.last || 0));
+      if (l.live) liveIn.add(l.to);
+      if (!l.dim) focusIn.add(l.to);
+    }
     // Not active: folded, or with Show inactive drawn faded.
     const idle = h => !m.showAll && !act.has(h.id);
     const opened = open.has("hosts:" + r.key);
     const hosts = sorted.filter(h => !MAP_OWN.has(h.group) && !idle(h));
     let keepHosts = hosts;
     if (hosts.length > MAP_MAX_HOSTS && !opened){
-      const lastIn = new Map(), liveIn = new Set();
-      for (const l of mine){
-        lastIn.set(l.to, Math.max(lastIn.get(l.to) || 0, l.last || 0));
-        if (l.live) liveIn.add(l.to);
-      }
       const ids = new Set(hosts.slice().sort((a, b) => (liveIn.has(b.id) - liveIn.has(a.id)) || (lastIn.get(b.id) - lastIn.get(a.id)))
         .slice(0, MAP_MAX_HOSTS - 1).map(h => h.id));
       keepHosts = hosts.filter(h => ids.has(h.id));
@@ -584,8 +587,9 @@ function mapLayout(m, open){
     const kept = h => opened || (MAP_OWN.has(h.group) ? !idle(h) : keepHosts.includes(h));
     const folded = sorted.filter(h => !kept(h));
     // A row's own copy of each pill: a host reached from two rows is drawn
-    // in each.
-    const pill = h => Object.assign({}, h, {ri: r.ri, idle: !act.has(h.id)});
+    // in each, open, last used and in focus by that row's cards alone.
+    const pill = h => Object.assign({}, h, {ri: r.ri, idle: !act.has(h.id)},
+      MAP_OWN.has(h.group) || h.group === "sched" ? {} : {live: liveIn.has(h.id), last: lastIn.get(h.id) || h.last, dim: !!h.dim && !focusIn.has(h.id)});
     const more = folded.length || (opened && (sorted.some(idle) || hosts.length > MAP_MAX_HOSTS))
       ? [{kind: "hostmore", id: "hostmore:" + r.key, group: "more", row: r.key, ri: r.ri, count: folded.length, open: opened,
           hostsOnly: folded.every(h => !MAP_OWN.has(h.group))}] : [];
