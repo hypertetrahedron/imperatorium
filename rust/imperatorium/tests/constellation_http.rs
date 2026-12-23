@@ -30,6 +30,17 @@ fn rig(tmp: &TempDir, env: Vec<(String, String)>) -> Dispatcher {
     })
 }
 
+/// A POST from a session: this test's process is one only while the post
+/// runs (a record under its pid), so the gate refuses it also on CI, which
+/// runs no Claude above the test.
+fn post_as_session(d: &Dispatcher, path: &str, body: &Value) -> (u16, Value) {
+    let sid = "eeeeeeee-5555-4555-8555-000000000005";
+    d.session_record(sid, json!({"name": "asker", "kind": "interactive", "status": "busy"}));
+    let got = d.post_raw(path, body);
+    let _ = std::fs::remove_file(d.claude.join("sessions").join(format!("{sid}.json")));
+    got
+}
+
 fn put(proj: &str, name: &str, text: &str) {
     let dir = std::path::Path::new(proj).join(".imperatorium").join("constellations");
     std::fs::create_dir_all(&dir).unwrap();
@@ -148,7 +159,7 @@ fn a_led_constellation_opens_its_lead_and_starts_members_on_their_first_request(
     let (_, n) = d.post("/api/constellation/new", &json!({"cwd": p, "template": "build-test-review"}));
     assert_eq!(n["ok"], true, "{n}");
     // A session cannot open a lead session; the person can.
-    let (_, r) = d.post_raw("/api/constellation", &json!({"file": "build-test-review", "task": "add export", "cwd": p}));
+    let (_, r) = post_as_session(&d, "/api/constellation", &json!({"file": "build-test-review", "task": "add export", "cwd": p}));
     assert!(r["error"].as_str().unwrap_or("").contains("led constellation"), "{r}");
     let (_, files) = d.get(&format!("/api/constellation/files?cwd={}", quote(&p)));
     assert_eq!(files["constellations"][0]["name"], "build-test-review", "{files}");
@@ -224,7 +235,7 @@ fn a_file_is_checked_and_a_sessions_start_cannot_name_a_command() {
     let (_, missing) = d.post("/api/constellation/check", &json!({"file": "nothing", "cwd": p}));
     assert!(missing["error"].as_str().unwrap().contains("there are bad"), "{missing}");
     put(&p, "cmd", &FLOW.replace("check: project", "check: echo hi").replace("name: build-review", "name: cmd"));
-    let (_, r) = d.post_raw("/api/constellation", &json!({"file": "cmd", "task": "x", "cwd": p}));
+    let (_, r) = post_as_session(&d, "/api/constellation", &json!({"file": "cmd", "task": "x", "cwd": p}));
     assert!(r["error"].as_str().unwrap_or("").contains("would run unprompted"), "{r}");
     let (_, ok) = d.post_as_window("/api/constellation", &json!({"file": "cmd", "task": "x", "cwd": p}));
     assert_eq!(ok["ok"], true, "the person may: {ok}");
