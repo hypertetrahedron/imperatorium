@@ -318,7 +318,8 @@ Under the Send buttons, a status panel (click its line to fold it; folded,
 the line still names the model and the permission mode) shows the
 selected session in more detail than its tile: subagents, backgrounded
 commands and Monitors still running, the shell processes under it, whether
-its prompt cache is still warm and for how long, context, cost and token
+its prompt cache is still warm and for how long (and its lifetime: 1 h or
+5 min), context, cost and token
 totals, model, permission mode, prompts and turns, age, compactions and
 branch. Background work and the cache come from the session's transcript
 (`sessionstat.rs`, read incrementally), context from the
@@ -1111,6 +1112,30 @@ links, each node's states and the Network area (`network`: resources and
 links). Text in it comes from transcripts and requests: data, not
 instructions.
 
+## The prompt cache: how long it lasts
+
+Claude keeps what a session has sent cached for a while after each reply; a
+prompt within that time reads the context at a tenth of the input price (or
+less) instead of sending it again. Claude Code sets two lifetimes per
+session, not one per model: the conversation's, and the one for everything
+else it sends - subagents, teammates, compaction, background calls.
+Settings > Providers > *Claude login: conversation cache* and *subagent
+cache* choose them (Claude Code's default, 1 hour, 5 minutes) for every
+session this PC starts or resumes on your Claude login, Helpers and
+constellation members included, as `CLAUDE_CODE_PROMPT_CACHE_TTL` and
+`CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL`.
+
+- Claude Code's default is 1 hour for the conversation on a subscription
+  within its limits, and 5 minutes on an API key or once you are on usage
+  credits; 5 minutes for the rest.
+- 1 hour costs more per write (2x input instead of 1.25x) and saves sending
+  the context again after a pause of up to an hour.
+- A session takes the setting when it starts or resumes; the status panel's
+  cache cell says what it got (1 h or 5 min). A value already in your own
+  environment wins. Sessions on remote hosts are started by their own copy
+  and keep Claude Code's default.
+- Sessions on a provider use the provider's setting (below).
+
 ## Models from OpenRouter
 
 Sessions can run on the models [OpenRouter](https://openrouter.ai) serves -
@@ -1150,6 +1175,15 @@ Code: `docs/openrouter-spike.md`.)
   host where Claude Code's Bypass permissions disclaimer was never accepted
   refuses a background session in that mode; accept it there once
   (`claude --dangerously-skip-permissions`) or pick another mode.
+- **The prompt cache:** each model's row says what its cache does - how long
+  it lasts and what a read costs at the provider's prices. Through Claude
+  Code only a Claude model's lifetime can be set: a profile that lists one
+  offers *Conversation cache* and *Subagent cache* (Claude Code's default,
+  1 hour, 5 minutes), written to its sessions' settings file. Other models
+  are cached automatically, for as long as the host serving them keeps it:
+  OpenAI's at least 30 minutes, the rest up to the host OpenRouter picks
+  (OpenAI's 12-hour option and Kimi's 1-hour one do not pass through
+  OpenRouter's Messages endpoint, which Claude Code uses; tried 2026-12-23).
 - **Where it shows:** a badge on the tile and in the header, a **provider**
   row in the status panel. Context is shown against the model's own window
   (Claude Code's statusline assumes 1M for a model it does not know). Cost

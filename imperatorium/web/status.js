@@ -93,6 +93,16 @@ function mcpChip(t){
   return `<span class="mcpchip" data-stact="mcp" data-task="${esc(t.id)}" role=button tabindex=0 title="${
     esc("MCP servers connected to this session: " + names.join(", ") + " - click for the list")}">MCP ×${names.length}</span>`;
 }
+// Pure: the prompt cache's lifetime as the status panel says it - from the
+// transcript for Claude, none for another model on a gateway (2026-12-23).
+function cacheLife(s, model, ttl){
+  if (s && s.provider && !/claude|anthropic/i.test(model || ""))
+    return {word: "", tip: "prompt cache: this provider's host keeps it as long as it does and does not say; " +
+      "the countdown assumes 5 minutes"};
+  const word = ttl >= 3600 ? "1 h" : "5 min";
+  return {word, tip: `prompt cache: ${ttl >= 3600 ? "1 hour" : "5 minute"} lifetime from the last reply ` +
+    "(Settings > Providers sets it for sessions started from here)"};
+}
 // Pure: the panel's HTML for row `s` and its /api/session_status answer `d`;
 // `mcp` is its MCP task row (taskList), or null.
 function statusHtml(s, d, now, folded, mcp){
@@ -126,10 +136,14 @@ function statusHtml(s, d, now, folded, mcp){
   const c = st.cache;
   if (c && c.expires_at){
     const left = c.expires_at - now;
-    cell("cache", (left > 0 ? `warm · ${fmtDuration(left)} left` : `cold · ${fmtDuration(-left)} ago`) +
+    // Its lifetime first (2026-12-23: Settings > Providers sets it, and this
+    // is where a session shows what it got). A gateway's other models do
+    // not report one: their hosts keep the cache as long as they do.
+    const life = cacheLife(s, u.model || st.model_id || s.start_model || "", c.ttl);
+    cell("cache", (life.word ? life.word + " · " : "") +
+      (left > 0 ? `warm · ${fmtDuration(left)} left` : `cold · ${fmtDuration(-left)} ago`) +
       (c.hit != null ? ` · ${Math.round(c.hit * 100)}% hit` : ""),
-      `prompt cache: ${c.ttl >= 3600 ? "1 hour" : "5 minute"} lifetime from the last reply; ` +
-      "a prompt after it expires re-sends the whole context at full price. " +
+      life.tip + "; a prompt after it expires re-sends the whole context at full price. " +
       "Hit is the share of the last request read from cache.", left > 0 ? "ok" : "warn");
   }
   if (u.context_pct != null || st.context_tokens)
@@ -243,4 +257,3 @@ function drawStatus(){
   }
   drawTimeline();
 }
-

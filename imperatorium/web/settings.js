@@ -16,7 +16,7 @@ function control(f){
   if (f.type === "bool") return `<input type=checkbox id="${id}"${v ? " checked" : ""}>`;
   if (f.type === "choice")
     return `<select id="${id}"${f.locked ? " disabled" : ""}>` + f.choices.map(c =>
-      `<option value="${esc(c)}"${c === v ? " selected" : ""}>${esc(c || "(your own setting)")}</option>`).join("") +
+      `<option value="${esc(c)}"${c === v ? " selected" : ""}>${esc((f.labels && f.labels[c]) || c || "(your own setting)")}</option>`).join("") +
       `</select>` + (f.locked ? `<span class="help">Set in config.json; change it there.</span>` : "");
   if (LIST[f.type]) return `<textarea id="${id}" rows=${Math.max(2, Math.min(8, (f.value || []).length + 1))}` +
     ` spellcheck=false>${esc(v)}</textarea>`;
@@ -904,7 +904,8 @@ function creditLine(c){
 function providerHtml(p, modes){
   const rows = (p.models || []).map((m, i) => `<tr data-model="${esc(m.id)}"><td><b>${esc(shortName(m.name || m.id))}</b>` +
     `<div class="help"><code>${esc(m.id)}</code>${m.description ? " · " + esc(m.description.replace(/^[^·]*· /, "")) : ""}` +
-    `${m.listed === false ? " · not in the provider's list" : ""}</div></td>` +
+    `${m.listed === false ? " · not in the provider's list" : ""}</div>` +
+    (m.cache ? `<div class="help">${esc(m.cache)}</div>` : "") + `</td>` +
     `<td class="pm"><button type=button class=small data-pmove="-1" ${i ? "" : "disabled"} aria-label="up">↑</button>` +
     `<button type=button class=small data-pmove="1" ${i < p.models.length - 1 ? "" : "disabled"} aria-label="down">↓</button>` +
     `<button type=button class="small" data-pdrop>Remove</button></td></tr>`).join("");
@@ -927,11 +928,27 @@ function providerHtml(p, modes){
     `<div class="provrow"><label>Default model <select data-pf="main">${opts(p.main, "the first above")}</select></label> ` +
     `<label>Background calls <select data-pf="haiku">${opts(p.haiku, "the default model")}</select></label> ` +
     `<label>Subagents <select data-pf="subagent">${opts(p.subagent, "the session's model")}</select></label></div>` +
+    provCacheHtml(p) +
     `<div class="provrow"><label title="the mode a new session on it starts in; a session switched to it keeps its own mode">Starts in <select data-pf="permission_mode"><option value="">your own default mode</option>${
       (modes || []).map(m => `<option${m === p.permission_mode ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label>` +
     `<span class="help">unless New session picks a mode</span></div>` +
     (p.catalog_at ? `<div class="help">model list from ${esc(new Date(p.catalog_at * 1000).toLocaleString())}</div>` : "") +
     `</div>`;
+}
+// Pure: a profile's prompt-cache lifetimes (2026-12-23). Only a Claude
+// model's can be set through a gateway, so the row is there when the
+// profile offers one (or a lifetime is already set); other models say
+// what their cache does on their own row (cache_note).
+const PROV_TTL = [["", "Claude Code's default (5 minutes)"], ["1h", "1 hour"], ["5m", "5 minutes"]];
+function provCacheHtml(p){
+  if (!p.claude_models && !p.cache_conversation && !p.cache_subagents) return "";
+  const sel = (f, v) => `<select data-pf="${f}">` + PROV_TTL.map(([k, l]) =>
+    `<option value="${k}"${k === (v || "") ? " selected" : ""}>${esc(l)}</option>`).join("") + `</select>`;
+  return `<div class="provrow"><label title="how long a Claude model keeps the conversation cached after each reply: ` +
+    `1 hour costs 2x input per write instead of 1.25x, and saves re-sending the context after a pause">` +
+    `Conversation cache ${sel("cache_conversation", p.cache_conversation)}</label> ` +
+    `<label title="subagents, compaction and background calls">Subagent cache ${sel("cache_subagents", p.cache_subagents)}</label>` +
+    `<span class="help">Claude models only; a session takes it when it starts or resumes</span></div>`;
 }
 // Pure: OpenRouter's "Vendor: Name" without the vendor.
 function shortName(n){ const i = String(n).indexOf(": "); return i > 0 ? String(n).slice(i + 2) : String(n); }

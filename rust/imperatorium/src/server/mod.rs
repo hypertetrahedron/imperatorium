@@ -301,7 +301,11 @@ impl Shared {
             },
             home: home.map(str::to_string),
             history: history::Index::new(),
-            config_live: std::sync::RwLock::new(Arc::new(load_config(home))),
+            config_live: std::sync::RwLock::new(Arc::new({
+                let c = load_config(home);
+                crate::launch::set_cache_env(&c);
+                c
+            })),
             restart_needed: Default::default(),
             deck_beat: Default::default(),
             os_jobs_checked: Default::default(),

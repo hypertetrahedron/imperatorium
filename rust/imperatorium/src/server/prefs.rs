@@ -123,6 +123,11 @@ impl Shared {
         }
         // The notifier always takes its channels from the new file.
         copy("notify");
+        // The prompt cache's lifetimes go to the next session started.
+        if changes.keys().any(|k| k.starts_with("cache.")) {
+            copy("cache");
+            crate::launch::set_cache_env(cfg);
+        }
         drop(live);
         let flips: Map<String, Value> = changes
             .iter()

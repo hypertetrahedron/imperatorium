@@ -70,6 +70,10 @@ pub struct Profile {
     pub permission_mode: Option<String>,
     /// More `env` for the session, e.g. a switch a model needs.
     pub env: Map<String, Value>,
+    /// The prompt cache's lifetimes on it ("5m" / "1h"): conversation,
+    /// then subagents and background calls. None: Claude Code's default.
+    pub cache_conversation: Option<String>,
+    pub cache_subagents: Option<String>,
 }
 
 impl Profile {
@@ -166,6 +170,8 @@ pub fn profiles(config: &Value) -> Vec<Profile> {
             subagent: model_field("subagent"),
             permission_mode,
             env,
+            cache_conversation: crate::launch::cache_ttl(v.get("cache_conversation")).map(str::to_string),
+            cache_subagents: crate::launch::cache_ttl(v.get("cache_subagents")).map(str::to_string),
         });
     }
     out
@@ -400,6 +406,41 @@ impl ModelInfo {
             Some((_, rest)) if !rest.is_empty() => rest.to_string(),
             _ => self.name.clone(),
         }
+    }
+}
+
+/// Pure: a Claude model, by its id on a gateway ("anthropic/claude-...").
+pub fn is_claude_model(id: &str) -> bool {
+    let l = id.to_ascii_lowercase();
+    l.starts_with("anthropic/") || l.contains("claude")
+}
+
+/// Pure: what a model's prompt cache does, for its row in Settings >
+/// Providers: how long, and what a read costs (`prices` as ModelInfo's).
+/// The lifetimes are OpenRouter's and the vendors' (docs read 2026-12-23,
+/// and tried with real requests: through Claude Code's Messages calls only
+/// a Claude model's lifetime can be set; the rest are the serving host's).
+pub fn cache_note(id: &str, prices: Option<[f64; 4]>) -> String {
+    let l = id.to_ascii_lowercase();
+    let how = if is_claude_model(id) {
+        "cache 5 min, or 1 hour with the cache setting below"
+    } else if l.starts_with("openai/") {
+        "cache automatic, at least 30 min"
+    } else if l.starts_with("google/") {
+        "cache automatic, a few minutes"
+    } else {
+        "cache automatic; how long is up to the host serving it"
+    };
+    match prices {
+        Some([input, _, read, write]) if input > 0.0 && read < input => {
+            let mut s = format!("{how} \u{b7} reads ${}/Mtok ({}% of input)", money(read), (read / input * 100.0).round());
+            if write > input {
+                s.push_str(&format!(", writes ${}/Mtok", money(write)));
+            }
+            s
+        }
+        Some(_) => format!("{how} \u{b7} no cache discount listed"),
+        None => how.to_string(),
     }
 }
 
@@ -756,6 +797,14 @@ pub fn settings_json(profile: &Profile, helper: &str, info: &[ModelInfo]) -> Val
     // Claude-only request fields (betas, context management) are refused by
     // some upstreams with a 400.
     env.insert("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS".into(), json!("1"));
+    // The prompt cache's lifetimes: the profile's own, else blank. Blank
+    // keeps the Claude login's (launch::cache_env) out of its sessions - a
+    // settings file's env outranks the launch environment, and a blank
+    // leaves the lifetime to Claude Code (checked with claude.exe 2.1.354
+    // against a local capture, 2026-12-23).
+    let [(_, conv), (_, sub)] = crate::launch::CACHE_VARS;
+    env.insert(conv.into(), json!(profile.cache_conversation.as_deref().unwrap_or("")));
+    env.insert(sub.into(), json!(profile.cache_subagents.as_deref().unwrap_or("")));
     env.insert("IMPERATORIUM_PROFILE".into(), json!(profile.name));
     for (k, v) in &profile.env {
         env.insert(k.clone(), v.clone());
@@ -1323,6 +1372,35 @@ mod tests {
         // Only a window Claude Code accepts (100K and up) is declared.
         assert_eq!(s["modelSettings"], json!({"moonshotai/kimi-k2.7-code": {"autoCompactWindow": 262144}}));
         assert_eq!(s["permissions"]["defaultMode"], "acceptEdits");
+    }
+
+    #[test]
+    fn a_profiles_settings_file_carries_its_own_cache_lifetimes() {
+        // Unset: blank, which keeps the Claude login's out (a settings
+        // file's env outranks the launch environment).
+        let p = profiles(&json!({})).remove(0);
+        let env = &settings_json(&p, "h", &[])["env"];
+        assert_eq!((env["CLAUDE_CODE_PROMPT_CACHE_TTL"].as_str(), env["CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"].as_str()),
+                   (Some(""), Some("")));
+        let p = profiles(&json!({"providers": {"openrouter": {"cache_conversation": "1h", "cache_subagents": "5m"}}})).remove(0);
+        let env = &settings_json(&p, "h", &[])["env"];
+        assert_eq!((env["CLAUDE_CODE_PROMPT_CACHE_TTL"].as_str(), env["CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"].as_str()),
+                   (Some("1h"), Some("5m")));
+        // Anything else is Claude Code's default.
+        let p = profiles(&json!({"providers": {"openrouter": {"cache_conversation": "2h", "cache_subagents": 5}}})).remove(0);
+        assert_eq!((p.cache_conversation, p.cache_subagents), (None, None));
+    }
+
+    #[test]
+    fn each_model_says_what_its_cache_does() {
+        assert!(is_claude_model("anthropic/claude-sonnet-5.5") && is_claude_model("Claude-Opus") && !is_claude_model("openai/gpt-6.2"));
+        // Kimi at OpenRouter's prices: $2 in, $0.20 read, writes at input.
+        assert_eq!(cache_note("moonshotai/kimi-k3.1-pro", Some([2.0, 8.0, 0.2, 2.0])),
+                   "cache automatic; how long is up to the host serving it \u{b7} reads $0.2/Mtok (10% of input)");
+        assert_eq!(cache_note("openai/gpt-6.2-astra", Some([8.0, 32.0, 0.4, 10.0])),
+                   "cache automatic, at least 30 min \u{b7} reads $0.4/Mtok (5% of input), writes $10/Mtok");
+        assert_eq!(cache_note("anthropic/claude-sonnet-5.5", None), "cache 5 min, or 1 hour with the cache setting below");
+        assert!(cache_note("google/gemini-4-pro", Some([1.0, 4.0, 1.0, 1.0])).ends_with("a few minutes \u{b7} no cache discount listed"));
     }
 
     #[test]

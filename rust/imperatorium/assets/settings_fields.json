@@ -137,6 +137,28 @@
    "help": "When a new session would get a git worktree of its own (another session is already running in that folder), say so first and offer to share the folder instead. Off: the worktree is made without asking. A warning about uncommitted files is still shown."
   },
   {
+   "key": "cache.conversation",
+   "section": "providers",
+   "label": "Claude login: conversation cache",
+   "type": "choice",
+   "choices": ["", "1h", "5m"],
+   "labels": {"": "Claude Code's default", "1h": "1 hour", "5m": "5 minutes"},
+   "default": "",
+   "applies": "live",
+   "help": "How long Claude keeps a session's conversation cached after each reply, for sessions this PC starts or resumes on your Claude login - Helpers and constellation members too. Claude Code's default is 1 hour on a subscription within its limits, and 5 minutes on an API key or once you are on usage credits. 1 hour: a cache write costs 2x input instead of 1.25x, and a reply within the hour reads the context at a tenth of the price instead of sending it again. A session takes it when it starts or resumes; the status panel's cache cell shows what it got. A duration set in your own environment wins. Sessions on a provider use the provider's own setting."
+  },
+  {
+   "key": "cache.subagents",
+   "section": "providers",
+   "label": "Claude login: subagent cache",
+   "type": "choice",
+   "choices": ["", "1h", "5m"],
+   "labels": {"": "Claude Code's default", "1h": "1 hour", "5m": "5 minutes"},
+   "default": "",
+   "applies": "live",
+   "help": "The same for everything else a session sends: subagents, teammates, compaction and Claude Code's background calls. Claude Code's default is 5 minutes."
+  },
+  {
    "key": "helpers.enabled",
    "section": "helpers",
    "label": "Sessions may start Helpers",

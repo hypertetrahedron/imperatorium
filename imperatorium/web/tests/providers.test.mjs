@@ -97,6 +97,22 @@ describe("SettingsProviders", () => {
     assertIn("<b>no key yet</b>", none);
     assertIn("none - add one below", none);
   });
+
+  it("each model says what its cache does; the lifetimes are offered for Claude models (2026-12-23)", () => {
+    const kimi = {name: "openrouter", label: "OpenRouter", enabled: true, key: true, models: [
+      {id: "moonshotai/kimi-k3.1-pro", name: "Kimi", cache: "cache automatic; how long is up to the host serving it · reads $0.2/Mtok (10% of input)"}]};
+    const html = srun(`providerHtml(${JSON.stringify(kimi)}, [])`);
+    assertIn('<div class="help">cache automatic; how long is up to the host serving it · reads $0.2/Mtok (10% of input)</div>', html);
+    assert.ok(!html.includes('data-pf="cache_conversation"'), "no lifetime to set for Kimi");
+    const claude = {...kimi, claude_models: true, cache_conversation: "1h"};
+    const c = srun(`providerHtml(${JSON.stringify(claude)}, [])`);
+    assertIn('<select data-pf="cache_conversation"><option value="">Claude Code', c);
+    assertIn('<option value="1h" selected>1 hour</option>', c);
+    assertIn('<select data-pf="cache_subagents"><option value="" selected>', c);
+    assertIn("Claude models only", c);
+    // A lifetime already set stays visible after its Claude model is removed.
+    assertIn('data-pf="cache_conversation"', srun(`providerHtml(${JSON.stringify({...kimi, cache_subagents: "5m"})}, [])`));
+  });
 });
 
 describe("Provider models after a Settings change", () => {
