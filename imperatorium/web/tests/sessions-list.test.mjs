@@ -30,11 +30,11 @@ describe("SessionTree", () => {
       between(s, "const esc =", "\n\n"), "\n", between(s, "const folder =", "\n"), "\n",
       between(s, "const nameOf =", "\n"), "\n", between(s, "// The project a session belongs to", "\nfunction groupOf"), "\n",
       between(s, "function key(", "\n"), "\n",
-      between(s, "function forkOrder(", "\nfunction drawSessions"), "\n",
+      between(s, "// -- a Helper's answer in the chat", "\nfunction drawSessions"), "\n",
       "const stateOf = s => [s.attention ? 'd-attn' : 'd-idle', 'x'];\n",
       "const isUnread = s => !!s.unread;\n",
       "const asking = () => false;\n",
-      "const tile =(s, short, d) => '[' + (d ? '>'.repeat(d) : '') + (short && s.short_name || nameOf(s)) + ']';\n",
+      "const tile = (s, short) => '[' + (short && s.short_name || nameOf(s)) + ']';\n",
       "const prefs = {group: ", j(group), "};\n",
       then || "process.stdout.write(tree(" + j(sessions) + "));");
   };
@@ -50,7 +50,8 @@ describe("SessionTree", () => {
     assert.ok(html.endsWith("[strata-0b]"));
   });
 
-  it("a fork nests under the session it was forked from", () => {
+  // Since 2026-12-18 a fork keeps its place: the Map draws who started whom.
+  it("a fork is not nested under the session it was forked from", () => {
     const row = (id, name, extra) => ({ sessionId: id, name, cwd: "C:/src/strata", project: "strata", ...extra });
     const html = runJs("state", [
       row("c", "child", { work: { forked_from: "p" } }),
@@ -62,23 +63,23 @@ describe("SessionTree", () => {
       row("l2", "loop-b", { work: { forked_from: "l1" } }),
     ]);
     const kids = html.slice(html.indexOf('<div class="kids">') + 18, html.lastIndexOf("</div>"));
-    // Roots keep their order; each fork follows its parent, a step in; a
-    // parent not on the list leaves the fork at the top; a loop shows once each.
-    assert.equal(kids, "[other][parent][>child][>>grandchild][orphan][loop-a][>loop-b]");
+    assert.equal(kids, "[child][other][grandchild][parent][orphan][loop-a][loop-b]");
   });
 
   it("the fork marker names the parent", () => {
     const got = evalJs(cat(
       between(SCRIPT, "const esc =", "\n\n"), "\n",
       between(SCRIPT, "function key(", "\n"), "\n",
+      between(SCRIPT, "function pkey(", "\n"), "\n",
       between(SCRIPT, "const nameOf =", "\n"), "\n",
       between(SCRIPT, "function forkMark(", "\nfunction tree("), "\n",
       "const all = [{sessionId: 'p', name: 'the <parent>'}];\n",
       "process.stdout.write(JSON.stringify([forkMark({work: {forked_from: 'p'}}, all),",
       " forkMark({work: {forked_from: 'abcdef1234'}}, all), forkMark({}, all)]));"));
     const [named, bare, none] = JSON.parse(got);
-    assertIn('title="forked from the &lt;parent&gt;"', named);
-    assertIn('title="forked from abcdef12"', bare);
+    assertIn('title="forked from the &lt;parent&gt; - click to see it on the Map"', named);
+    assertIn('title="forked from abcdef12 - click to see it on the Map"', bare);
+    assertIn("role=button", named);
     assert.equal(none, "");
   });
 

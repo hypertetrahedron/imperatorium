@@ -100,7 +100,15 @@ fn tools() -> Value {
              "rounds": {"type": "integer", "description": "Review rounds at most, 1-5 (default 2)"},
              "check": {"type": "string", "description": "A command that checks the work: only one config.json already names (relay.checks, a recipe's check), since it runs unprompted; leave it out to use the project's own"}},
            "required": ["task"]}},
-        {"name": "recent_events",
+        {"name": "constellation",
+         "description": "A constellation is a set of predefined agents, each with its own model, access and instructions, arranged in one YAML file (in the project's .imperatorium/constellations/ or the person's own). action list: the constellations this folder can start; check: whether one reads and its models are found; start: run a flow constellation (fixed steps the dispatcher runs - steps, parallel steps, a review loop - in a worktree of its own when an agent writes; its outcome is delivered into this session when it ends; a led one, whose lead is a new session, only the person starts); show / stop: one by its c- id. Use it when the person asks for a constellation by name ('run the build-review constellation on this').",
+         "inputSchema": {"type": "object", "properties": {
+             "action": {"type": "string", "enum": ["list", "check", "start", "show", "stop"]},
+             "name": {"type": "string", "description": "check/start: the constellation's name or file"},
+             "task": {"type": "string", "description": "start: what it should do, complete in itself"},
+             "inputs": {"type": "object", "description": "start: values for the file's own inputs, by name"},
+             "id": {"type": "string", "description": "show/stop: its c- id"}},
+           "required": ["action"]}},        {"name": "recent_events",
          "description": "The dispatcher's event log, newest first: dispatches, requests between sessions (who to whom, not their text), permission prompts, sessions starting and stopping, watches firing, actions run.",
          "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "description": "1-100 (default 30)"}}},
          "annotations": {"readOnlyHint": true}},
@@ -150,7 +158,7 @@ fn target() -> String {
 }
 
 /// The tools left out where a call comes through a host's tunnel.
-const NOT_ON_HOSTS: &[&str] = &["relay", "project_changes", "propose_watch"];
+const NOT_ON_HOSTS: &[&str] = &["relay", "constellation", "project_changes", "propose_watch"];
 
 /// A call that may wait for a reply: the HTTP timeout covers the wait.
 fn post_long(path: &str, body: Value, wait: f64) -> Out {
@@ -407,7 +415,32 @@ fn call(name: &str, a: &Map<String, Value>) -> Out {
             }
             Ok(got)
         }
-        "recent_events" => {
+        "constellation" => {
+            let mut body = a.clone();
+            for (k, v) in [("parent", env("CLAUDE_CODE_SESSION_ID")), ("depth", env("IMPERATORIUM_HELPER_DEPTH")),
+                           ("fallback_cwd", std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()))] {
+                if let Some(v) = v {
+                    body.insert(k.into(), json!(v));
+                }
+            }
+            body.insert("parent_pids".into(), json!(ancestors()));
+            let cwd = body.get("fallback_cwd").and_then(Value::as_str).unwrap_or("").to_string();
+            match arg(a, "action") {
+                "list" => get(&format!("/api/constellation/files?cwd={}", quote(&cwd))),
+                "show" => get(&format!("/api/constellation?id={}", quote(arg(a, "id")))),
+                "stop" => post("/api/constellation/stop", with_caller(Value::Object(body))),
+                "check" => post("/api/constellation/check", with_caller(Value::Object(body))),
+                "start" => {
+                    let got = post("/api/constellation", with_caller(Value::Object(body)))?;
+                    if got.get("ok") == Some(&json!(true)) {
+                        return Ok(json!({"id": got["id"], "name": got["name"], "mode": got["mode"], "members": got["members"],
+                            "worktree": got["worktree"], "note": "It runs in the background. Its outcome is delivered into this session when it ends; constellation show tells where it stands, and wait {constellation: id} waits for it."}));
+                    }
+                    Ok(got)
+                }
+                other => Err(format!("action is list, check, start, show or stop, not {other:?}")),
+            }
+        }        "recent_events" => {
             let n = a.get("limit").and_then(Value::as_i64).unwrap_or(30).clamp(1, 100) as usize;
             let v = get("/api/events")?;
             let list: Vec<Value> = v["events"].as_array().into_iter().flatten().take(n)
@@ -560,8 +593,8 @@ mod tests {
         assert!(handle(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none());
         let r = handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
         let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 13, "{names:?}");
-        for t in ["sessions", "inspect", "models", "start", "send", "control", "wait", "relay"] {
+        assert_eq!(names.len(), 14, "{names:?}");
+        for t in ["sessions", "inspect", "models", "start", "send", "control", "wait", "relay", "constellation"] {
             assert!(names.contains(&t), "{t}");
         }
         for gone in ["fleet_status", "helper_start", "propose_action", "conversation_tail"] {

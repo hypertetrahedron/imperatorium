@@ -74,8 +74,9 @@ describe("StatusPanel", () => {
   it("the MCP Chip counts the servers and opens their list", () => {
     const html = runJs(ROW, STATUS, false, MCP);
     assertIn('<span class="mcpchip" data-stact="mcp" data-task="mcp" role=button tabindex=0 title="MCP servers connected to this session: chrome, docs, a&lt;b - click for the list">MCP ×3</span>', head(html));
-    // The panel lists them, and its cell opens the same list.
-    assertIn('data-stact="mcp" data-task="mcp" role=button tabindex=0><b>MCP servers</b><span class="mcpn">chrome · docs · a&lt;b</span>', html);
+    // The chip alone: the panel has no cell listing them again, and the Map
+    // draws them as a pill (2026-12-18).
+    assertNotIn("<b>MCP servers</b>", html);
     assertNotIn("mcpchip", runJs(ROW, STATUS, false, null));
     assertNotIn("mcpchip", runJs(ROW, STATUS, false, { id: "mcp", kind: "mcp", label: "" }));
     assertIn('a.dataset.stact === "mcp" && current()) return openTask(a.dataset.task)', SCRIPT);

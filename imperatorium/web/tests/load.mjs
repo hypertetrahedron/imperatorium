@@ -195,9 +195,9 @@ export const mapRun = (body) => evalJson(cat(MAP_PURE, "\n", body));
 export const mapHtml = (body) => evalJs(cat(MAP_PURE, "\n", body));
 /** The Map's clock in the fixtures. */
 export const NOW = 100000;
-/** `const m = mapModel(...)` for a fixture; the options default to showing finished sessions. */
+/** `const m = mapModel(...)` for a fixture; no options: the Map Bar's defaults (Show inactive off). */
 export const mapModelJs = (data, rows = [], opts, open = []) =>
-  `const m = mapModel(${j(data)}, ${j(rows)}, ${j(opts || { finished: true })}, new Set(${j(open)}));`;
+  `const m = mapModel(${j(data)}, ${j(rows)}, ${j(opts || {})}, new Set(${j(open)}));`;
 
 /** What the browser's textContent of an element drawn as `html` would be, and
  * the HTML escapes undone. */

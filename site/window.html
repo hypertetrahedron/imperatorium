@@ -76,12 +76,12 @@ rendered by the window itself, so the page loads with no network.</p>
 
 <h2>What is running underneath</h2>
 <p>While a session works, a drawer under the chat follows each running shell, Monitor and
-subagent live. The tile's <strong>Tasks</strong> line lists everything the session has
-going: the tool call in flight, background shells, subagents with the call each is in,
-the processes its shells started, its MCP servers and any hook failures. A
-<strong>Scheduled</strong> line lists what the session set to run later (wakeups, cron jobs,
-tasks in the machine's own scheduler), soonest first. Click one to see its output, read a subagent as a chat of its own (with its
-model, tokens and cost), or end a stray process.</p>
+subagent live. The tile's <strong>Tasks</strong> line counts everything the session has
+going; its <strong>Map</strong> button shows it on the <a href="map.html">Task Map</a>, which
+draws its background shells, Monitors, subagents, Helpers, scheduled jobs and artifact
+watches. The list keeps the tool call in flight, hook failures and what ended lately. Open
+any of them to see its output, read a subagent as a chat of its own (with its model, tokens
+and cost), or end a stray process.</p>
 
 <h2>Changes, Activity, Worktrees</h2>
 <p>Tabs above the conversation show the session's <strong>Changes</strong> (git status and

@@ -10,7 +10,7 @@ pub(super) fn cmd_relay(a: &Args, base: &str) -> Res<i32> {
     };
     let json_mode = a.flag("json");
     let show = |r: &Value| -> i32 {
-        result(r, json_mode, |r| {
+        record(r, json_mode, |r| {
             let steps: Vec<String> = get(r, "steps").and_then(Value::as_array).cloned().unwrap_or_default().iter()
                 .map(|s| format!("{}{}", s_or_empty(s, "kind"),
                     match get(s, "approved").and_then(Value::as_bool) { Some(true) => " (approve)", Some(false) => " (changes)", None => "" }))

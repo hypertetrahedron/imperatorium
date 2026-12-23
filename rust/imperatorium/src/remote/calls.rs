@@ -92,6 +92,36 @@ pub fn start_background(host: &Host, cwd: &str, prompt: &str, options: &Map<Stri
     Ok(json!({"id": id, "host": host.name, "output": take(&output, 400)}))
 }
 
+/// remote.end_session: end a session running on `host`. A `claude --bg` one
+/// (`bg_id`) through `claude stop`, which its supervisor honours - killed,
+/// it is started again; any other by SIGTERM to its pid, and only while that
+/// pid is still a claude (it may have ended and the number been reused since
+/// the last poll). How it went: "stopped", "ended", or "gone" (nothing ran).
+pub fn end_session(host: &Host, bg_id: Option<&str>, pid: Option<u64>) -> Result<&'static str, String> {
+    let cmd = match (bg_id, pid) {
+        (Some(id), _) => {
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return Err(format!("not a background session id: {id}"));
+            }
+            format!("{} stop {}", host.claude, sh_quote(id))
+        }
+        (None, Some(pid)) => format!(
+            "if ps -o args= -p {pid} 2>/dev/null | grep -q claude; then kill -TERM {pid} && echo ended; else echo gone; fi"
+        ),
+        (None, None) => return Ok("gone"),
+    };
+    let done = run(&host.name, &cmd, None, CALL_TIMEOUT)?;
+    if done.code != 0 {
+        let said = strip(&(text(&done.stdout) + &text(&done.stderr))).to_string();
+        return Err(if said.is_empty() { format!("ssh exited {}", done.code) } else { take(&said, 300) });
+    }
+    Ok(match bg_id {
+        Some(_) => "stopped",
+        None if strip(&text(&done.stdout)).ends_with("gone") => "gone",
+        None => "ended",
+    })
+}
+
 /// Set up a host's tools (host_tools_main) from here: its binary first.
 pub fn host_tools(host: &Host, deploy: &Deploy, token: &str) -> Result<String, String> {
     let Some((_, port)) = host.tunnel else {

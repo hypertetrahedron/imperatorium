@@ -185,12 +185,12 @@ impl Shared {
         got
     }
 
-    /// Control.close_session: end a local session and, with it, its tab.
+    /// Control.close_session: end a local session and, with it, its tab; a
+    /// host's session ends over SSH (close_remote).
     pub(super) fn close_session(&self, store: &crate::store::Store, session_id: Option<&str>) -> Value {
         let row = session_id.and_then(|s| self.row(s));
         if let Some(r) = row.as_ref().filter(|r| truthy(r.get("remote"))) {
-            return json!({"ok": false, "error": format!("closing a session on {} is not supported yet",
-                crate::pyish::py_str(r.get("host").unwrap_or(&Value::Null)))});
+            return self.close_remote(store, r);
         }
         // Nothing left to end (2026-12-08): the ✕ was meant to take the tile
         // away, so a row with no process goes the way a dismiss would, and
@@ -222,6 +222,44 @@ impl Shared {
         got
     }
 
+    /// End a session on a remote host and take it off the list (2026-12-21:
+    /// "closing a session on developmenthost1 is not supported yet" for two
+    /// finished `--bg` probes). One with nothing running there goes as the
+    /// local ✕ takes a row with no process; a running one is stopped on the
+    /// host first (remote::end_session). A host not answering is refused:
+    /// Remove anyway is for that, and says it ends nothing.
+    fn close_remote(&self, store: &crate::store::Store, row: &Row) -> Value {
+        if truthy(row.get("unreachable")) {
+            return json!({"ok": false, "unreachable": true, "error": unreachable_why(row)});
+        }
+        let host = row.get("host").map(crate::pyish::py_str).unwrap_or_default();
+        let pid = row.get("pid").and_then(Value::as_u64).filter(|p| *p != 0);
+        let bg = bg_id(row);
+        let settled = matches!(row.get("state").and_then(Value::as_str), Some("stopped" | "done" | "failed"));
+        let summary = if pid.is_none() && (bg.is_none() || settled) {
+            "gone".to_string()
+        } else {
+            let Some(fleet) = self.fleet.as_ref().filter(|f| f.host(&host).is_some()) else {
+                return json!({"ok": false, "error": format!("host {host} is not configured")});
+            };
+            match fleet.end_session(&host, bg.as_deref(), pid) {
+                Ok(how) => how.to_string(),
+                Err(e) => {
+                    store.add_event_json(json!({"kind": "close", "host": host,
+                        "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
+                        "session_id": row.get("sessionId").cloned().unwrap_or(Value::Null), "summary": e}));
+                    return json!({"ok": false, "error": format!("ending it on {host}: {e}")});
+                }
+            }
+        };
+        store.add_event_json(json!({"kind": "close", "host": host,
+            "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
+            "session_id": row.get("sessionId").cloned().unwrap_or(Value::Null), "summary": summary}));
+        self.forget_row(store, row);
+        self.invalidate();
+        json!({"ok": true, "how": summary})
+    }
+
     /// `claude stop <id>` for a background session: {ok, how: "stopped"}.
     fn stop_background(&self, store: &crate::store::Store, row: &Row, id: &str) -> Value {
         let got = run_claude_stop(id);
@@ -241,6 +279,10 @@ impl Shared {
         }
         if !sid.is_empty() {
             store.forget(sid);
+        }
+        // A host's session is kept under its key, host/sid.
+        if !key.is_empty() && key != sid {
+            store.forget(key);
         }
     }
 
@@ -499,6 +541,7 @@ impl Shared {
     pub(super) fn sweep_queue(&self) -> Vec<Value> {
         let store = &self.store;
         self.requests_sweep();
+        self.constellations_sweep();
         let keys = store.queued_keys();
         if keys.is_empty() {
             return vec![];

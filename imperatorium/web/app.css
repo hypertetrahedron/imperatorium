@@ -222,25 +222,17 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 /* Only the selected tile is open: a click opens it (no longer the pointer
    passing over), and its pin, close and task list are there. */
 .s:not(.on) :is(.m,.stl,.x,.tk){display:none}
-.s:not(.on) .wt,.s:not(.on) .sc{display:none}
 .s.on .why{display:none}
 /* What the session has going, folded at the foot of the open tile. */
 .s .tk{margin-top:5px;border-top:1px solid var(--line);padding-top:3px}
-/* The artifacts it watches, folded under the tasks; only while there are some. */
-.s .wt:empty{display:none}
-.s .sc:empty{display:none}
-.s .wt,.s .sc{padding-top:1px}
-.s .tkh .nx{margin-left:auto;font-size:12px;color:var(--muted);font-weight:400}
 #log .blk.flash{outline:2px solid var(--busy);outline-offset:3px;border-radius:4px}
 .s .tkh{display:flex;align-items:center;gap:6px;width:100%;background:transparent;border:0;
   padding:2px 0;color:var(--muted);font-size:12px;cursor:pointer;text-align:left}
 .s .tkh:hover{color:var(--ink)}
 .s .tkh .ar{display:inline-block;width:.8em;transition:transform .12s}
 .s .tk.open .tkh .ar{transform:rotate(90deg)}
-.s .wt.open .tkh .ar,.s .sc.open .tkh .ar{transform:rotate(90deg)}
 .s .tkl{display:none;flex-direction:column;gap:1px;margin:2px 0 1px}
 .s .tk.open .tkl:not(:empty){display:flex}
-.s .wt.open .tkl:not(:empty),.s .sc.open .tkl:not(:empty){display:flex}
 .s .tki{display:flex;align-items:center;gap:6px;font-size:12px;padding:2px 6px;border-radius:4px;
   color:var(--ink);cursor:pointer;min-width:0}
 .s .tki:hover{background:var(--sel)}
@@ -259,6 +251,10 @@ button.tiny{background:transparent;border:1px solid var(--line);color:var(--mute
 .s .tkhr .tkh{flex:1;min-width:0}
 .s .tkhr .hkchip{background:transparent;cursor:pointer;line-height:inherit;font-family:inherit}
 .s .tkhr .hkchip:hover{background:var(--sel)}
+/* The Map button (2026-12-18): what the list no longer shows is there. */
+.s .tkhr .st.tkmap{background:transparent;cursor:pointer;line-height:inherit;font-family:inherit;color:var(--busy);
+  border-color:color-mix(in srgb,var(--busy) 40%,var(--line))}
+.s .tkhr .st.tkmap:hover{background:var(--sel)}
 .s .tki .st,.s .tkh .st,.s .tkhr .st{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:0 5px;flex:none}
 .s .tki .st.bad,.s .tkh .st.bad,.s .tkhr .st.bad{color:var(--fail);border-color:var(--fail)}
 @media (prefers-reduced-motion: reduce){.s .tkh .ar{transition:none}}
@@ -594,7 +590,6 @@ button:disabled{opacity:.45;cursor:default}
   border:1px solid var(--mcp);border-radius:4px;padding:0 5px;line-height:15px;cursor:pointer}
 #status .mcpchip:hover,#status .mcpchip:focus-visible{background:var(--sel)}
 #status .mcpchip:focus-visible{outline:2px solid var(--busy);outline-offset:1px}
-#status .c span.mcpn{color:var(--mcp)}
 #status.fold .bd{display:none}
 /* Open, it holds the timeline over the numbers: capped, so the chat keeps
    its room, and scrolled within. */
@@ -798,10 +793,10 @@ select.tiny{background:var(--panel);color:var(--muted);border:1px solid var(--li
 .kids{margin-left:13px;border-left:2px solid var(--line)}
 .kids .s{padding-left:11px}
 .s{position:relative}
-/* A fork, nested under the session it was forked from (forkOrder): one step
-   in per generation, with a guide line, the tile's own padding untouched. */
-.s.fk{margin-left:calc(var(--fd,1) * 14px);box-shadow:inset 2px 0 0 var(--line)}
-.s .fork{color:var(--muted);margin-right:3px}
+/* A fork's or Helper's mark: a click shows where it hangs, on the Map
+   (2026-12-18: the list no longer nests it under its parent). */
+.s .fork{color:var(--muted);margin-right:3px;cursor:pointer;border-radius:3px}
+.s .fork:hover{color:var(--busy);background:var(--sel)}
 .s .fork.helper{font-size:.82em;letter-spacing:.02em}
 .s .d{color:var(--ink);font-size:12px;margin-top:2px;opacity:.8;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -1115,6 +1110,13 @@ label.sw{display:flex;gap:7px;align-items:center;font-size:13px;margin:4px 0}
 #spawnbox .sbfoot[hidden]{display:none}
 #newbox .nbopts label input{margin:0 4px 0 0;vertical-align:middle}
 #newbox .nbopts small{color:var(--muted);font-size:12px}
+/* display:flex above beat the hidden attribute, so the Constellation row
+   showed with only None for a project that had none (2026-12-21). */
+#newbox .nbopts[hidden]{display:none}
+/* Its note is a sentence: under the list, not squeezing it to a sliver. */
+#newbox #ncrow{flex-wrap:wrap}
+#newbox #nconnote{flex-basis:100%;padding-left:2px}
+#newbox #nconnote:empty{display:none}
 #newbox #ntask{display:block;width:calc(100% - 24px);margin:8px 12px 0;box-sizing:border-box;font-family:inherit;font-size:13px;padding:6px 8px;resize:vertical;min-height:44px}
 #newbox #ntask[hidden]{display:none}
 

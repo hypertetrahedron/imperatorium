@@ -9,8 +9,10 @@
 //! cases() order, checked against samples.json.
 //!
 //! As there: a LOOSER verdict (the binary allows, or merely asks, where
-//! Python is stricter) always fails; a STRICTER verdict or a different
-//! reason fails unless explained.
+//! Python is stricter) fails, but for the one looser rule policy.rs
+//! documents (a read-only tool on one of this system's own controls asks,
+//! since 2026-12-18: [`reads_own_controls`]); a STRICTER verdict or a
+//! different reason fails unless explained.
 #![cfg(windows)]
 
 mod common;
@@ -49,6 +51,21 @@ fn stricter_since_2026_11_25(request: &Value, answer: &Value) -> bool {
         answer[1].as_str(),
         Some("sets an environment variable for the command" | "runs an expression or script block")
     ) || (answer[0] == "ask" && (lone_amp || command.contains('\r')))
+}
+
+/// The one looser verdict on purpose (2026-12-18, policy.rs's module note):
+/// Python refused a read-only tool on a control as a change; the binary
+/// asks, with its own reason. Only a deny turned into exactly that ask, for
+/// a read-only tool by name - a write, a shell command, or an allow would
+/// still fail.
+fn reads_own_controls(request: &Value, py: &Value, rs: &Value) -> bool {
+    const READS: &[&str] = &["Read", "Glob", "Grep", "NotebookRead", "TodoWrite", "ListAgents"];
+    request["tool_name"].as_str().is_some_and(|t| READS.contains(&t))
+        && py[0] == "deny"
+        && py[1] == "would change this system's own controls"
+        && rs[0] == "ask"
+        && rs[1] == "reads this system's own controls"
+        && rs[2] == "self"
 }
 
 fn arr(v: &Value) -> &Vec<Value> {
@@ -169,6 +186,10 @@ fn generated_policy_cases_decide_as_the_goldens_say() {
         } else {
             "STRICTER"
         };
+        if kind == "LOOSER" && reads_own_controls(request, py, rs) {
+            *counts.entry("LOOSER ON PURPOSE (reads own controls)").or_default() += 1;
+            continue;
+        }
         let explained = explained
             || (kind == "STRICTER" && drive_relative_elsewhere(request))
             || (kind != "LOOSER" && stricter_since_2026_11_25(request, rs));

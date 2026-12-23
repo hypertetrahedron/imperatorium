@@ -49,7 +49,10 @@ main one.</p>
   <li><strong>Lines</strong> leave the card that started or asked on its right and enter the other on its left. Solid is "started", dash-dot "started by a command", dashed a request: blue while open, grey once it ends.</li>
   <li><strong>A Relay is one card</strong> with its steps, implement, check, review and fix, the current one highlighted, and its round.</li>
   <li><strong>Overlaps</strong>: a card whose worktree changes the same files as another's says so in red, before anyone merges.</li>
-  <li><strong>Focus: needs you</strong> fades everything but what needs you, what it hangs from and who it is waiting on. <strong>All sessions</strong> adds the sessions working on their own.</li>
+  <li><strong>What a session has going itself</strong>: its subagents are a card beside it; its background shells and Monitors, the artifacts watched for it and its MCP servers are pills before its hosts. Its card says how many processes its shells started, and when its hooks fail. <strong>Show output</strong> opens one in place of the chat.</li>
+  <li><strong>A request waiting for you to confirm</strong> is an amber dotted line, with <strong>Send it</strong> and <strong>Decline</strong> in either card's details.</li>
+  <li><strong>Focus: needs you</strong> fades everything but what needs you, what it hangs from and who it is waiting on.</li>
+  <li><strong>Only what is active shows</strong>: a card while it works or needs you, or did in the last minute (Settings &gt; Task Map sets the window); what needs you always; a card while anything it started is active, so nothing is left without its starter; a scheduled job until it fires. The rest folds into a <strong>+N inactive</strong> card under what started it, a <strong>+N more</strong> pill at its row's end and a count in the Map Bar, each a click away, or is left off. <strong>Show inactive</strong> shows everything of the last hour, faded.</li>
 </ul>
 <p>Click a card for its details: model, where it works, who started it, cost, what it is doing
 and its requests, and the actions that card allows, such as Open conversation, Stop turn,
@@ -62,26 +65,23 @@ needing administrator rights: what the tool calls name (WebFetch's host, the hos
 or PowerShell command, a remote MCP server), and what the session's processes actually connect
 to. Claude Code's own traffic folds into one pill, hidden unless you ask for it. Click a host
 for its addresses, ports, programs and who reached it.</p>
-<p>A busy session can reach hundreds of addresses, so the <strong>Network</strong> button
-cycles through three settings:</p>
-<ul>
-  <li><strong>last 30 s</strong>, the default: only connections open now or made in the last 30 seconds (Settings &gt; Task Map changes the window);</li>
-  <li><strong>last hour</strong>: everything from the last hour;</li>
-  <li><strong>off</strong>.</li>
-</ul>
-<p>Addresses are listed newest first. A row with more than eight hosts shows seven, those open
-now and then the latest reached, and a <strong>+N more hosts</strong> pill that opens the rest.</p>
+<p>A thin line joins each card to every host and pill it is using now or used in the last
+minute, green while a connection is open; what it has not used lately folds into the row's
+<strong>+N more</strong> pill, with no line. The <strong>Network</strong> button shows or hides
+the hosts.</p>
+<p>Addresses are listed newest first. A row with more than eight active hosts shows seven, those
+open now and then the latest reached, and the <strong>+N more</strong> pill opens the rest.</p>
 
 <h2>What sessions set to run later</h2>
 <p>An agent can set work for later, a wakeup, a cron job or a task in the machine's own
 scheduler, and act hours after your last prompt. Each one is a pill at the end of its
-session's row, after its hosts, and the open session's tile lists them too, soonest first,
-with when each runs next, when that is known, and whether it repeats. Windows scheduled tasks
+session's row, after its hosts, with when it runs next, when that is known, and whether it
+repeats; <strong>Show in the session</strong> opens its whole prompt and where it was set. Windows scheduled tasks
 on this machine are checked with Windows every minute; jobs set with other schedulers show
 what their command said and are marked as not checked.</p>
 
 <h2>The timeline</h2>
-<p>Under the map, a row per card shows its states over the last two hours: working, waiting on
+<p>Under the map, a row per card on the map shows its states over the last two hours: working, waiting on
 background work, needing you, and a Relay's check and review.</p>
 <nav class="pager"><a href="models.html">← Other models</a><a href="attention.html">Attention →</a></nav>
 </main>

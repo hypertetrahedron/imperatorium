@@ -26,6 +26,43 @@ impl Host {
     }
 }
 
+/// One config.json host entry (an object) as load_hosts reads it: the host
+/// (name, claude program, label; no tunnel yet) and how it is reached.
+/// Ok(None) for an entry with no name; Err((name, why)) for one left out.
+/// Settings' Test and Add read a configured entry through this too, so they
+/// reach it exactly as the poller does, `remote.enabled` or not.
+pub fn parse_entry(entry: &Value) -> Result<Option<(Host, Via)>, (String, String)> {
+    let Some(name) = entry.get("name").filter(|n| truthy(Some(n))).map(py_str) else {
+        return Ok(None);
+    };
+    let pick = |k: &str, d: &str| entry.get(k).filter(|v| truthy(Some(v))).map(py_str).unwrap_or_else(|| d.to_string());
+    let container = entry.get("container").filter(|c| truthy(Some(c))).map(py_str);
+    // "ssh": false (or null) for a container on this machine; a name
+    // for the SSH host it runs on; absent: the entry's own name, except
+    // that a container with no "ssh" is local.
+    let ssh = match entry.get("ssh") {
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(_) => None,
+        None if container.is_some() => None,
+        None => Some(name.clone()),
+    };
+    // A container here runs this computer's docker (IMPERATORIUM_DOCKER in tests).
+    let docker = pick("docker", &if ssh.is_none() && container.is_some() { local_docker() } else { "docker".to_string() });
+    let user = entry.get("user").filter(|u| truthy(Some(u))).map(py_str);
+    let claude = pick("claude", DEFAULT_CLAUDE);
+    // The entry's name too: with "ssh": false and no container it is the
+    // destination itself (argv_for). And the claude program, which goes
+    // into remote shell lines as written (`~` must expand there).
+    let checked = crate::remote_cli::check_host_name(&name)
+        .and_then(|()| unsafe_route(ssh.as_deref(), container.as_deref(), &docker, user.as_deref()))
+        .and_then(|()| plain_program(&claude, "the claude program"));
+    if let Err(e) = checked {
+        return Err((name, e));
+    }
+    let host = Host { claude, label: pick("label", &name), tunnel: None, name };
+    Ok(Some((host, Via { ssh, container, docker, user })))
+}
+
 /// remote.load_hosts: the `remote` block of config.json. `"tunnel": true`
 /// takes the next free port from FIRST_TUNNEL_PORT in config order.
 pub fn load_hosts(config: &Value) -> Vec<Host> {
@@ -45,52 +82,16 @@ pub fn load_hosts(config: &Value) -> Vec<Host> {
             Value::String(s) => json!({"name": s}),
             other => other,
         };
-        let Some(name) = entry
-            .get("name")
-            .filter(|n| truthy(Some(n)))
-            .map(py_str)
-        else {
-            continue;
+        let (host, via) = match parse_entry(&entry) {
+            Ok(Some(got)) => got,
+            Ok(None) => continue,
+            Err((name, e)) => {
+                eprintln!("imperatorium: remote host {name:?} left out: {e}");
+                continue;
+            }
         };
-        let pick = |k: &str, d: &str| {
-            entry
-                .get(k)
-                .filter(|v| truthy(Some(v)))
-                .map(py_str)
-                .unwrap_or_else(|| d.to_string())
-        };
-        let container = entry
-            .get("container")
-            .filter(|c| truthy(Some(c)))
-            .map(py_str);
-        // "ssh": false (or null) for a container on this machine; a name
-        // for the SSH host it runs on; absent: the entry's own name, except
-        // that a container with no "ssh" is local.
-        let ssh = match entry.get("ssh") {
-            Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
-            Some(_) => None,
-            None if container.is_some() => None,
-            None => Some(name.clone()),
-        };
-        let docker = pick("docker", "docker");
-        let claude = pick("claude", DEFAULT_CLAUDE);
-        // The entry's name too: with "ssh": false and no container it is the
-        // destination itself (argv_for). And the claude program, which goes
-        // into remote shell lines as written (`~` must expand there).
-        let checked = crate::remote_cli::check_host_name(&name)
-            .and_then(|()| unsafe_route(ssh.as_deref(), container.as_deref(), &docker))
-            .and_then(|()| plain_program(&claude, "the claude program"));
-        if let Err(e) = checked {
-            eprintln!("imperatorium: remote host {name:?} left out: {e}");
-            continue;
-        }
-        set_via(&name, Via { ssh, container, docker });
-        hosts.push(Host {
-            claude,
-            label: pick("label", &name),
-            tunnel: None,
-            name,
-        });
+        set_via(&host.name, via);
+        hosts.push(host);
         wanted.push(match entry.get("tunnel") {
             Some(t) if truthy(Some(t)) => Some(t.as_object().cloned().unwrap_or_default()),
             _ => None,
@@ -473,6 +474,11 @@ impl Fleet {
     pub fn inject(&self, host: &str, socket: &str, token: Option<&str>, content: &str) -> Result<(), String> {
         let p = self.per(host).ok_or_else(|| format!("host {host} is not configured"))?;
         inject(&p.host, &p.deploy, socket, token, content)
+    }
+
+    pub fn end_session(&self, host: &str, bg_id: Option<&str>, pid: Option<u64>) -> Result<&'static str, String> {
+        let p = self.per(host).ok_or_else(|| format!("host {host} is not configured"))?;
+        end_session(&p.host, bg_id, pid)
     }
 
     pub fn awaited(&self, host: &str, session_id: &str) -> Result<Vec<Value>, String> {

@@ -58,7 +58,7 @@ it, so they can only be commands.
 | Command | The window has | It lacks |
 |---|---|---|
 | `update [--check] [--channel preview] [--version V] [--rollback]` | Settings > Updates: Check now, Update, Check for a preview, Install preview, Install a version, Roll back | `--from` |
-| `remote add HOST` | Settings > Remote machines > Add, with label, tunnel and installing Claude Code | `--no-restart` (the window offers a separate restart instead) |
+| `remote add HOST` | Settings > Remotes and Containers > Add a machine, with label, tunnel and installing Claude Code; a container (`--container`, `--ssh`, `--user`) from Containers > Set up… | `--no-restart` (the window offers a separate restart instead) |
 | `send` | The prompt box, and the New Session dialog for routing to a project | `--mode inject\|launch`, `--dry-run` |
 | `focus` | A session's Focus | `-p PROJECT` |
 
@@ -75,13 +75,13 @@ integration tests.
 
 `sessions`, `projects`, `queue`, `history` (with resume), `changes`,
 `activity`, `pending` / `allow` / `deny` (the Decision Bar), `usage`,
-`errors` (Insights), `hosts` (Settings > Remote machines), `notify`
+`errors` (Insights), `hosts` (Settings > Remotes and Containers), `notify`
 (Settings > Notifications), `new`, `resume`, `fork` (the session's menu and
 the New Session dialog), `health` and `version` (Settings > Updates).
 
 Added to Settings on 2026-11-30, from this list:
 
-- `remote remove HOST [--purge]`: Remote machines > Remove on each host.
+- `remote remove HOST [--purge]`: Remotes and Containers > Remove on each host.
 - `update --rollback` and `update --version V`: Updates > Roll back (while a
   previous binary is kept) and Install a version.
 - `start` / `stop` / `restart [all|dispatcher|streamdeck|hotkey]`: Service,

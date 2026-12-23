@@ -16,11 +16,13 @@ use crate::pyish::{float_repr, json_dumps, json_dumps_indent, py_repr, py_str, t
 use crate::service::Service;
 use crate::service_ctl::{Op, Outcome};
 
+mod constellation;
 mod helper;
 mod relay;
 mod service;
 mod testrun;
 
+use constellation::cmd_constellation;
 use helper::cmd_helper;
 use relay::cmd_relay;
 use service::{cmd_restart, cmd_run, cmd_service, cmd_start, cmd_stop, prefix_args};
@@ -263,6 +265,19 @@ fn dumps2(v: &Value) -> String {
 /// Print a POST answer: raw with --json, else one line. 1 on refusal.
 fn result(out: &Value, json_mode: bool, ok_text: impl Fn(&Value) -> String) -> i32 {
     let refused = get(out, "ok") == Some(&Value::Bool(false)) || truthy(get(out, "error"));
+    shown(out, refused, json_mode, ok_text)
+}
+
+/// Print a record (a Helper, Relay or constellation, `ok: true`): its own
+/// `error` is why it ended, not a refusal (2026-12-21: a stopped
+/// constellation printed as "refused: stopped on request").
+fn record(out: &Value, json_mode: bool, ok_text: impl Fn(&Value) -> String) -> i32 {
+    let refused = get(out, "ok") == Some(&Value::Bool(false))
+        || (get(out, "ok") != Some(&Value::Bool(true)) && truthy(get(out, "error")));
+    shown(out, refused, json_mode, ok_text)
+}
+
+fn shown(out: &Value, refused: bool, json_mode: bool, ok_text: impl Fn(&Value) -> String) -> i32 {
     if json_mode {
         println!("{}", dumps2(out));
     } else if refused {
@@ -679,6 +694,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("Window", "voice", "...", "The dictation model: fetch and check"),
     ("Sessions", "helper", "start --model M [--attach A,B] [--access read|none] [--cwd DIR] [--session S] [--wait S] [--budget USD] BRIEF | show ID [--wait S] | list | send ID TEXT | stop ID", "Helpers: another model (Claude, or a provider's) answers a brief; with --wait, start waits for the answer"),
     ("Sessions", "relay", "start --review M[,M] [--implement M] [--plan M] [--rounds N] [--check CMD] [--recipe NAME] [--cwd DIR] TASK | plan TEXT | show ID | list | stop ID", "Relays: one model implements in a worktree, another reviews, the first fixes, for up to N rounds"),
+    ("Sessions", "constellation", "start NAME|FILE [--input K=V] [--cwd DIR] [TASK] | check NAME|FILE | new [TEMPLATE] [--home] | files | show ID | list | stop ID", "Constellations: agents with their own models and instructions, arranged in one YAML file and started together (a lead session and its members, or fixed steps)"),
     ("Sessions", "provider", "list | key NAME | set-key NAME [--from FILE] | forget-key NAME | models NAME [--refresh] | check NAME", "Provider profiles (OpenRouter): a session's model calls go to that provider's key; `key NAME` is what Claude Code's apiKeyHelper runs"),
     ("Sessions", "sessions", "[--json]", "List live sessions (* = wants attention); also: sessions chain|info|titles|items|list|stats ID, sessions batch (a whole corpus in one run)"),
     ("Sessions", "projects", "[--json]", "List the projects the dispatcher knows"),
@@ -764,6 +780,7 @@ fn spec_of(name: &str) -> Spec {
         "focus" => Spec { valued: &[("p", "project")], flags: &[JSON] },
         "resume" | "fork" => Spec { valued: &[("", "prompt")], flags: &[JSON, ("", "bg")] },
         "events" => Spec { valued: &[("n", "n")], flags: &[JSON] },
+        "constellation" => Spec { valued: &[("", "cwd"), ("", "input")], flags: &[JSON, ("", "home")] },
         "relay" => Spec {
             valued: &[("", "review"), ("", "implement"), ("", "rounds"), ("", "check"), ("", "cwd"), ("", "recipe"), ("", "plan")],
             flags: &[JSON],
@@ -790,7 +807,7 @@ pub fn handles(name: &str) -> bool {
         name,
         "start" | "stop" | "restart" | "run" | "service" | "open" | "sessions" | "projects" | "send" | "queue" | "focus"
             | "new" | "resume" | "fork" | "history" | "changes" | "activity" | "pending" | "allow" | "deny" | "events"
-            | "usage" | "errors" | "hosts" | "notify" | "health" | "test" | "helper" | "relay" | "help" | "--help" | "-h"
+            | "usage" | "errors" | "hosts" | "notify" | "health" | "test" | "helper" | "relay" | "constellation" | "help" | "--help" | "-h"
     )
 }
 
@@ -851,6 +868,7 @@ pub fn main(name: &str, argv: &[String], home: Option<&str>) -> i32 {
         "test" => cmd_test(&a),
         "helper" => cmd_helper(&a, &base),
         "relay" => cmd_relay(&a, &base),
+        "constellation" => cmd_constellation(&a, &base),
         _ => Ok(2),
     };
     match got {
@@ -870,6 +888,15 @@ pub fn main(name: &str, argv: &[String], home: Option<&str>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_that_ended_with_an_error_is_not_a_refusal() {
+        let text = |_: &Value| String::new();
+        assert_eq!(record(&json!({"ok": true, "state": "stopped", "error": "stopped on request"}), false, text), 0);
+        assert_eq!(record(&json!({"ok": false, "error": "no such constellation"}), false, text), 1);
+        assert_eq!(record(&json!({"error": "the dispatcher did not answer"}), false, text), 1);
+        assert_eq!(result(&json!({"ok": true, "error": "x"}), false, text), 1, "a POST answer with an error stays a refusal");
+    }
 
     fn v(args: &[&str]) -> Vec<String> {
         args.iter().map(|s| s.to_string()).collect()

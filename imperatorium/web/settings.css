@@ -64,6 +64,11 @@ body{overflow:hidden}
 #set .rrows .ok b{color:var(--ok)}
 #set .rrows .miss b{color:var(--fail)}
 #set .rrows .na b{color:var(--muted)}
+#set .rrows .warn b{color:var(--warn)}
+#set .cplace{margin:4px 0 8px;font-size:13px}
+#set .cform{display:flex;flex-direction:column;gap:4px;margin:6px 0 10px 4px;padding-left:10px;border-left:2px solid var(--line)}
+#set .cform label.cl{display:flex;gap:8px;align-items:center;font-weight:400;padding:0;font-size:13px}
+#set .cform label.cl input{width:20em}
 #set .rcmd{white-space:pre-wrap;word-break:break-all;font:12px var(--mono);margin:4px 0;padding:6px 8px;
   border:1px solid var(--line);border-radius:6px;user-select:all}
 #set .rlog{white-space:pre-wrap;font:12px var(--mono);margin:6px 0;padding:8px 10px;

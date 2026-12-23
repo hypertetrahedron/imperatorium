@@ -4,22 +4,22 @@ import assert from "node:assert/strict";
 import { SCRIPT, between, evalJson, cat, j } from "./load.mjs";
 
 describe("Helper tiles", () => {
-  const ORDER = between(SCRIPT, "function forkOrder(", "\nfunction drawSessions");
+  const MARK = between(SCRIPT, "// Pure: the \"forked from\" marker", "\nfunction tree(");
 
-  const runOrder = expr => evalJson(cat(
-    "const key = s => s.key;\nconst nameOf = s => s.name || s.key;\nconst esc = x => String(x);\n",
-    "const tile = (s, short, d) => '';\nconst stateOf = s => ['d-idle', 'x'];\nconst isUnread = s => false;\n",
-    "const asking = () => false;\nconst prefs = {};\n",
-    ORDER, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+  const runMark = expr => evalJson(cat(
+    "const key = s => s.key;\nconst pkey = s => s.key;\nconst nameOf = s => s.name || s.key;\nconst esc = x => String(x);\n",
+    MARK, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
 
-  it("a Helper's own session nests under the session that started it", () => {
-    const list = [{key: "h1", name: "repo-fe", helper: {parent: "p1", label: "GPT-6.2 Sol (OpenRouter)", title: "review"}},
+  // Since 2026-12-18 the list no longer nests it: the Map draws who started
+  // whom, and its mark shows the Helper's card there.
+  it("a Helper's own session is marked with who started it, and the mark shows its card on the Map", () => {
+    const list = [{key: "h1", name: "repo-fe", helper: {id: "h-0a1b2c", parent: "p1", label: "GPT-6.2 Sol (OpenRouter)", title: "review"}},
                   {key: "p1", name: "main"}, {key: "x", name: "other"}];
-    assert.deepEqual(runOrder(`forkOrder(${j(list)}).map(([s, d]) => [s.key, d])`), [["p1", 0], ["h1", 1], ["x", 0]]);
-    const mark = runOrder(`forkMark(${j(list[0])}, ${j(list)})`);
+    const mark = runMark(`forkMark(${j(list[0])}, ${j(list)})`);
     assert.match(mark, /helper/);
-    assert.match(mark, /a Helper main started: GPT-6.2 Sol \(OpenRouter\) - review/);
-    assert.equal(runOrder(`forkMark({key: "y"}, [])`), "");
+    assert.match(mark, /a Helper main started: GPT-6.2 Sol \(OpenRouter\) - review - click to see it on the Map/);
+    assert.match(mark, /data-mapof="h-0a1b2c"/);
+    assert.equal(runMark(`forkMark({key: "y"}, [])`), "");
   });
 });
 
@@ -34,10 +34,11 @@ describe("Helper task rows", () => {
     TASKS, "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
 
   const running = {id: "helper:h-1", kind: "helper", helper: "h-1", label: "GPT-6.2 Sol · review", started: 1};
-  it("counts as running and is said as a Helper", () => {
+  // 2026-12-18: a Helper is a card of its own on the Map, not a task row.
+  it("is not one of the tile's tasks: the Map draws it", () => {
     const l = runTasks(`taskList({status: "idle"}, [${j(running)}, ${j({...running, id: "helper:h-2", done: true, status: "completed"})}])`);
-    assert.equal(l.running.length, 1);
-    assert.equal(l.done.length, 1);
+    assert.equal(l.running.length, 0);
+    assert.equal(l.done.length, 0);
     assert.equal(runTasks(`taskSummary(${j([running, running])})`), "2 Helpers");
   });
   it("says when it waits for you, and offers Stop only while it runs", () => {
@@ -124,5 +125,46 @@ describe("The Relay Plan Card", () => {
     const bad = runCard(`relayCard(${j({ok: false, error: "no model called \"gpt-9\"", relay: {...ok.relay, reviewers: ["gpt-9"]}})}, {name: "x"})`);
     assert.match(bad.body, /class=sbwarn>no model called/);
     assert.deepEqual(bad.buttons.map(b => b[0]), ["send", "cancel"], "nothing to start");
+  });
+});
+
+describe("Constellations from the window", () => {
+  const PHRASE = between(SCRIPT, "// Pure: {name, task} a message asks for, or null.", "\nasync function maybeConstellation(");
+  const SAID = between(SCRIPT, "// Pure: what the window says once one started.", "\n\nasync function send(");
+  const OPTS = between(SCRIPT, "// Pure: the Constellation list's options.", "\nasync function startConstellation(");
+  const run = expr => evalJson(cat("const esc = x => String(x).replace(/</g, '&lt;');\n", PHRASE, "\n", SAID, "\n", OPTS,
+    "\nprocess.stdout.write(JSON.stringify(", expr, "));"));
+  it("a message ending 'with constellation NAME' starts that one, its task the rest", () => {
+    assert.deepEqual(run(`[
+      constellationAsked("add CSV export with constellation build-review"),
+      constellationAsked("add CSV export, using the build-test-review constellation."),
+      constellationAsked("add CSV export with the new parser"),
+      constellationAsked("/compact with constellation x")]`),
+      [{name: "build-review", task: "add CSV export"}, {name: "build-test-review", task: "add CSV export,"}, null, null]);
+  });
+  it("says who started, and where a led one's lead opens", () => {
+    assert.equal(run(`constellationStarted({id: "c-1", name: "br", mode: "flow", members: [{name: "coder"}, {name: "reviewer"}]})`),
+      "constellation c-1 (br) started: coder, reviewer - its outcome comes back into this session");
+    assert.match(run(`constellationStarted({id: "c-2", name: "btr", mode: "led", members: []})`), /lead opens in a new terminal tab/);
+  });
+  it("New session lists a project's constellations, one that does not read disabled", () => {
+    const html = run(`constellationOptions([{name: "br", path: "C:/p/br.yaml", description: "build and review", mode: "flow"},
+                                            {file: "bad", path: "C:/p/bad.yaml", error: "version 2 is not supported"}])`);
+    assert.match(html, /<option value="">None - one session<\/option>/);
+    assert.match(html, /<option value="C:\/p\/br.yaml" title="build and review">br<\/option>/);
+    assert.match(html, /<option disabled>bad \(does not read: version 2 is not supported\)<\/option>/);
+  });
+  it("says what the chosen constellation is, and whether it needs a task", () => {
+    assert.equal(run(`constellationNote({name: "btr", mode: "led", description: "A lead splits it.", members: ["lead", "coder", "tester"]})`),
+      "A lead splits it. (a lead session and 2 agents) - its file sets their models");
+    assert.equal(run(`constellationNote({name: "br", mode: "flow", members: ["coder", "reviewer"]})`),
+      "fixed steps: coder, reviewer - its file sets their models");
+    assert.equal(run(`constellationNote(undefined)`), "");
+    assert.match(run(`constellationNote({mode: "flow", members: ["coder"], built_in: true})`), /built in; imperatorium constellation new copies it/);
+    assert.match(run(`constellationOptions([{name: "council", path: "council", mode: "flow", built_in: true}])`),
+      /<option value="council" title="flow">council \(built in\)<\/option>/);
+    assert.match(run(`constellationTaskHint({mode: "flow"})`), /a flow needs one/);
+    assert.match(run(`constellationTaskHint({mode: "led"})`), /lead starts and waits/);
+    assert.match(run(`constellationTaskHint(undefined)`), /starts idle/);
   });
 });

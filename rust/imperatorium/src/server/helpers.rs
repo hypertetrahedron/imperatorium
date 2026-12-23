@@ -347,7 +347,11 @@ impl Shared {
         // own (`fallback_cwd`) - resolved through links and junctions first.
         let from_request = text_of("cwd").is_some()
             || (parent.as_ref().and_then(|r| r.get("cwd")).is_none() && text_of("fallback_cwd").is_some());
-        if from_request && host.is_none() {
+        // A constellation's member: its folder is the one the constellation
+        // was started in (or its worktree), checked there (`cwd_checked`
+        // is never from an HTTP body).
+        let checked = extra.get("cwd_checked").and_then(Value::as_bool) == Some(true);
+        if from_request && host.is_none() && !checked {
             let real = std::fs::canonicalize(&cwd).map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string())
                 .unwrap_or_else(|_| cwd.clone());
             let inside = |child: &str, root: &str| match (paths::abs_normcase(child), paths::abs_normcase(root)) {
@@ -557,7 +561,7 @@ impl Shared {
         if p.get("outlive").and_then(Value::as_bool) == Some(true) {
             rec.insert("outlive".into(), json!(true));
         }
-        for k in ["request", "name", "serve", "fresh", "outlive", "quiet", "fresh_of"] {
+        for k in ["request", "name", "serve", "fresh", "outlive", "quiet", "fresh_of", "constellation", "member", "role"] {
             if let Some(v) = extra.get(k).filter(|v| !v.is_null()) {
                 rec.insert(k.into(), v.clone());
             }
@@ -619,7 +623,8 @@ impl Shared {
         );
         let settings = s(&rec, "settings").map(str::to_string);
         let fork = s(&rec, "fork_from").map(|f| (f, s(&rec, "fork_cut")));
-        let cmd = hp::print_command(&sid, resume, &model, settings.as_deref(), &access, fork);
+        // A constellation's member is told its own instructions every turn.
+        let cmd = hp::print_command(&sid, resume, &model, settings.as_deref(), &access, fork, s(&rec, "role"));
         let turn = rec.get("turns").and_then(Value::as_u64).unwrap_or(1);
         let dir = self.helpers_dir().join(id);
         let out = std::fs::File::create(dir.join(format!("out-{turn}.json"))).map_err(|e| e.to_string())?;
@@ -1529,7 +1534,7 @@ mod remote_tests {
 
     #[test]
     fn a_remote_run_is_the_same_command_in_the_hosts_checkout() {
-        let cmd = hp::print_command("s-1", false, "haiku", Some("$HOME/.claude/imperatorium/profiles/openrouter.settings.json"), "read", None);
+        let cmd = hp::print_command("s-1", false, "haiku", Some("$HOME/.claude/imperatorium/profiles/openrouter.settings.json"), "read", None, None);
         let line = remote_run_command("h-0a1b2c", "/home/me/proj it", "$HOME/.local/bin/claude", &cmd);
         assert!(line.starts_with("mkdir -p \"$HOME/.claude/imperatorium/helpers\" && cd '/home/me/proj it' && echo $$ > \"$HOME/.claude/imperatorium/helpers/h-0a1b2c.pid\""), "{line}");
         assert!(line.contains("IMPERATORIUM_HELPER=h-0a1b2c IMPERATORIUM_HELPER_DEPTH=1"), "{line}");

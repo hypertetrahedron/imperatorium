@@ -5,9 +5,10 @@
 // cards' states and names: pushed down /api/stream as the main window has
 // it, asked for every 3 s while the stream is down.
 let sessions = [];
-const mapPop = poppedOut("map");
+const mapPop = poppedOut("map", id => mapPick(id));
 mapHost.shown = () => true;
 mapHost.openSession = k => mapPop.open(k);
+mapHost.openTask = (k, id) => mapPop.open(k, id);
 mapHost.counted = m => {
   const n = (m && m.counts.needs) || 0;
   document.title = n ? `Map - ${n} need${n === 1 ? "s" : ""} you` : "Map";

@@ -280,6 +280,17 @@ point the tests at a release build).
 
 ## Changed on purpose
 
+- `differential/` (2026-12-18): no golden file changed. A read-only tool
+  (Read, Grep, Glob, NotebookRead...) on one of this system's own controls
+  now asks ("reads this system's own controls") where Python refused it
+  as a change; `state.json` (the hook tokens) is still refused. It is the
+  only looser verdict the test lets through (`reads_own_controls`, 1,032
+  cases), counted on its own line; policy.rs's module note says why.
+- `settings_twin/steps.jsonl` (2026-12-18): the `remote` section's title is
+  "Remotes and Containers" (was "Remote machines") in all six answers.
+- `settings_twin/steps.jsonl` (2026-12-19): `map.active_network_seconds`
+  (default 30) is replaced by `map.active_seconds` (default 60, the Map's
+  one active window) and `map.inactive` (rollup / hide) in all six answers.
 - `slash_compare/cases.jsonl` (2026-11-22): `refusal` and `typed_refusal`
   re-recorded from the binary, not Python. The menu lists were the
   2026-10 hand-kept ones; they are now `slash::classify` over the

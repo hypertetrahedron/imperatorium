@@ -111,7 +111,7 @@ fn remote_add_remove_check_against_a_sandbox_host() {
     std::fs::copy(fakecli(), bin.join("claude.exe")).unwrap();
     std::fs::write(
         fakehome.join(".local").join("bin").join("claude"),
-        "#!/bin/sh\necho \"2.1.300 (Claude Code)\"\n",
+        "#!/bin/sh\nif [ \"$1\" = agents ]; then echo '[]'; else echo \"2.1.300 (Claude Code)\"; fi\n",
     )
     .unwrap();
     // A shebang, so a Windows shell counts the file executable (`[ -x ]`).

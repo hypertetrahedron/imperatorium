@@ -116,14 +116,17 @@ describe("WorkAtAGlance", () => {
     // 2026-11-15 (user request): no "nothing running" row under
     // "Tasks · none running"; with nothing else to list, nothing is under it.
     const items = (l) => evalJson(cat(
-      "let idleOpen = false, doneOpen = false;\n",
+      "let doneOpen = false;\n",
       "const taskRow = t => '<row ' + t.id + '>';\n",
+      between(SCRIPT, "const ON_MAP_KINDS", "\n"), "\n",
       between(SCRIPT, "// Pure: the rows under the tile's Tasks header", "function drawTileTasks"),
       "\nprocess.stdout.write(JSON.stringify(taskItems(", j(l), ", 1000)));"));
     const none = { running: [], idle: [], done: [], extra: [] };
     assert.equal(items(none), "");
     assertNotIn("nothing running", SCRIPT);
     assert.equal(items({ ...none, running: [{ id: "a" }] }), "<row a>");
+    // What the Map draws has no row here (2026-12-18).
+    assert.equal(items({ ...none, running: [{ id: "s", kind: "shell" }, { id: "g", kind: "agent" }, { id: "p", kind: "process" }] }), "");
     assertIn("Recently completed (1)", items({ ...none, done: [{ id: "b" }] }));
     assertIn(".s .tk.open .tkl:not(:empty){display:flex}", CSS);
   });
@@ -177,61 +180,34 @@ describe("TileTasks", () => {
     assert.equal(empty, "none running");
   });
 
-  it("an artifact watch is listed, not counted as running", () => {
+  it("an artifact watch is not counted as running, and is the Map's", () => {
     // 2026-11-28: Claude Code's live subscription on a published artifact
-    // read as "waiting on 1 monitor".
-    const got = runJs(cat(
-      ESC,
-      "let taskView = null, idleOpen = false, doneOpen = false;",
-      between(SCRIPT, "function taskRow(", "// -- hook errors"),
-      "const l = taskList({status: 'idle', artifact_watches: [{id: 's7', url: 'https://claude.ai/artifact/abc'}]}, []);",
-      "let watchesOpen = true;",
-      between(SCRIPT, "function watchesHtml(", "const taskShown"),
-      "process.stdout.write(JSON.stringify([l.running.length, l.extra.length, l.watches.map(t => [t.kind, t.label]),",
-      " taskSummary(l.running), taskItems(l, 100), watchesHtml(l.watches, 100), watchesHtml([], 100)]));"));
-    const [running, extra, watches, summary, items, html, none] = got;
-    assert.equal(running, 0);
-    // Not among the tasks: under a Watches line of its own (2026-11-28).
-    assert.equal(extra, 0);
-    assert.equal(items, "");
-    assert.deepEqual(watches, [["watch", "https://claude.ai/artifact/abc"]]);
-    assert.equal(summary, "none running");
-    assertIn("Watches · 1", html);
-    assertIn("data-watches-toggle", html);
-    // It opens the artifact, not the task view (it has no output to show).
-    assertIn('data-watch="https://claude.ai/artifact/abc"', html);
-    assertNotIn("data-task=", html);
-    // No watches, no line.
-    assert.equal(none, "");
-  });
-
-  it("the Watches line is drawn only while there are watches", () => {
-    const draw = (watches) => evalJson(cat(ESC, "\n",
+    // read as "waiting on 1 monitor". 2026-12-18: its line left the tile for
+    // a pill on the Map; the Map button says it is there.
+    const draw = (watches) => evalJs(cat(ESC, "\n",
       "const RUNNING = {busy: 1, shell: 1}; const age = () => '';\n",
       NO_STORAGE,
       "const box = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
-      "const wt = {open: null, classList: {toggle(c, on) { wt.open = on; }}, dataset: {}, innerHTML: ''};\n",
-      "const document = {querySelector: q => q.includes('.sc') ? sc : q.includes('.wt') ? wt : box}; const sc = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
+      "const document = {querySelector: q => box};\n",
       "let selected = 'a', procFor = 'a', procTasks = [];\n",
       "const current = () => ({status: 'idle', artifact_watches: ", j(watches), "});\n",
       between(SCRIPT, "let tasksOpen = false", "const taskShown"),
-      "\nwatchesOpen = true; drawTileTasks(); process.stdout.write(JSON.stringify([wt.innerHTML, wt.open, box.innerHTML]));"));
-    const [html, open, tasks] = draw([{ id: "s1", url: "https://claude.ai/artifact/a" },
-                                      { id: "s2", url: "https://claude.ai/artifact/b" }]);
-    assertIn("Watches · 2", html);
-    assertLess(html.indexOf("artifact/a"), html.indexOf("artifact/b"));
-    assert.equal(open, true);
-    assertNotIn("artifact/a", tasks);
-    assert.equal(draw([])[0], "");
-    assertIn('<div class="tk"></div><div class="wt"></div>', SCRIPT);
-    assertIn(".s .wt:empty{display:none}", CSS);
+      "\ndrawTileTasks(); process.stdout.write(box.innerHTML);"));
+    const html = draw([{ id: "s1", url: "https://claude.ai/artifact/a" }, { id: "s2", url: "https://claude.ai/artifact/b" }]);
+    assertIn("Tasks · none running", html);
+    assertNotIn("artifact/a", html);
+    assertIn('data-tasks-map title="show this session on the Map: 2 artifact watches"', html);
+    assertNotIn("data-tasks-map", draw([]));
+    assertIn('<div class="tk"></div>`', SCRIPT);
+    assertNotIn("Watches · ", SCRIPT);
+    assertNotIn(".s .wt", CSS);
   });
 
   it("work only the Stop hook reports is named and counted", () => {
     // 2026-11-28: an MCP task was counted ("waiting on tasks") but never listed.
     const got = runJs(cat(
       ESC,
-      "let taskView = null, idleOpen = false, doneOpen = false;",
+      "let taskView = null, doneOpen = false;",
       between(SCRIPT, "function taskRow(", "// -- hook errors"),
       "const l = taskList({status: 'idle', other_tasks: [{id: 'm1', type: 'MCP task', description: 'export'}]}, []);",
       "process.stdout.write(JSON.stringify([l.running.map(t => [t.kind, t.label]), taskSummary(l.running), taskItems(l, 100)]));"));
@@ -259,18 +235,17 @@ describe("TileTasks", () => {
     assert.deepEqual(got, [["w2"], ["w1"], "1 subagent"]);
   });
 
-  /** drawTileTasks into a stub tile: the list's HTML, Idle Agents folded or open. */
-  const drawn = (tasks, idleOpen) =>
+  /** drawTileTasks into a stub tile: the list's HTML, Recently completed folded or open. */
+  const drawn = (tasks, doneOpen) =>
     evalJs(cat(ESC, "\n",
       "const RUNNING = {busy: 1, shell: 1}; const age = () => '';\n",
       NO_STORAGE,
       "const box = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
-      "const wt = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
-      "const document = {querySelector: q => q.includes('.sc') ? sc : q.includes('.wt') ? wt : box}; const sc = {classList: {toggle() {}}, dataset: {}, innerHTML: ''};\n",
+      "const document = {querySelector: q => box};\n",
       "let selected = 'a', procFor = 'a', procTasks = ", j(tasks), ";\n",
       "const current = () => ({status: 'idle'});\n",
       between(SCRIPT, "let tasksOpen = false", "const taskShown"),
-      "\nidleOpen = ", j(idleOpen), "; drawTileTasks(); process.stdout.write(box.innerHTML);"));
+      "\ndoneOpen = ", j(doneOpen), "; drawTileTasks(); process.stdout.write(box.innerHTML);"));
   const TEAM = [
     { id: "w1", kind: "agent", label: "reviewer", idle: true },
     { id: "w2", kind: "agent", label: "tester", idle: true },
@@ -278,24 +253,29 @@ describe("TileTasks", () => {
     { id: "d1", kind: "shell", label: "old", done: true, ended: 1 },
   ];
 
-  it("idle agents fold under their own row, between the tasks and what ended", () => {
-    const html = drawn(TEAM, false);
-    assertIn("Idle Agents (2)", html);
-    assertLess(html.indexOf('data-task="a1"'), html.indexOf("Idle Agents"));
-    assertLess(html.indexOf("Idle Agents"), html.indexOf("Recently completed"));
-    // Folded: the idle ones are not listed.
+  // 2026-12-18 (user request): subagents and teammates are a card on the
+  // Map; the header still counts the ones working, and its Map button says
+  // what is there. What ended stays in the list.
+  it("subagents and idle teammates are the Map's: counted in the header, the Map button says them", () => {
+    const html = drawn(TEAM, true);
+    assertNotIn('data-task="a1"', html);
     assertNotIn('data-task="w1"', html);
-    const open = drawn(TEAM, true);
-    assertLess(open.indexOf("Idle Agents"), open.indexOf('data-task="w1"'));
-    assertLess(open.indexOf('data-task="w2"'), open.indexOf("Recently completed"));
+    assertNotIn("Idle Agents", html);
+    assertIn("Tasks · 1 subagent", html);
+    assertIn('data-tasks-map title="show this session on the Map: 1 subagent · 2 idle teammates">Map</button>', html);
+    assertIn('data-task="d1"', html);
+    assertNotIn("Idle Agents", SCRIPT);
   });
 
-  it("an agent that works again is back among the tasks", () => {
+  it("an agent that works again is counted again", () => {
     const busy = TEAM.map((t) => (t.id === "w1" ? { ...t, idle: false } : t));
     const html = drawn(busy, false);
-    assertIn("Idle Agents (1)", html);
-    assertLess(html.indexOf('data-task="w1"'), html.indexOf("Idle Agents"));
     assertIn("Tasks · 2 subagents", html);
+    assertIn("2 subagents · 1 idle teammate", html);
+  });
+
+  it("with nothing the Map draws, no Map button", () => {
+    assertNotIn("data-tasks-map", drawn([{ id: "d1", kind: "shell", label: "old", done: true, ended: 1 }], true));
   });
 
   it("MCP servers are not a task row, nor a line of the tile", () => {
@@ -306,10 +286,6 @@ describe("TileTasks", () => {
     assertNotIn('data-task="mcp"', html);
     assertNotIn("mcpl", SCRIPT);
     assertNotIn(".mcpl", CSS);
-  });
-
-  it("no idle agents, no Idle Agents row", () => {
-    assertNotIn("Idle Agents", drawn(TEAM.filter((t) => !t.idle), true));
   });
 
   it("a subagent's own call is not listed beneath it", () => {

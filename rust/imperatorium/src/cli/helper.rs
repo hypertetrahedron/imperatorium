@@ -15,7 +15,7 @@ pub(super) fn cmd_helper(a: &Args, base: &str) -> Res<i32> {
             .min(crate::helpers::MAX_WAIT_S),
     };
     let show = |rec: &Value| -> i32 {
-        result(rec, json_mode, |r| {
+        record(rec, json_mode, |r| {
             let mut out = format!("{}  {}  {}  {}", s_or_empty(r, "id"), s_or_empty(r, "state"), s_or_empty(r, "label"),
                                   get(r, "cost").and_then(Value::as_f64).map(crate::helpers::money).unwrap_or_default());
             if let Some(e) = get(r, "error").and_then(Value::as_str).filter(|e| !e.is_empty()) {

@@ -1,0 +1,47 @@
+# A flow with a plan first: a read-only planner writes the plan, the coder
+# builds it, and the review loop runs as in build-review.
+#
+#   imperatorium constellation start plan-build-review "move the exporter to the new storage API"
+version: 1
+name: plan-build-review
+description: A planner plans, a coder builds the plan, a reviewer reviews until it approves.
+flow:
+  - step: planner
+    prompt: |
+      Plan how to do this task in this repository:
+
+      {{task}}
+
+      Read the code you need. Answer with a numbered plan: the files to
+      change and what changes in each, the order, the tests to add, the
+      risks. Do not write the code.
+  - step: coder
+    prompt: |
+      {{task}}
+
+      Follow this plan, written by another model (check it against the code
+      as you go):
+
+      {{planner.output}}
+  - review_loop:
+      fixer: coder
+      reviewers: [reviewer]
+      check: project
+      rounds: 2
+agents:
+  planner:
+    model: opus
+    access: read
+    instructions: You plan changes for another model to build. Be specific to this repository.
+
+  coder:
+    model: sonnet
+    access: write
+    instructions: |
+      Build what you are asked, run the project's checks, and commit with a
+      clear message. End with what you changed and how you checked it.
+
+  reviewer:
+    model: opus
+    access: read
+    instructions: You review another model's change. Report real problems only, with file:line and a fix.

@@ -199,6 +199,24 @@ fn every_local_row_carries_its_work_at_a_glance() {
 }
 
 #[test]
+fn the_map_draws_what_a_session_has_going_and_the_row_does_not_carry_it() {
+    // 2026-12-18: the tile's task list moved to the Map; what it draws comes
+    // with the session's node, never with the session list.
+    let rig = Rig::start();
+    rig.live(SID, "busy", json!({}));
+    with_a_shell(&rig, SID, 7);
+    let row = rig.row(SID);
+    assert!(row.get("map_work").is_none(), "{row:?}");
+    let (code, m) = rig.get("/api/map");
+    assert_eq!(code, 200, "{m}");
+    let node = m["nodes"].as_array().unwrap().iter().find(|n| n["session"] == SID).cloned()
+        .unwrap_or_else(|| panic!("no node for the session: {m}"));
+    assert_eq!(node["shells"][0]["id"], "b1", "{node}");
+    assert_eq!(node["shells"][0]["label"], "make", "{node}");
+    assert_eq!(node["shells_n"], 1, "{node}");
+}
+
+#[test]
 fn an_ended_rows_work_has_no_counts() {
     let rig = Rig::start();
     rig.live(SID, "idle", json!({"pid": null}));

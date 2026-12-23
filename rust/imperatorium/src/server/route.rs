@@ -52,6 +52,7 @@ const ROUTES: &[Route] = &[
     r("/api/remote/remove", Gate::Window, true, WINDOW),
     r("/api/remote/test", Gate::Window, true, WINDOW),
     r("/api/remote/add", Gate::Window, true, WINDOW),
+    r("/api/remote/containers", Gate::Window, true, WINDOW),
     r("/api/remote/key", Gate::Window, true, WINDOW),
     r("/api/remote/restart", Gate::Window, true, WINDOW),
     r("/api/kill_process", Gate::Window, false, WINDOW),
@@ -79,6 +80,10 @@ const ROUTES: &[Route] = &[
     r("/api/relay", Gate::Any, true, None),
     r("/api/relay/stop", Gate::Any, true, None),
     r("/api/relay/plan", Gate::Any, true, None),
+    r("/api/constellation", Gate::Any, true, None),
+    r("/api/constellation/stop", Gate::Any, true, None),
+    r("/api/constellation/check", Gate::Any, true, None),
+    r("/api/constellation/new", Gate::Person, true, Some("cannot write constellation templates: the person does, in the window or at a terminal")),
     r("/api/x/send", Gate::Any, true, None),
     r("/api/x/start", Gate::Any, true, None),
     r("/api/x/control", Gate::Any, true, None),
@@ -393,9 +398,10 @@ impl Shared {
             }
             // Each runs ssh to a host the caller names, writes to that host
             // and config.json, or restarts this process: the Settings window's alone.
-            "/api/remote/test" | "/api/remote/add" | "/api/remote/key" | "/api/remote/restart" => {
+            "/api/remote/test" | "/api/remote/add" | "/api/remote/key" | "/api/remote/restart" | "/api/remote/containers" => {
                 (200, Body::Json(match path {
                     "/api/remote/test" => self.remote_test(p),
+                    "/api/remote/containers" => self.remote_containers(),
                     "/api/remote/add" => self.remote_add_start(p),
                     "/api/remote/key" => self.remote_key(p),
                     _ => self.restart_self(),
@@ -488,7 +494,32 @@ impl Shared {
                     _ => self.relay_plan(p),
                 }))
             }
-            // Requests between sessions (requests.rs): the caller is read off
+            // Constellations (constellation.rs): agents started together from
+            // one file. A session may start a flow (its steps are Helpers, as
+            // a Relay's are), never a led one, whose lead is a new session -
+            // which only the person starts (as /api/new). A check a file
+            // names runs unprompted, so one a session starts must be the
+            // project's own or one config.json lists.
+            "/api/constellation" | "/api/constellation/stop" | "/api/constellation/check" | "/api/constellation/new" => {
+                let store = &self.store;
+                let p = &self.claimed_parent(p, from_window);
+                let by_agent = !from_window && self.asked_by_an_agent(p) != Ok(false);
+                if path == "/api/constellation/stop" && by_agent {
+                    let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+                    let me = p.get("parent").and_then(Value::as_str);
+                    let rec = self.constellation_get(id);
+                    let mine = me.is_some_and(|m| [rec.get("parent"), rec.get("lead_session")].iter().flatten().any(|o| o.as_str() == Some(m)));
+                    if !mine {
+                        return (200, Body::Json(json!({"ok": false, "error": "that constellation is another session's"})));
+                    }
+                }
+                (200, Body::Json(match path {
+                    "/api/constellation" => self.constellation_start(store, p, by_agent),
+                    "/api/constellation/stop" => self.constellation_stop(p),
+                    "/api/constellation/new" => self.constellation_new(p),
+                    _ => self.constellation_check(p),
+                }))
+            }            // Requests between sessions (requests.rs): the caller is read off
             // the connection, and trust decides what runs.
             "/api/x/send" | "/api/x/start" | "/api/x/control" | "/api/x/wait" | "/api/x/detach" => {
                 let store = &self.store;
@@ -801,6 +832,9 @@ impl Shared {
             }
             ("GET", "/api/relay") => (200, Body::Json(self.relay_get(&arg("id")))),
             ("GET", "/api/relays") => (200, Body::Json(self.relay_list())),
+            ("GET", "/api/constellation") => (200, Body::Json(self.constellation_get(&arg("id")))),
+            ("GET", "/api/constellations") => (200, Body::Json(self.constellation_list())),
+            ("GET", "/api/constellation/files") => (200, Body::Json(self.constellation_files(&arg("cwd")))),
             ("GET", "/api/decisions") => (
                 200,
                 Body::Json(json!({"decisions": decisions(&self.state_dir(), 60)})),

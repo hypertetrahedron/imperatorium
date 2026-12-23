@@ -32,6 +32,7 @@ mod claude_catalog;
 mod claude_settings;
 mod cli;
 mod closing;
+mod constellation;
 mod conversation;
 mod costs;
 mod deeplink;

@@ -178,12 +178,10 @@ function tileSignals(s, now, open){
 // the open tile's for the selected one only.
 // `short` is for a tile under its project's node, where the project's name
 // would only be said twice; the chat header still carries the full name.
-// `depth` nests a fork under the session it was forked from (forkOrder).
-function tile(s, short, depth){
+function tile(s, short){
   // A session still starting (provisional) or being closed says so.
   const [dot, label] = s.provisional ? (s.terminal_wait ? ["d-attn", "waiting at its terminal?"] : ["d-busy", "starting…"])
     : closing.has(key(s)) ? ["d-busy", "closing…"] : stateOf(s);
-  const fd = Math.min(depth || 0, 4);
   const now = Date.now() / 1000, open = key(s) === selected && view === "session";
   const mark = s.attention ? (s.attention_kind === "failure" ? " fail"
     : s.attention_kind === "complete" ? " comp" : " attn") : "";
@@ -236,9 +234,8 @@ function tile(s, short, depth){
       (s.elevated ? `<span class="hb adm" title="${esc(ADMIN_TIP)}">admin</span>` : "") +
       (s.provider ? hb(" prov", providerTip(s), s.provider_label || s.provider) : "") +
       (pinned ? `<span class="pin">★</span>` : "");
-  return `<div class="s${open ? " on" : ""}${mark}${isUnread(s) ? " unread" : ""}${fd ? " fk" : ""}${
-      asking(s) ? " asking" : ""}"${
-      fd ? ` style="--fd:${fd}"` : ""} data-k="${esc(key(s))}">
+  return `<div class="s${open ? " on" : ""}${mark}${isUnread(s) ? " unread" : ""}${
+      asking(s) ? " asking" : ""}" data-k="${esc(key(s))}">
     <div class="t1"><span class="dot ${dot}" title="${esc(label)}"></span><span class="n" title="${esc(nameOf(s))}">${
       forkMark(s, sessions)}${s.desktop_app ? APP_ICON : s.ide === "vscode" ? IDE_ICON : ""}${s.worktree ? WT_ICON : ""}${esc(short && s.short_name || nameOf(s))}</span>${
       badges}${
@@ -248,7 +245,7 @@ function tile(s, short, depth){
       // Pin and close sit in the open tile's top right corner (2026-11-16);
       // a closed tile has none.
       open && !s.provisional ? `<span class="acts">${acts}</span>` : ""}</div><div class="stl st-${dot}" title="${esc(label)}">${
-      esc(label)}</div>${lines}${details}${open && !s.provisional ? `<div class="tk"></div><div class="wt"></div><div class="sc"></div>` : ""}
+      esc(label)}</div>${lines}${details}${open && !s.provisional ? `<div class="tk"></div>` : ""}
   </div>`;
 }
 
@@ -306,27 +303,6 @@ function unreachableHtml(s, now){
 // hides or shows only the sessions waiting for you, leaving the rest.
 // archive does. Grouped by folder, the whole list is that tree: every
 // project gets a node, one session or several, in place of a group header.
-// Pure: `list` with each fork moved to just under the session it was forked
-// from (work.forked_from, read off the transcript), as [session, depth].
-// Sessions whose parent is not in `list` keep their place at depth 0; a
-// parent's forks keep the order they had. A loop cannot nest anything.
-function forkOrder(list){
-  const here = new Set(list.map(key)), kids = new Map();
-  const parentOf = s => { const p = parentKey(s); return p && p !== key(s) && here.has(p) ? p : null; };
-  for (const s of list){
-    const p = parentOf(s);
-    if (p){ if (!kids.has(p)) kids.set(p, []); kids.get(p).push(s); }
-  }
-  const out = [], put = new Set();
-  const walk = (s, d) => {
-    if (put.has(s)) return;
-    put.add(s); out.push([s, d]);
-    for (const k of kids.get(key(s)) || []) walk(k, d + 1);
-  };
-  for (const s of list) if (!parentOf(s)) walk(s, 0);
-  for (const s of list) walk(s, 0);  // only a loop is left
-  return out;
-}
 // -- a Helper's answer in the chat -------------------------------------------
 // A Helper's answer is delivered into the session that asked as a prompt
 // whose first line is "[Imperatorium Helper ID · MODEL · STATE · $COST ·
@@ -363,21 +339,26 @@ function helperTurnHtml(it, h, body, i, found){
 }
 
 // Pure: the "forked from" marker for a tile - the parent's name when it is
-// on the list, else its id's head.
+// on the list, else its id's head. Since 2026-12-18 (user request) the list
+// no longer nests a fork or a Helper's session under its parent: the Map
+// draws who started whom, and a click on the mark shows it there.
 function forkMark(s, all){
   const p = parentKey(s);
   if (!p) return "";
   const parent = (all || []).find(x => key(x) === p);
   const name = parent ? nameOf(parent) : p.slice(0, 8);
+  const at = ` data-mapof="${esc(mapIdOf(s))}" role=button tabindex=0`;
   if (s.helper)
-    return `<span class="fork helper" title="${esc("a Helper " + name + " started: " + (s.helper.label || "another model") +
-      (s.helper.title ? " - " + s.helper.title : ""))}">&#8627; helper</span>`;
-  return `<span class="fork" title="forked from ${esc(name)}">&#8627;</span>`;
+    return `<span class="fork helper"${at} title="${esc("a Helper " + name + " started: " + (s.helper.label || "another model") +
+      (s.helper.title ? " - " + s.helper.title : "") + " - click to see it on the Map")}">&#8627; helper</span>`;
+  return `<span class="fork"${at} title="forked from ${esc(name)} - click to see it on the Map">&#8627;</span>`;
 }
 
-// A Helper's own session (2026-12-04) sits under the session that started
-// it, as a fork does under the one it came from.
+// What a session hangs from: a Helper's session from the session that
+// started it, a fork from the one it came from.
 const parentKey = s => (s.helper && s.helper.parent) || (s.work || {}).forked_from;
+// A session's card on the Map: a running Helper's session is its Helper's.
+const mapIdOf = s => (s.helper && s.helper.id) || pkey(s);
 function tree(list){
   const fams = new Map();
   for (const s of list){
@@ -385,7 +366,7 @@ function tree(list){
     if (!fams.has(f)) fams.set(f, []);
     fams.get(f).push(s);
   }
-  const tiles = (kids, short) => forkOrder(kids).map(([s, d]) => tile(s, short, d)).join("");
+  const tiles = (kids, short) => kids.map(s => tile(s, short)).join("");
   return [...fams].map(([f, kids]) => {
     // A project with one session needs no header, in any grouping.
     if (kids.length < 2) return tiles(kids);

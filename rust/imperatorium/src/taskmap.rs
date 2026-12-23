@@ -170,6 +170,85 @@ pub fn relay_node(r: &Map<String, Value>, own: &[&Map<String, Value>]) -> Value 
     })
 }
 
+/// Most of each kind a session node carries (the rest are counted only).
+pub const MAX_ITEMS: usize = 20;
+
+/// What a session has going besides its turn, for its Map node (2026-12-18,
+/// user request: the tile's task list moved to the Map), from its
+/// transcript's fold (sessionstat): its subagents, teammates waiting for a
+/// message, background shells and monitors, MCP servers, and how many hook
+/// errors came since its hooks last ran cleanly. Labels are cut short; each
+/// list keeps MAX_ITEMS and says how many there were. Nothing runs once its
+/// process has gone (`alive` false): only the MCP servers and hook errors.
+pub fn session_work(stat: &Value, alive: bool) -> Value {
+    let list = |name: &str, keep: &dyn Fn(&Value) -> bool| -> (Vec<Value>, usize) {
+        let all: Vec<&Value> = stat.get(name).and_then(Value::as_array).into_iter().flatten()
+            .filter(|i| i.get("id").is_some_and(|v| truthy(Some(v))) && keep(i))
+            .collect();
+        let items = all.iter().take(MAX_ITEMS).map(|i| json!({
+            "id": i["id"], "label": i.get("label").and_then(Value::as_str).map(|l| cut(l, 160)),
+            "started": i.get("started").and_then(Value::as_f64),
+        })).collect();
+        (items, all.len())
+    };
+    let mut out = Map::new();
+    if alive {
+        let any = |_: &Value| true;
+        // A foreground shell is the tool call in flight: the card's doing.
+        let background = |i: &Value| !truthy(i.get("foreground"));
+        for (name, keep) in [("agents", &any as &dyn Fn(&Value) -> bool), ("idle_agents", &any),
+                             ("shells", &background), ("monitors", &background)] {
+            let (items, n) = list(name, keep);
+            if n > 0 {
+                out.insert(name.into(), Value::Array(items));
+                out.insert(format!("{name}_n"), json!(n));
+            }
+        }
+    }
+    let mcp: Vec<Value> = stat.get("mcp_servers").and_then(Value::as_array).into_iter().flatten()
+        .filter(|v| v.as_str().is_some_and(|s| !s.is_empty())).cloned().collect();
+    if !mcp.is_empty() {
+        // When each was last called, and which are answering a call now
+        // (2026-12-19: the Map's MCP pill is active by them). The transcript
+        // names a server as its tools do (sessionstat::mcp_tool_name).
+        let calls = stat.get("mcp_calls").and_then(Value::as_object);
+        let open: Vec<&str> = if alive {
+            stat.get("mcp_open").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
+        } else {
+            Vec::new()
+        };
+        let mut last = Map::new();
+        let mut busy = Vec::new();
+        for name in mcp.iter().filter_map(Value::as_str) {
+            let k = crate::sessionstat::mcp_tool_name(name);
+            if let Some(t) = calls.and_then(|c| c.get(&k)).and_then(Value::as_f64) {
+                last.insert(name.to_string(), json!(t));
+            }
+            if open.contains(&k.as_str()) {
+                busy.push(json!(name));
+            }
+        }
+        if !last.is_empty() {
+            out.insert("mcp_last".into(), Value::Object(last));
+        }
+        if !busy.is_empty() {
+            out.insert("mcp_open".into(), Value::Array(busy));
+        }
+        out.insert("mcp".into(), Value::Array(mcp));
+    }
+    // As the tile's chip counts them: the errors since the hooks last ran
+    // without one (tasks.js hookErrorsNow).
+    let ok_at = stat.get("hooks_ok_at").and_then(Value::as_f64);
+    let errors = stat.get("hook_errors").and_then(Value::as_array).into_iter().flatten()
+        .filter(|e| e.is_object())
+        .filter(|e| ok_at.is_none_or(|ok| e.get("at").and_then(Value::as_f64).unwrap_or(0.0) > ok))
+        .count();
+    if errors > 0 {
+        out.insert("hook_errors".into(), json!(errors));
+    }
+    Value::Object(out)
+}
+
 /// One request as a link, unless it is a Helper's brief.
 pub fn request_link(q: &Map<String, Value>) -> Option<Value> {
     if truthy(q.get("brief")) {
@@ -185,6 +264,9 @@ pub fn request_link(q: &Map<String, Value>) -> Option<Value> {
         "to_name": s(q, "target_name"), "state": s(q, "state"), "open": !crate::requests::is_final(s(q, "state").unwrap_or("")),
         "text": s(q, "text").map(|t| cut(t, 160)), "via": s(q, "via"),
         "created_at": num(q, "created_at"), "ended_at": num(q, "ended_at"),
+        // A proposed request's Fleet action, which the Map confirms or
+        // declines as Fleet does (2026-12-18).
+        "proposal": s(q, "proposal"),
     }))
 }
 
@@ -227,6 +309,98 @@ pub fn build(sessions: Vec<Value>, helpers: &[Map<String, Value>], relays: &[Map
         .filter_map(request_link)
         .collect();
     json!({"nodes": nodes, "requests": links})
+}
+
+/// A constellation's state in the Map's words.
+pub fn constellation_state(state: &str) -> &'static str {
+    match state {
+        "approved" | "done" => "complete",
+        "unresolved" => "unresolved",
+        "failed" | "over_budget" => "failed",
+        "stopped" | "ended" => "stopped",
+        _ => "working",
+    }
+}
+
+/// Constellations on the map (2026-12-20): a led one's lead session and
+/// members (Helpers, the lead's children) carry its name; a flow is a card
+/// of its own, like a Relay, its members its steps rather than cards.
+pub fn add_constellations(map: &mut Value, constellations: &[Map<String, Value>], helpers: &[Map<String, Value>], now: f64) {
+    let by_id: HashMap<&str, &Map<String, Value>> = constellations.iter().filter_map(|c| Some((s(c, "id")?, c))).collect();
+    let member_of: HashMap<&str, (&str, &str)> = helpers.iter()
+        .filter_map(|h| Some((s(h, "id")?, (s(h, "constellation")?, s(h, "member")?)))).collect();
+    let flow = |cid: &str| by_id.get(cid).is_some_and(|c| s(c, "mode") == Some("flow"));
+    let Some(nodes) = map.get_mut("nodes").and_then(Value::as_array_mut) else { return };
+    // A flow's members are its steps.
+    nodes.retain(|n| !(n["kind"] == "helper" && n["id"].as_str().and_then(|id| member_of.get(id)).is_some_and(|(c, _)| flow(c))));
+    for n in nodes.iter_mut() {
+        let id = n["id"].as_str().unwrap_or("").to_string();
+        if n["kind"] == "helper" {
+            if let Some((cid, member)) = member_of.get(id.as_str()) {
+                n["name"] = json!(member);
+                n["member"] = json!(member);
+                n["constellation"] = json!(cid);
+                n["constellation_name"] = json!(by_id.get(cid).and_then(|c| s(c, "name")));
+            }
+        } else if n["kind"] == "session" {
+            let sid = n["session"].as_str().unwrap_or("");
+            if let Some(c) = constellations.iter().find(|c| !sid.is_empty() && s(c, "lead_session") == Some(sid)) {
+                n["constellation"] = json!(s(c, "id"));
+                n["constellation_name"] = json!(s(c, "name"));
+                n["member"] = json!(s(c, "lead"));
+            }
+        }
+    }
+    for c in constellations.iter().filter(|c| s(c, "mode") == Some("flow")) {
+        let state = s(c, "state").unwrap_or("running");
+        if !recent(c, crate::constellation::is_final(state), now) {
+            continue;
+        }
+        let cid = s(c, "id").unwrap_or("");
+        let own: Vec<&Map<String, Value>> = helpers.iter().filter(|h| s(h, "constellation") == Some(cid)).collect();
+        let working: Vec<&str> = own.iter().filter(|h| !crate::helpers::is_final(s(h, "state").unwrap_or("")))
+            .filter_map(|h| s(h, "member")).collect();
+        let cost = num(c, "cost").unwrap_or_else(|| own.iter().filter_map(|h| num(h, "cost")).sum());
+        let steps: Vec<Value> = c.get("steps").and_then(Value::as_array).into_iter().flatten()
+            .map(|st| json!({"kind": st.get("kind"), "member": st.get("member"), "round": st.get("round"), "ok": st.get("ok"),
+                             "approved": st.get("approved")}))
+            .collect();
+        let members: Vec<Value> = c.get("members").and_then(Value::as_object).into_iter().flatten()
+            .map(|(name, m)| json!({"name": name, "model": m.get("label"), "access": m.get("access"),
+                                    "working": working.contains(&name.as_str())}))
+            .collect();
+        nodes.push(json!({
+            "id": cid, "kind": "constellation", "name": s(c, "name"), "task": s(c, "task").map(|t| cut(t, 200)),
+            "state": constellation_state(state), "raw_state": state, "working": working, "members": members, "steps": steps,
+            "round": c.get("round"), "parent": s(c, "parent_key").or(s(c, "parent")), "worktree": s(c, "worktree"),
+            "branch": s(c, "branch"), "cost": money(cost), "started_at": num(c, "started_at"), "ended_at": num(c, "ended_at"),
+            "error": s(c, "error").map(|e| cut(e, 300)),
+        }));
+    }
+}
+
+/// A permission request parked for the person (2026-12-21, seen in a real
+/// flow): a flow's members are not cards, so its card said "coder working"
+/// while the coder waited for the person. (A Helper's own card is marked by
+/// the window, from its tile.) `parked` is the parked requests' session ids.
+pub fn mark_parked(map: &mut Value, parked: &[String], helpers: &[Map<String, Value>]) {
+    if parked.is_empty() {
+        return;
+    }
+    let waits = |sid: Option<&str>| sid.is_some_and(|sid| parked.iter().any(|p| p == sid));
+    let Some(nodes) = map.get_mut("nodes").and_then(Value::as_array_mut) else { return };
+    for n in nodes.iter_mut() {
+        if n["kind"] == "constellation" && !n["state"].as_str().is_some_and(|st| ["complete", "failed", "stopped"].contains(&st)) {
+            let cid = n["id"].as_str().unwrap_or("");
+            let asking: Vec<&str> = helpers.iter()
+                .filter(|h| s(h, "constellation") == Some(cid) && waits(s(h, "session_id")))
+                .filter_map(|h| s(h, "member")).collect();
+            if !asking.is_empty() {
+                n["state"] = json!("needs_you");
+                n["asking"] = json!(asking);
+            }
+        }
+    }
 }
 
 /// Each node's states over the last two hours: runs of (since, state),
@@ -288,6 +462,97 @@ mod tests {
 
     fn m(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap()
+    }
+    #[test]
+    fn a_parked_request_is_needs_you() {
+        let helpers = vec![
+            m(json!({"id": "h-000001", "state": "running", "session_id": "hs1", "parent": "s1"})),
+            m(json!({"id": "h-000002", "state": "running", "constellation": "c-bbbbbb", "member": "coder", "session_id": "hs2",
+                     "parent": "s1", "quiet": true, "started_at": 1.0})),
+        ];
+        let mut map = json!({"nodes": [
+            {"id": "h-000001", "kind": "helper", "state": "working", "session": "hs1"},
+            {"id": "s1", "kind": "session", "state": "working", "session": "s1"},
+            {"id": "c-bbbbbb", "kind": "constellation", "state": "working"},
+            {"id": "c-cccccc", "kind": "constellation", "state": "complete"},
+        ]});
+        mark_parked(&mut map, &["hs1".to_string(), "hs2".to_string()], &helpers);
+        let n = &map["nodes"];
+        assert_eq!(n[0]["state"], "working", "a Helper's own card is the window's to mark");
+        assert_eq!(n[1]["state"], "working");
+        assert_eq!(n[2]["state"], "needs_you");
+        assert_eq!(n[2]["asking"], json!(["coder"]));
+        assert_eq!(n[3]["state"], "complete");
+    }
+
+
+    #[test]
+    fn constellations_name_their_members_and_a_flow_is_a_card() {
+        let helpers = vec![
+            m(json!({"id": "h-000001", "state": "running", "constellation": "c-aaaaaa", "member": "coder", "parent": "lead-sid", "started_at": 1.0})),
+            m(json!({"id": "h-000002", "state": "done", "constellation": "c-bbbbbb", "member": "reviewer", "parent": "s1", "quiet": true, "cost": 0.5, "started_at": 1.0})),
+            m(json!({"id": "h-000003", "state": "running", "constellation": "c-bbbbbb", "member": "coder", "parent": "s1", "quiet": true, "started_at": 1.0})),
+        ];
+        let sessions = vec![json!({"id": "lead-sid", "kind": "session", "session": "lead-sid", "state": "working"})];
+        let mut map = build(sessions, &helpers, &[], &[], 10.0);
+        let cs = vec![
+            m(json!({"id": "c-aaaaaa", "name": "btr", "mode": "led", "state": "running", "lead": "lead", "lead_session": "lead-sid", "started_at": 1.0})),
+            m(json!({"id": "c-bbbbbb", "name": "br", "mode": "flow", "state": "running", "parent": "s1", "started_at": 1.0,
+                     "members": {"coder": {"label": "Opus", "access": "write"}, "reviewer": {"label": "Haiku", "access": "read"}},
+                     "steps": [{"kind": "step", "member": "coder"}]})),
+        ];
+        add_constellations(&mut map, &cs, &helpers, 10.0);
+        let nodes = map["nodes"].as_array().unwrap();
+        let by = |id: &str| nodes.iter().find(|n| n["id"] == id).cloned();
+        let coder = by("h-000001").unwrap();
+        assert_eq!((coder["name"].as_str(), coder["constellation_name"].as_str()), (Some("coder"), Some("btr")));
+        assert_eq!(by("lead-sid").unwrap()["member"], "lead");
+        assert!(by("h-000002").is_none() && by("h-000003").is_none(), "a flow's members are its steps");
+        let flow = by("c-bbbbbb").unwrap();
+        assert_eq!((flow["kind"].as_str(), flow["state"].as_str(), flow["parent"].as_str()), (Some("constellation"), Some("working"), Some("s1")));
+        assert_eq!(flow["working"], json!(["coder"]));
+        assert_eq!(flow["cost"], 0.5);
+    }
+
+    #[test]
+    fn a_sessions_work_for_the_map() {
+        let stat = json!({
+            "agents": [{"id": "a1", "label": "explore the parser", "started": 10.0}],
+            "idle_agents": [{"id": "w1", "label": "waiter", "idle_since": 5.0}],
+            "shells": [{"id": "b1", "label": "npm run dev", "started": 3.0},
+                       {"id": "f1", "label": "cargo test", "foreground": true}],
+            "monitors": [],
+            "mcp_servers": ["imperatorium", "", "docs", "plugin:x:y"],
+            "mcp_calls": {"docs": 7.0, "plugin_x_y": 8.0, "gone": 9.0}, "mcp_open": ["plugin_x_y"],
+            "hook_errors": [{"at": 1.0, "event": "Stop", "error": "old"}, {"at": 9.0, "event": "Stop", "error": "new"}],
+            "hooks_ok_at": 5.0,
+        });
+        let w = session_work(&stat, true);
+        assert_eq!(w["agents"], json!([{"id": "a1", "label": "explore the parser", "started": 10.0}]));
+        assert_eq!((w["agents_n"].clone(), w["idle_agents_n"].clone()), (json!(1), json!(1)));
+        assert_eq!(w["shells"].as_array().unwrap().len(), 1, "the foreground shell is the turn's own call");
+        assert!(w.get("monitors").is_none(), "an empty kind is left out");
+        assert_eq!(w["mcp"], json!(["imperatorium", "docs", "plugin:x:y"]));
+        assert_eq!(w["mcp_last"], json!({"docs": 7.0, "plugin:x:y": 8.0}), "by the name its tools carry");
+        assert_eq!(w["mcp_open"], json!(["plugin:x:y"]));
+        assert_eq!(w["hook_errors"], json!(1), "only the errors since the hooks last ran cleanly");
+        // Gone: nothing runs, the servers and errors stay.
+        let gone = session_work(&stat, false);
+        assert!(gone.get("agents").is_none() && gone.get("shells").is_none());
+        assert_eq!(gone["mcp"], json!(["imperatorium", "docs", "plugin:x:y"]));
+        assert!(gone.get("mcp_open").is_none(), "nothing answers a call once its process has gone");
+        // A long list keeps MAX_ITEMS and says how many there were.
+        let many: Vec<Value> = (0..30).map(|i| json!({"id": format!("b{i}"), "label": "x"})).collect();
+        let w = session_work(&json!({"shells": many}), true);
+        assert_eq!((w["shells"].as_array().unwrap().len(), w["shells_n"].clone()), (MAX_ITEMS, json!(30)));
+        assert_eq!(session_work(&json!({}), true), json!({}));
+    }
+
+    #[test]
+    fn a_proposed_request_names_its_fleet_action() {
+        let q = m(json!({"id": "q_1", "state": "proposed", "caller": "S1", "target": "S2", "proposal": "a_7"}));
+        let l = request_link(&q).unwrap();
+        assert_eq!((l["proposal"].clone(), l["open"].clone()), (json!("a_7"), json!(true)));
     }
 
     #[test]

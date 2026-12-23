@@ -42,29 +42,29 @@ function drawProcs(){
 }
 
 // -- the session's tasks, in its tile ------------------------------------------
-// The open tile ends in a folded list of what the session has going: the
-// tool call in flight, background shells, monitors, subagents (each with the
-// call it is in the middle of beneath it), scheduled wakeups, the processes
-// its shells started, its MCP servers and any hook failures. What ended in
-// the last half hour waits under its own folded "Recently completed" row.
+// The open tile ends in a folded list of what the session has going. Since
+// 2026-12-18 (user request) the Map draws most of it - its background
+// shells, monitors, subagents and teammates, the processes its shells
+// started, its Helpers, what it scheduled and the artifacts watched for it -
+// and the list keeps the rest: the tool call in flight, tasks only Claude
+// Code's Stop hook reports and hook errors; what ended in the last half hour
+// waits under its own folded "Recently completed" row. Its header still
+// counts everything running, and its Map button shows the session there.
 // An item opens in place of the chat (the tool call jumps to it in the chat
-// instead); a click anywhere else on the tile, Chat, or Escape returns.
-// Teammates waiting for a message fold under their own "Idle Agents" row,
-// between what runs and what ended; one that takes up work again is back
-// among the running rows on the next poll.
-let tasksOpen = false, doneOpen = false, idleOpen = false, watchesOpen = false, scheduledOpen = false, taskView = null, taskLast = null, tvShown = "";
+// instead), as one picked on the Map does; a click anywhere else on the
+// tile, Chat, or Escape returns.
+let tasksOpen = false, doneOpen = false, taskView = null, taskLast = null, tvShown = "";
 try {
   tasksOpen = localStorage.getItem("imperatorium.tasksOpen") === "1";
   doneOpen = localStorage.getItem("imperatorium.doneOpen") === "1";
-  idleOpen = localStorage.getItem("imperatorium.idleOpen") === "1";
-  watchesOpen = localStorage.getItem("imperatorium.watchesOpen") === "1";
-  scheduledOpen = localStorage.getItem("imperatorium.scheduledOpen") === "1";
 } catch (e) {}
 const TASK_MARK = {tool: "tool", shell: "$", monitor: "mon", agent: "agent", wakeup: "wake",
                    process: "proc", mcp: "mcp", hooks: "hook", watch: "watch", other: "task", helper: "help"};
 const TASK_KINDS_SAID = [["tool", "tool call"], ["shell", "shell"], ["monitor", "monitor"],
                          ["agent", "subagent"], ["helper", "Helper"], ["wakeup", "wakeup"], ["process", "process"]];
-const LIVE_KINDS = new Set(["shell", "monitor", "agent", "wakeup", "helper"]);
+const LIVE_KINDS = new Set(["shell", "monitor", "agent", "wakeup"]);
+// The running kinds the Map draws rather than the list (2026-12-18).
+const ON_MAP_KINDS = new Set(["shell", "monitor", "agent", "process"]);
 
 // Pure: {running, idle, done, extra, watches, scheduled, mcp} for row `s`, given what
 // /api/awaited said. `idle` is teammates waiting for a message; `extra` is
@@ -80,6 +80,8 @@ function taskList(s, tasks){
   if (s.doing && (RUNNING[s.status] || s.state === "working"))
     out.running.push({id: "tool", kind: "tool", label: s.doing, started: s.doing_since});
   for (const t of tasks || []){
+    // A Helper is a card of its own on the Map (2026-12-18).
+    if (t.kind === "helper") continue;
     if (t.done) out.done.push(t);
     else if (t.idle) out.idle.push(t);
     else if (t.kind === "mcp") out.mcp = t;
@@ -164,31 +166,12 @@ function foldDone(open){
   try { localStorage.setItem("imperatorium.doneOpen", open ? "1" : "0"); } catch (e) {}
   drawTileTasks();
 }
-function foldIdle(open){
-  idleOpen = open;
-  try { localStorage.setItem("imperatorium.idleOpen", open ? "1" : "0"); } catch (e) {}
-  drawTileTasks();
-}
-function foldScheduled(open){
-  scheduledOpen = open;
-  try { localStorage.setItem("imperatorium.scheduledOpen", open ? "1" : "0"); } catch (e) {}
-  drawTileTasks();
-}
-function foldWatches(open){
-  watchesOpen = open;
-  try { localStorage.setItem("imperatorium.watchesOpen", open ? "1" : "0"); } catch (e) {}
-  drawTileTasks();
-}
 function taskRow(t, now, sub, running){
   if (t.kind === "wakeup" && !t.done)
     return `<div class="tki sched${taskView && taskView.id === t.id ? " on" : ""}" data-task="${esc(t.id)}" title="${
       esc([t.prompt || t.label || ""].concat(schedLines(t, now)).filter(Boolean).join("\n") + "\n\nClick for the whole prompt and where it was set.")
     }"><span class=k>${SCHED_MARK[t.source] || TASK_MARK.wakeup}</span><span class=l>${t.recurring ? "&#8635; " : ""}${
       esc(t.label || t.prompt || t.id)}</span><span class=a>${esc(schedWhen(t, now))}</span></div>`;
-  if (t.kind === "watch")
-    return `<div class="tki" data-watch="${esc(t.url || "")}" title="${
-      esc("Claude Code watches this artifact for comments and republishes, and tells the session; nothing waits on it. Click to open it.")
-    }"><span class=k>${TASK_MARK.watch}</span><span class=l>${esc(t.label)}</span><span class=a></span></div>`;
   if (t.kind === "other")
     return `<div class="tki run nolink" title="${
       esc("Claude Code reports this task at the end of a turn; it has no output here to show")
@@ -209,13 +192,10 @@ function taskRow(t, now, sub, running){
 }
 // Pure: the rows under the tile's Tasks header for taskList's `l`. Nothing
 // running says so in the header ("Tasks · none running"), not again in a row
-// beneath it, so with nothing else to list this is "".
+// beneath it, so with nothing else to list this is "". What the Map draws
+// (ON_MAP_KINDS, idle teammates) has no row here.
 function taskItems(l, now){
-  let items = l.running.map(t => taskRow(t, now, false, true)).join("");
-  if (l.idle.length)
-    items += `<div class="tki grp" data-idle-toggle title="teammates waiting for a message">` +
-      `<span class=ar>${idleOpen ? "&#9662;" : "&#9656;"}</span><span class=l>Idle Agents (${l.idle.length})</span></div>` +
-      (idleOpen ? l.idle.map(t => taskRow(t, now, true)).join("") : "");
+  let items = l.running.filter(t => !ON_MAP_KINDS.has(t.kind)).map(t => taskRow(t, now, false, true)).join("");
   if (l.done.length)
     items += `<div class="tki grp" data-done-toggle title="tasks that ended in the last half hour">` +
       `<span class=ar>${doneOpen ? "&#9662;" : "&#9656;"}</span><span class=l>Recently completed (${l.done.length})</span></div>` +
@@ -353,44 +333,20 @@ function drawTileTasks(){
   const html = `<div class=tkhr><button type=button class=tkh data-tasks-toggle aria-expanded="${tasksOpen}">` +
     `<span class=ar>&#9656;</span>Tasks · ${esc(taskSummary(l.running))}</button>${
       hookErrorsNow(hooks).length ? `<button type=button class="st bad hkchip" data-hookerr title="what went wrong, and what to do">hook errors</button>` : ""
-    }</div><div class=tkl>${items}</div>`;
+    }${onMap(l) ? `<button type=button class="st tkmap" data-tasks-map title="${esc(onMapTip(l))}">Map</button>` : ""}</div><div class=tkl>${items}</div>`;
   box.classList.toggle("open", tasksOpen);
   if (box.dataset.sig !== html){ box.innerHTML = html; box.dataset.sig = html; }
-  const wbox = document.querySelector("#sessions .s.on .wt");
-  if (wbox){
-    const w = watchesHtml(l.watches, now);
-    wbox.classList.toggle("open", watchesOpen);
-    if (wbox.dataset.sig !== w){ wbox.innerHTML = w; wbox.dataset.sig = w; }
-  }
-  const sbox = document.querySelector("#sessions .s.on .sc");
-  if (sbox){
-    const h = scheduledHtml(l.scheduled, now);
-    sbox.classList.toggle("open", scheduledOpen);
-    if (sbox.dataset.sig !== h){ sbox.innerHTML = h; sbox.dataset.sig = h; }
-  }
 }
-// Pure: the open tile's Scheduled line, below Watches and folded like it:
-// what the session set to run later, soonest first (2026-12-14, user
-// request: an agent acting hours after the last prompt should not be a
-// mystery). "" when there is nothing scheduled.
-function scheduledHtml(list, now){
-  if (!list.length) return "";
-  const next = schedWhen(list[0], now);
-  return `<button type=button class=tkh data-sched-toggle aria-expanded="${scheduledOpen}" title="${
-    esc("what this session set to run later, by itself: wakeups and cron jobs (they end with the session), and jobs it left to the machine's scheduler (they outlive it)")
-  }"><span class=ar>&#9656;</span>Scheduled · ${list.length}${next ? `<span class=nx>next ${esc(next)}</span>` : ""}</button><div class=tkl>${
-    list.map(t => taskRow(t, now)).join("")}</div>`;
-}
-// Pure: the open tile's Watches line, folded like Tasks: the artifacts Claude
-// Code watches for this session (comments and republishes reach it). "" when
-// there are none, so the line is only there while a watch runs (2026-11-28,
-// user request: watches had no place of their own on the tile).
-function watchesHtml(watches, now){
-  if (!watches.length) return "";
-  return `<button type=button class=tkh data-watches-toggle aria-expanded="${watchesOpen}" title="${
-    esc("artifacts Claude Code watches for comments and republishes; nothing waits on them")
-  }"><span class=ar>&#9656;</span>Watches · ${watches.length}</button><div class=tkl>${
-    watches.map(t => taskRow(t, now)).join("")}</div>`;
+// Pure: whether the Map draws something of taskList's `l`: what runs there
+// rather than in the list, teammates, what it scheduled, its watches.
+const onMap = l => l.running.some(t => ON_MAP_KINDS.has(t.kind)) || l.idle.length > 0 || l.scheduled.length > 0 || l.watches.length > 0;
+// Pure: the Map button's tooltip: what it will find there.
+function onMapTip(l){
+  const said = [taskSummary(l.running.filter(t => ON_MAP_KINDS.has(t.kind)))].filter(x => x !== "none running");
+  if (l.idle.length) said.push(l.idle.length + (l.idle.length === 1 ? " idle teammate" : " idle teammates"));
+  if (l.scheduled.length) said.push(l.scheduled.length + " scheduled");
+  if (l.watches.length) said.push(l.watches.length + (l.watches.length === 1 ? " artifact watch" : " artifact watches"));
+  return "show this session on the Map: " + said.join(" · ");
 }
 const taskShown = () => !!taskView && taskView.k === selected && view === "session" && tab === "log";
 function openTask(id){

@@ -72,7 +72,7 @@ impl Shared {
     }
 
     /// A model named in words, for one end of a Relay.
-    fn relay_model(&self, asked: &str, provider: Option<&str>) -> Result<Candidate, String> {
+    pub(super) fn relay_model(&self, asked: &str, provider: Option<&str>) -> Result<Candidate, String> {
         let all = self.helper_candidates();
         match self.model_named(asked, provider, &all) {
             Resolved::One(c) => Ok(c),
@@ -387,7 +387,7 @@ impl Shared {
     }
 
     /// The project's check, in the worktree: Some(text) when it fails.
-    fn relay_check(cmd: &str, cwd: &str) -> (bool, String) {
+    pub(super) fn relay_check(cmd: &str, cwd: &str) -> (bool, String) {
         let mut c = if cfg!(windows) {
             let mut c = std::process::Command::new("cmd");
             c.args(["/C", cmd]);

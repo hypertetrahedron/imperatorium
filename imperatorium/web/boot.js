@@ -124,6 +124,7 @@ setInterval(showUpdate, 10 * 60 * 1000);
 $("#new").onclick = () => openNew(true);
 $("#find").addEventListener("input", () => { psel = 0; drawProjects(); });
 $("#nbg").addEventListener("change", () => { drawProjects(); if ($("#nbg").checked) $("#ntask").focus(); });
+$("#ncon").addEventListener("change", () => { drawProjects(); if ($("#ncon").value) $("#ntask").focus(); });
 $("#newbox").addEventListener("keydown", e => {
   if (e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); openNew(false); return; }
   if (e.target.id === "nmode" || e.target.tagName === "BUTTON") return;
@@ -599,19 +600,14 @@ $("#sessions").addEventListener("click", e => {
   if ((el = t.closest(".badge.pr"))){ openWeb(el.dataset.url); return; }
   if (t.closest("#archfold")){ showArchived = !showArchived; drawSessions(); return; }
   if ((el = t.closest("[data-fam]"))) return famClicked(el.dataset.fam);
+  // A fork's or Helper's mark: where it hangs, on the Map (2026-12-18).
+  if ((el = t.closest("[data-mapof]"))) return showOnMap(el.dataset.mapof);
   const s = t.closest(".s");
   if (!s) return;
   if (t.closest("[data-hookerr]")) return openHookHelp();
   if (t.closest("[data-tasks-toggle]")) return foldTasks(!tasksOpen);
   if (t.closest("[data-done-toggle]")) return foldDone(!doneOpen);
-  if (t.closest("[data-idle-toggle]")) return foldIdle(!idleOpen);
-  if (t.closest("[data-watches-toggle]")) return foldWatches(!watchesOpen);
-  if (t.closest("[data-sched-toggle]")) return foldScheduled(!scheduledOpen);
-  const watch = t.closest("[data-watch]");
-  if (watch && s.dataset.k === selected){
-    if (/^https:\/\//.test(watch.dataset.watch)) window.open(watch.dataset.watch, "_blank", "noopener");
-    return;
-  }
+  if (t.closest("[data-tasks-map]")){ const c = current(); if (c) showOnMap(mapIdOf(c)); return; }
   const item = t.closest("[data-task]");
   if (item && s.dataset.k === selected) return item.dataset.task === "hooks" ? openHookHelp() : openTask(item.dataset.task);
   closeTask();
