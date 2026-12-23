@@ -29,7 +29,7 @@ export const CSS = web("app.css");
 export const SHARED = web("shared.js");
 // The window's script is cut into pieces along its section banners; the page loads
 // them in this order and they share one global scope, so this is their concatenation.
-export const WINDOW_FILES = ["tiles", "clock", "chat", "status", "timeline", "tasks", "attention", "stream", "panels", "decide", "tabs", "compose", "history", "slash", "send", "fleet", "boot"].map((n) => `${n}.js`);
+export const WINDOW_FILES = ["tiles", "clock", "chat", "status", "timeline", "tasks", "attention", "stream", "panels", "decide", "tabs", "compose", "history", "slash", "send", "fleet", "conview", "boot"].map((n) => `${n}.js`);
 export const SCRIPT = SHARED + WINDOW_FILES.map(web).join("");
 export const TASKMAP = web("taskmap.js");
 export const TASKMAP_CSS = web("taskmap.css");

@@ -35,6 +35,19 @@ are optional.
     and names it.
   - A session may start a flow constellation (the `constellation` tool),
     never a led one, and a flow's check command only if config.json lists it.
+  - A flow opens and is prompted as a session is: started with no task it
+    waits in a Constellation Row under Fleet; picked, it takes the chat's
+    place, showing each run's task and each agent's answer, and the prompt
+    box gives it its task. A prompt after a run ends is the next run, its
+    agents keeping their conversations (`imperatorium constellation task ID
+    TASK`, `POST /api/constellation/task`). Close takes a row off.
+  - Each member's session is named for its work (*council · first: why does
+    the cache miss?*), and a finished one's conversation opens read-only,
+    with Resume, from the view and from its Map card.
+  - On the Map every agent of a constellation is a card of its own, a
+    flow's under its card; one not started yet says so.
+- On the Map each of a session's subagents and teammates is a card of its
+  own, named for what it was given (they shared one card).
 - The Task Map: how the sessions, Helpers, Relays and forks on each task are
   arranged. The Map button beside the Chat Matrix's shows it in the chat's
   place, and Pop out moves it to a window of its own.

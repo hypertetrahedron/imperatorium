@@ -403,8 +403,9 @@ function catchStarted(k){
   if (!k || k === selected) return;
   const box = $("#prompt");
   // The Map (2026-12-11) and the Chat Matrix are where you watch new agents
-  // arrive: they stay.
-  if (view === "map" || view === "matrix"){
+  // arrive: they stay. So does a constellation's view (2026-12-22): its own
+  // agents' sessions start as it runs, and switched to them you lost it.
+  if (view === "map" || view === "matrix" || view === "constellation"){
     const s = sessions.find(x => key(x) === k);
     $("#say").textContent = "new session " + (s ? nameOf(s) : k) + " started";
     return;
@@ -441,7 +442,7 @@ function select(id){
 
 // -- queue -----------------------------------------------------------------
 async function queue(){
-  if (view === "fleet") return;
+  if (view === "fleet" || view === "constellation") return;
   const s = current();
   const text = $("#prompt").value.trim();
   if (!s || !text) return;

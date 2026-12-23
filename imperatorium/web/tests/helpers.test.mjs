@@ -144,7 +144,7 @@ describe("Constellations from the window", () => {
   });
   it("says who started, and where a led one's lead opens", () => {
     assert.equal(run(`constellationStarted({id: "c-1", name: "br", mode: "flow", members: [{name: "coder"}, {name: "reviewer"}]})`),
-      "constellation c-1 (br) started: coder, reviewer - its outcome comes back into this session");
+      "constellation c-1 (br) started: coder, reviewer - its outcome comes back into this session, and its row under Fleet shows each agent's answer");
     assert.match(run(`constellationStarted({id: "c-2", name: "btr", mode: "led", members: []})`), /lead opens in a new terminal tab/);
   });
   it("New session lists a project's constellations, one that does not read disabled", () => {
@@ -163,7 +163,8 @@ describe("Constellations from the window", () => {
     assert.match(run(`constellationNote({mode: "flow", members: ["coder"], built_in: true})`), /built in; imperatorium constellation new copies it/);
     assert.match(run(`constellationOptions([{name: "council", path: "council", mode: "flow", built_in: true}])`),
       /<option value="council" title="flow">council \(built in\)<\/option>/);
-    assert.match(run(`constellationTaskHint({mode: "flow"})`), /a flow needs one/);
+    // A flow may open with none and wait (2026-12-22).
+    assert.match(run(`constellationTaskHint({mode: "flow"})`), /opens and waits for your first message/);
     assert.match(run(`constellationTaskHint({mode: "led"})`), /lead starts and waits/);
     assert.match(run(`constellationTaskHint(undefined)`), /starts idle/);
   });

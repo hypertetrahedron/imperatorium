@@ -886,6 +886,58 @@ pub fn helper_name(member: &str, id: &str) -> String {
     format!("{member}.{id}")
 }
 
+/// A member's title, as its session's row and card name it (2026-12-22,
+/// user request: "council: first" said nothing of the work): the
+/// constellation, the member, and the start of the task, on one line.
+pub fn member_title(constellation: &str, member: &str, task: &str) -> String {
+    let line = task.split_whitespace().collect::<Vec<_>>().join(" ");
+    let head = format!("{constellation} \u{b7} {member}");
+    if line.is_empty() {
+        return head;
+    }
+    let cut: String = line.chars().take(60).collect();
+    let more = if line.chars().count() > 60 { "\u{2026}" } else { "" };
+    format!("{head}: {}{more}", cut.trim_end())
+}
+
+/// What a step's record keeps of a member's answer: enough to read in the
+/// constellation's view, not a whole file's worth.
+pub const STEP_ANSWER_CHARS: usize = 20_000;
+
+/// A finished run, as `runs` keeps it when the next one starts.
+pub fn run_summary(rec: &Map<String, Value>) -> Value {
+    let mut out = Map::new();
+    for k in ["task", "state", "error", "steps", "run_started_at", "ended_at", "last_output", "last_review", "round", "cost"] {
+        if let Some(v) = rec.get(k).filter(|v| !v.is_null()) {
+            out.insert(k.into(), v.clone());
+        }
+    }
+    if !out.contains_key("run_started_at") {
+        if let Some(v) = rec.get("started_at").filter(|v| !v.is_null()) {
+            out.insert("run_started_at".into(), v.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+/// Why a flow cannot take a task now (None: it can): one running, a led
+/// one (its lead is talked to instead), one past its budget.
+pub fn task_refusal(rec: &Map<String, Value>, spent: f64) -> Option<String> {
+    let state = rec.get("state").and_then(Value::as_str).unwrap_or("");
+    if rec.get("mode").and_then(Value::as_str) != Some("flow") {
+        return Some("a led constellation takes its work through its lead session: write to the lead".into());
+    }
+    if state != "waiting" && !is_final(state) {
+        return Some("it is running: wait for it to finish, or stop it".into());
+    }
+    if let Some(b) = rec.get("budget_usd").and_then(Value::as_f64) {
+        if spent >= b {
+            return Some(format!("it has spent {} of its {} budget", crate::helpers::money(spent), crate::helpers::money(b)));
+        }
+    }
+    None
+}
+
 // -- templates ----------------------------------------------------------------------
 
 /// The built-in templates `constellation new` writes: (file stem, text).
@@ -912,6 +964,27 @@ mod tests {
         let d = std::env::temp_dir().join(format!("imp-constellation-{name}-{}", crate::paths::random_hex(4)));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_member_is_titled_for_its_task() {
+        assert_eq!(member_title("council", "first", ""), "council \u{b7} first");
+        assert_eq!(member_title("council", "first", "  why does\nthe cache  miss? "), "council \u{b7} first: why does the cache miss?");
+        let long = "word ".repeat(30);
+        let t = member_title("c", "m", &long);
+        assert!(t.ends_with('\u{2026}') && t.chars().count() < 80, "{t}");
+    }
+
+    #[test]
+    fn a_flow_takes_a_task_when_waiting_or_over() {
+        let r = |v: Value| v.as_object().cloned().unwrap();
+        assert_eq!(task_refusal(&r(json!({"mode": "flow", "state": "waiting"})), 0.0), None);
+        assert_eq!(task_refusal(&r(json!({"mode": "flow", "state": "done"})), 0.0), None);
+        assert!(task_refusal(&r(json!({"mode": "flow", "state": "running"})), 0.0).unwrap().contains("running"));
+        assert!(task_refusal(&r(json!({"mode": "led", "state": "running"})), 0.0).unwrap().contains("lead"));
+        assert!(task_refusal(&r(json!({"mode": "flow", "state": "done", "budget_usd": 1.0})), 1.5).unwrap().contains("budget"));
+        let s = run_summary(&r(json!({"task": "t", "state": "done", "steps": [1], "started_at": 5.0, "members": {}})));
+        assert_eq!(s, json!({"task": "t", "state": "done", "steps": [1], "run_started_at": 5.0}));
     }
 
     #[test]

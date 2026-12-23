@@ -83,6 +83,8 @@ const ROUTES: &[Route] = &[
     r("/api/constellation", Gate::Any, true, None),
     r("/api/constellation/stop", Gate::Any, true, None),
     r("/api/constellation/check", Gate::Any, true, None),
+    r("/api/constellation/task", Gate::Any, true, None),
+    r("/api/constellation/dismiss", Gate::Window, true, Some("only the Imperatorium window closes a constellation's row")),
     r("/api/constellation/new", Gate::Person, true, Some("cannot write constellation templates: the person does, in the window or at a terminal")),
     r("/api/x/send", Gate::Any, true, None),
     r("/api/x/start", Gate::Any, true, None),
@@ -500,11 +502,14 @@ impl Shared {
             // which only the person starts (as /api/new). A check a file
             // names runs unprompted, so one a session starts must be the
             // project's own or one config.json lists.
-            "/api/constellation" | "/api/constellation/stop" | "/api/constellation/check" | "/api/constellation/new" => {
+            // A flow's next task (or its first, when it opened waiting) comes
+            // from the window, a terminal, or the session that started it.
+            "/api/constellation" | "/api/constellation/stop" | "/api/constellation/check" | "/api/constellation/new"
+            | "/api/constellation/task" | "/api/constellation/dismiss" => {
                 let store = &self.store;
                 let p = &self.claimed_parent(p, from_window);
                 let by_agent = !from_window && self.asked_by_an_agent(p) != Ok(false);
-                if path == "/api/constellation/stop" && by_agent {
+                if (path == "/api/constellation/stop" || path == "/api/constellation/task") && by_agent {
                     let id = p.get("id").and_then(Value::as_str).unwrap_or("");
                     let me = p.get("parent").and_then(Value::as_str);
                     let rec = self.constellation_get(id);
@@ -517,6 +522,8 @@ impl Shared {
                     "/api/constellation" => self.constellation_start(store, p, by_agent),
                     "/api/constellation/stop" => self.constellation_stop(p),
                     "/api/constellation/new" => self.constellation_new(p),
+                    "/api/constellation/task" => self.constellation_task(p),
+                    "/api/constellation/dismiss" => self.constellation_dismiss(p),
                     _ => self.constellation_check(p),
                 }))
             }            // Requests between sessions (requests.rs): the caller is read off

@@ -318,21 +318,30 @@ pub fn constellation_state(state: &str) -> &'static str {
         "unresolved" => "unresolved",
         "failed" | "over_budget" => "failed",
         "stopped" | "ended" => "stopped",
+        "waiting" => "idle",
         _ => "working",
     }
 }
 
 /// Constellations on the map (2026-12-20): a led one's lead session and
 /// members (Helpers, the lead's children) carry its name; a flow is a card
-/// of its own, like a Relay, its members its steps rather than cards.
+/// of its own, like a Relay. Since 2026-12-22 (user request: easier to see
+/// what goes on in one) every agent of a constellation is a card of its
+/// own: a flow's hang from its card, a led one's from its lead, and an
+/// agent with no Helper on the map yet (not started, or its run over an
+/// hour ago) stands as a card that says so.
 pub fn add_constellations(map: &mut Value, constellations: &[Map<String, Value>], helpers: &[Map<String, Value>], now: f64) {
     let by_id: HashMap<&str, &Map<String, Value>> = constellations.iter().filter_map(|c| Some((s(c, "id")?, c))).collect();
     let member_of: HashMap<&str, (&str, &str)> = helpers.iter()
         .filter_map(|h| Some((s(h, "id")?, (s(h, "constellation")?, s(h, "member")?)))).collect();
-    let flow = |cid: &str| by_id.get(cid).is_some_and(|c| s(c, "mode") == Some("flow"));
+    // A constellation drawn on the map: running, or over within the hour,
+    // and not closed in the window.
+    let shown = |c: &Map<String, Value>| recent(c, crate::constellation::is_final(s(c, "state").unwrap_or("running")), now)
+        && !truthy(c.get("dismissed"));
+    let flow = |cid: &str| by_id.get(cid).is_some_and(|c| s(c, "mode") == Some("flow") && shown(c));
     let Some(nodes) = map.get_mut("nodes").and_then(Value::as_array_mut) else { return };
-    // A flow's members are its steps.
-    nodes.retain(|n| !(n["kind"] == "helper" && n["id"].as_str().and_then(|id| member_of.get(id)).is_some_and(|(c, _)| flow(c))));
+    // Which member of which constellation has a card already.
+    let mut carded: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     for n in nodes.iter_mut() {
         let id = n["id"].as_str().unwrap_or("").to_string();
         if n["kind"] == "helper" {
@@ -341,6 +350,11 @@ pub fn add_constellations(map: &mut Value, constellations: &[Map<String, Value>]
                 n["member"] = json!(member);
                 n["constellation"] = json!(cid);
                 n["constellation_name"] = json!(by_id.get(cid).and_then(|c| s(c, "name")));
+                // A flow's member hangs from the flow's card.
+                if flow(cid) {
+                    n["parent"] = json!(cid);
+                }
+                carded.insert((cid.to_string(), member.to_string()));
             }
         } else if n["kind"] == "session" {
             let sid = n["session"].as_str().unwrap_or("");
@@ -351,11 +365,35 @@ pub fn add_constellations(map: &mut Value, constellations: &[Map<String, Value>]
             }
         }
     }
-    for c in constellations.iter().filter(|c| s(c, "mode") == Some("flow")) {
-        let state = s(c, "state").unwrap_or("running");
-        if !recent(c, crate::constellation::is_final(state), now) {
+    // The agents with no card yet, each beside its fellows.
+    let leads: HashMap<String, String> = nodes.iter()
+        .filter(|n| n["kind"] == "session" && n["constellation"].is_string())
+        .filter_map(|n| Some((n["constellation"].as_str()?.to_string(), n["id"].as_str()?.to_string()))).collect();
+    let session_of: HashMap<&str, &str> = helpers.iter().filter_map(|h| Some((s(h, "id")?, s(h, "session_id")?))).collect();
+    for c in constellations {
+        if !shown(c) {
             continue;
         }
+        let cid = s(c, "id").unwrap_or("");
+        let led = s(c, "mode") == Some("led");
+        let parent = if led { leads.get(cid).cloned() } else { Some(cid.to_string()) };
+        let Some(parent) = parent else { continue };
+        for (name, m) in c.get("members").and_then(Value::as_object).into_iter().flatten() {
+            if carded.contains(&(cid.to_string(), name.clone())) || (led && s(c, "lead") == Some(name.as_str())) {
+                continue;
+            }
+            let helper = m.get("helper").and_then(Value::as_str);
+            nodes.push(json!({
+                "id": format!("{cid}:{name}"), "kind": "helper", "pending": true, "name": name, "member": name,
+                "constellation": cid, "constellation_name": s(c, "name"), "state": "waiting", "raw_state": "waiting",
+                "model": m.get("label"), "access": m.get("access"), "parent": parent, "helper": helper,
+                "session": helper.and_then(|h| session_of.get(h)), "cwd": s(c, "cwd"), "worktree": s(c, "worktree"),
+                "started_at": num(c, "started_at"), "ran": helper.is_some(),
+            }));
+        }
+    }
+    for c in constellations.iter().filter(|c| s(c, "mode") == Some("flow") && shown(c)) {
+        let state = s(c, "state").unwrap_or("running");
         let cid = s(c, "id").unwrap_or("");
         let own: Vec<&Map<String, Value>> = helpers.iter().filter(|h| s(h, "constellation") == Some(cid)).collect();
         let working: Vec<&str> = own.iter().filter(|h| !crate::helpers::is_final(s(h, "state").unwrap_or("")))
@@ -373,6 +411,7 @@ pub fn add_constellations(map: &mut Value, constellations: &[Map<String, Value>]
             "id": cid, "kind": "constellation", "name": s(c, "name"), "task": s(c, "task").map(|t| cut(t, 200)),
             "state": constellation_state(state), "raw_state": state, "working": working, "members": members, "steps": steps,
             "round": c.get("round"), "parent": s(c, "parent_key").or(s(c, "parent")), "worktree": s(c, "worktree"),
+            "run": c.get("runs").and_then(Value::as_array).map(|r| r.len() + 1).unwrap_or(1),
             "branch": s(c, "branch"), "cost": money(cost), "started_at": num(c, "started_at"), "ended_at": num(c, "ended_at"),
             "error": s(c, "error").map(|e| cut(e, 300)),
         }));
@@ -498,7 +537,8 @@ mod tests {
         let cs = vec![
             m(json!({"id": "c-aaaaaa", "name": "btr", "mode": "led", "state": "running", "lead": "lead", "lead_session": "lead-sid", "started_at": 1.0})),
             m(json!({"id": "c-bbbbbb", "name": "br", "mode": "flow", "state": "running", "parent": "s1", "started_at": 1.0,
-                     "members": {"coder": {"label": "Opus", "access": "write"}, "reviewer": {"label": "Haiku", "access": "read"}},
+                     "members": {"coder": {"label": "Opus", "access": "write"}, "reviewer": {"label": "Haiku", "access": "read"},
+                                 "docs": {"label": "Sonnet", "access": "read"}},
                      "steps": [{"kind": "step", "member": "coder"}]})),
         ];
         add_constellations(&mut map, &cs, &helpers, 10.0);
@@ -507,7 +547,11 @@ mod tests {
         let coder = by("h-000001").unwrap();
         assert_eq!((coder["name"].as_str(), coder["constellation_name"].as_str()), (Some("coder"), Some("btr")));
         assert_eq!(by("lead-sid").unwrap()["member"], "lead");
-        assert!(by("h-000002").is_none() && by("h-000003").is_none(), "a flow's members are its steps");
+        // Every agent a card of its own (2026-12-22): a flow's hang from its card.
+        assert_eq!((by("h-000002").unwrap()["parent"].as_str(), by("h-000003").unwrap()["name"].as_str()), (Some("c-bbbbbb"), Some("coder")));
+        let docs = by("c-bbbbbb:docs").expect("one not started yet stands as a card");
+        assert_eq!((docs["pending"].as_bool(), docs["parent"].as_str(), docs["model"].as_str()), (Some(true), Some("c-bbbbbb"), Some("Sonnet")));
+        assert!(by("c-bbbbbb:coder").is_none(), "one with a card has no second");
         let flow = by("c-bbbbbb").unwrap();
         assert_eq!((flow["kind"].as_str(), flow["state"].as_str(), flow["parent"].as_str()), (Some("constellation"), Some("working"), Some("s1")));
         assert_eq!(flow["working"], json!(["coder"]));

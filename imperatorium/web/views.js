@@ -32,6 +32,12 @@ function popUp(which){
 // window).
 function popHeard(which, m){
   const p = pops[which];
+  if (m && (m.read || m.constellation)){
+    p.channel.postMessage({selected: m.read || m.constellation});
+    if (m.read) openConversation(m.read, m.name); else openConView(m.constellation);
+    window.focus();
+    return;
+  }
   if (m && m.select){
     p.channel.postMessage({selected: m.select});
     if (m.task && sessions.some(x => key(x) === m.select)) showTaskOf(m.select, m.task);
@@ -131,6 +137,8 @@ whileVisible(1000, drawSysButtons);
 mapHost.shown = () => view === "map";
 mapHost.openSession = k => select(k);
 mapHost.openTask = (k, id) => showTaskOf(k, id);
+mapHost.openConversation = (sid, name) => openConversation(sid, name);
+mapHost.openConstellation = id => openConView(id);
 // Session `k`'s task `id` in place of its chat (2026-12-18: the Map's shells,
 // subagents and MCP list open where the tile's task list opened them).
 function showTaskOf(k, id){

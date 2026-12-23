@@ -59,6 +59,11 @@ the Chat Matrix; everything else is filled in by the script).
 - **Host Line** `#hostline`: each remote machine that is not answering, when
   it last answered and its next try, with Retry Now (`[data-retry]`); hidden
   while every machine answers
+- **Constellation Rows** `#conrows` (2026-12-22), under Fleet: a
+  **Constellation Row** (`.conrow`, `[data-conrow]`) per flow constellation
+  waiting for its task (amber edge, `.attn`), running, or over within six
+  hours - its name, where it stands, its task; picked, the Constellation
+  View shows
 - **Session List** `#sessions`
   - Group Header `.g`
   - Archive Fold `#archfold`
@@ -287,6 +292,25 @@ relay, send, cancel)
 - **Pop Out Button** `#popbtn`, in `#sysctl` at the head's right: moves
   the view to a window of its own (`/matrix`, `/map`)
 
+## Constellation View, where the chat goes (2026-12-22)
+
+- **Constellation View** `#conview` (`#app.conv`), in place of the Session
+  Pane while a Constellation Row is picked; the prompt box gives the
+  constellation its task (its first, or the next run's), and Queue, the
+  Send menu and Stop step aside
+  - **Agent Bar** `#conbar`: its agents (`.cagent`, `.on` while working; a
+    finished one a button that reads its conversation), then Stop (running)
+    or Close (not running), and Show on Map
+  - **Constellation Log** `#conlog`: each run's task as your turn (*you ·
+    run N*), then each agent's answer, a **Step Block** (`details.constep`,
+    the last of a run open) with *Open conversation* (`[data-conread]`),
+    then the run's **End Line** (`.conline.conend`)
+- **Read-Only Conversation**: the same view (`#conview.reading`) showing a
+  session that has no row any more - a finished member's or Helper's, from
+  the Agent Bar, a Step Block or a Map card - with **Resume**
+  (`data-conact=resume`) and, from a constellation, **Back to the
+  constellation**
+
 ## Chat Matrix window
 
 The same grid fills `#mx` in the Matrix View and in its own window
@@ -296,7 +320,7 @@ window is the way back (2026-12-15). The Map's own window (`/map`,
 
 The Map is laid out by depth (2026-12-13): a **Map Row** (`.mband`) per session you started, the **No-Starter Row** (`.mband.orphan`, labelled *No starter on the map*) on top; **Host Pills** (`.mcard.mnet`, `data-mapnode="net:..."`) at the end of each row; **Map Lines** (`#mapcanvas path`: `.start`, `.start.cmd`, `.req.open`, `.req.done`; `.far` when not joined to the card picked), each leaving its card at a **Line Dot** (`.mnetport`) and bridging where it crosses another. The Map Bar's *Network* and *Claude Code traffic* toggles (`data-mapopt=network`, `claude`) show the hosts and Claude Code's own traffic.
 
-A **Constellation Card** (2026-12-20, kind word CONSTELLATION, `.mk.k-constellation`) is a flow constellation, like a Relay's card: its name and task, its agents, and a **Members Strip** (`.ml.strip`) with those working now marked (`.cur`); its details list the agents and steps, with **Stop constellation** (`data-mapact=constellation_stop`). A led constellation has no card of its own: its lead session's card says LEAD and its members' cards MEMBER, named for the member, with *in NAME* on their second line and a Constellation row in their details.
+A **Constellation Card** (2026-12-20, kind word CONSTELLATION, `.mk.k-constellation`) is a flow constellation, like a Relay's card: its name and task, its agents, and a **Members Strip** (`.ml.strip`) with those working now marked (`.cur`); its details list the agents and steps, with **Open** (its Constellation View) and **Stop constellation** (`data-mapact=constellation_stop`). A led constellation has no card of its own: its lead session's card says LEAD. Every agent of a constellation is a **Member Card** (kind word MEMBER; 2026-12-22 for a flow's too), named for the member, with *in NAME* on its second line and a Constellation row in its details: a flow's hang from its card, a led one's from its lead, and one with no Helper on the map yet says *not started yet* (or *between turns*). A finished one's details have *Open conversation*, read-only. Each of a session's subagents and teammates is a card of its own (kind word SUBAGENT or TEAMMATE, 2026-12-22), named for what it was given; past the ones listed, one card counts the rest.
 
 Only what is active shows (2026-12-19): **Resource Lines** (`#mapcanvas path.res`, `.res.live` while open) join a card to each pill it is actively using; the **Inactive Fold** (`.mcard.more.idle`, `[data-mapidle]`, *+N inactive*, opened *Fold N inactive*) under a card holds what it started that is not active; the row's **More Pill** (`.mcard.mnet.more`, `[data-maphosts]`, *+N more*) holds its inactive pills and the hosts past eight; the **Inactive Count** in the Map Bar's foot (`#mapfoot [data-mapopt=inactive]`) the rows not active; **Show inactive** (`data-mapopt=inactive`) shows them all, faded (`.mcard.idle`); a card on the map doing nothing itself is `.mcard.quiet`.
 

@@ -95,7 +95,7 @@ describe("FleetView", () => {
     assertNotIn("id=fleetbox", html);
     assertNotIn('fleet: "#fleetbox"', SCRIPT);
     assertIn('$("#fleetrow").onclick = openFleetView;', SCRIPT);
-    assertIn("#fleetrow.on{", CSS);
+    assertIn("#fleetrow.on,.conrow.on{", CSS);
   });
 
   it("shows where the chat goes: watches folded at the top, then what waits, then Ask", () => {
@@ -113,7 +113,8 @@ describe("FleetView", () => {
     assertIn('if (view === "fleet"){ if (mode !== "background") askFleet(); return; }', SCRIPT);
     assertIn('const q = $("#prompt").value.trim();\n  if (!q || fleetAsking) return;', SCRIPT);
     assertIn('post("/api/ask", {question: q}, undefined, 200000)', SCRIPT);
-    assertIn('const k = view === "fleet" ? "fleet" : selected;', SCRIPT, "Fleet keeps its own draft");
+    assertIn('const k = view === "fleet" ? "fleet" : view === "constellation" ? (conReading ? null : "con:" + conPick) : selected;', SCRIPT,
+      "Fleet keeps its own draft, and each constellation its own");
     assertIn("#app.fleet #queue,", CSS, "Queue and Background do not apply");
   });
 

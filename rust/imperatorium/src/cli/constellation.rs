@@ -66,6 +66,10 @@ pub(super) fn cmd_constellation(a: &Args, base: &str) -> Res<i32> {
                 if get(o, "lead_session").is_some() {
                     t.push_str("\nits lead opens in a new terminal tab");
                 }
+                if get(o, "waiting").and_then(Value::as_bool) == Some(true) {
+                    t.push_str(&format!("\nwaiting for its task: imperatorium constellation task {} \"...\" (or type it in its row in the window)",
+                                        s_or_empty(o, "id")));
+                }
                 t
             }))
         }
@@ -128,12 +132,19 @@ pub(super) fn cmd_constellation(a: &Args, base: &str) -> Res<i32> {
             }
             Ok(0)
         }
+        "task" => {
+            let id = a.pos.get(1).ok_or_else(|| Fail("\u{1}constellation task needs an id and the task".into()))?;
+            let task = a.pos[2..].join(" ");
+            let out = api(base, "/api/constellation/task", Some(&json!({"id": id, "task": task})), 30)?;
+            Ok(result(&out, json_mode, |o| format!("{} ({}) runs it: run {}", s_or_empty(o, "id"), s_or_empty(o, "name"),
+                                                   get(o, "run").and_then(Value::as_u64).unwrap_or(1))))
+        }
         "stop" => {
             let id = a.pos.get(1).ok_or_else(|| Fail("\u{1}constellation stop needs an id".into()))?;
             let out = api(base, "/api/constellation/stop", Some(&json!({"id": id})), 15)?;
             Ok(result(&out, json_mode, |_| format!("stopping {id}")))
         }
-        other => Err(Fail(format!("\u{1}argument action: invalid choice: {} (choose from 'start', 'check', 'new', 'files', 'show', 'list', 'stop')",
+        other => Err(Fail(format!("\u{1}argument action: invalid choice: {} (choose from 'start', 'task', 'check', 'new', 'files', 'show', 'list', 'stop')",
                                   pystr_repr(other)))),
     }
 }

@@ -705,7 +705,7 @@ a route cannot be added without choosing one:
   token): Settings (`/api/settings`, providers, remote hosts, service,
   updates), Stop and Stop All, Send As Typed, `/api/spawn`, `/api/close`,
   `/api/worktree`, `/api/open_path`, `/api/kill_process`, `/api/ask`,
-  `/api/session/op`.
+  `/api/session/op`, `/api/constellation/dismiss`.
 - **person** - the window, or a process that is not inside a Claude Code
   session or Helper (the CLI at a terminal, the Stream Deck):
   `/api/decide`, `/api/new`, `/api/resume`, `/api/constellation/new`. Read off the connection's
@@ -1034,8 +1034,9 @@ row reached, a session's scheduled job, and the timeline. (Demo data.)*
   within minutes of the command (drawn fainter: probably). Finished
   sessions are faded and leave the map after an hour.
 - **What a session has going itself** (2026-12-18, from its tile's task
-  list): its subagents and teammates are one card beside it (named for the
-  subagent when there is one, else *N subagents*); its background shells
+  list): each of its subagents and teammates is a card of its own beside it
+  (since 2026-12-22), named for what it was given; double-click one to see
+  what it has said and done; its background shells
   and Monitors, the artifacts Claude Code watches for it and its MCP
   servers (one pill for them all; the status bar's MCP chip counts them)
   are pills at the start of its row's pills, before its hosts, never folded
@@ -1427,7 +1428,9 @@ A session whose mod predates this is asked to stop the task instead. See
 **In the window:**
 - A session's Helpers are cards on the [Map](#map-how-the-agents-on-a-task-are-arranged),
   beside the session that started them (since 2026-12-18 no longer rows of
-  its tile's task list). Double-click one to open its conversation.
+  its tile's task list). Double-click one to open its conversation; one
+  that has finished, whose session has left the list, opens read-only,
+  with Resume to carry it on (2026-12-22).
 - A Helper's own session is marked "↳ helper" in the session list; the mark
   shows it on the Map.
 - An answer delivered into the session after the wait shows in its chat as a
@@ -1584,6 +1587,25 @@ Stop ends it.
   does, and no model decides what happens next. Its outcome comes back into
   the session that started it, as a folded block.
 
+**A flow in the session list** (2026-12-22). A flow opens and is prompted
+as a session is:
+- Started with no task, it opens a **Constellation Row** under Fleet that
+  waits for one; picked, it takes the chat's place, and your prompt is its
+  task. A flow started with a task gets a row too, for six hours after it
+  ends; Close takes it off.
+- Its view shows each run's task as your turn, then each agent's answer
+  (the last one open), then how the run ended. *Open conversation* reads
+  an agent's whole conversation - its tool calls and replies - read-only,
+  with Resume.
+- A prompt after a run ends is the **next run**: the same agents, in the
+  same folder, keeping their conversations, so a follow-up reaches them
+  with what they did. Each run is kept in `runs`. One that is running takes
+  no task; one past its budget takes none.
+- Each member's session is named for the work: *council · first: why does
+  the cache miss?*.
+- A session may give a task only to a flow it started, and may not open
+  one without a task.
+
 ```yaml
 version: 1
 name: build-test-review
@@ -1674,13 +1696,15 @@ main checkout's, then `<config home>/constellations/`; or a path to a file.
 **Starting one.**
 
 - **From the command line**: `imperatorium constellation start NAME [TASK]
-  [--input K=V] [--cwd DIR]`; `check NAME` (does it read, are its models
-  found), `new [TEMPLATE] [--home]`, `files`, `list`, `show ID`, `stop ID`.
+  [--input K=V] [--cwd DIR]`; `task ID TASK` (a flow's first task, or its
+  next run); `check NAME` (does it read, are its models found), `new
+  [TEMPLATE] [--home]`, `files`, `list`, `show ID`, `stop ID`.
 - **From the window**: New session > Constellation (the picked project's,
-  with the task box for its task), or a message ending *with constellation
-  NAME* (or *with the NAME constellation*), which starts it at once - the
-  rest of the message is its task. Nothing asks first: you answer for your
-  own files (user decision, 2026-12-20).
+  with the task box for its task; empty, a flow opens and waits for it), or
+  a message ending *with constellation NAME* (or *with the NAME
+  constellation*), which starts it at once - the rest of the message is its
+  task. Nothing asks first: you answer for your own files (user decision,
+  2026-12-20).
 - **From a session**: the `constellation` tool of `imperatorium mcp` (list,
   check, start, show, stop).
 
@@ -1692,9 +1716,10 @@ already lists (`relay.checks`, a recipe's). The window and your own command
 line start either, with any check.
 
 **On the Map.** A flow is one card, like a Relay's, its agents on a strip
-with those working now marked, and Stop constellation in its details. A led
-constellation's lead card says LEAD and its members' cards MEMBER, each
-named for its member.
+with those working now marked, and Open and Stop constellation in its
+details. A led constellation's lead card says LEAD. Every agent is a card
+of its own (MEMBER, named for its member; 2026-12-22): a flow's hang from
+its card, a led one's from its lead, and one not started yet says so.
 
 **When it ends.** A flow ends `approved`, `done`, `unresolved`, `failed`,
 `stopped` or `over_budget`. A led one ends `stopped` (Stop, or `stop`),
@@ -1711,7 +1736,9 @@ project's or your constellation folder takes a built-in's place.
 Each constellation is kept in `constellations/<id>/` beside the state:
 `constellation.json`, each review and each check's output. The HTTP API is
 `POST /api/constellation`, `/api/constellation/check`,
-`/api/constellation/stop` and `/api/constellation/new`, and `GET
+`/api/constellation/stop`, `/api/constellation/new`,
+`/api/constellation/task` (`{id, task}`) and `/api/constellation/dismiss`
+(the window only), and `GET
 /api/constellation?id=`, `/api/constellations` and
 `/api/constellation/files?cwd=`.
 

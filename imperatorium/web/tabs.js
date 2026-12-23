@@ -36,6 +36,7 @@ function openPopup(which, open){
 function setView(v){
   for (const w of Object.keys(POPUPS)) openPopup(w, w === v);
   if (v === "fleet") openFleetView(); else leaveFleet();
+  if (v !== "constellation" && typeof leaveConView === "function") leaveConView();
   if (typeof openSysView === "function"){ if (v === "matrix" || v === "map") openSysView(v); else leaveSysView(); }
 }
 

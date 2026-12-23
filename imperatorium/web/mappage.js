@@ -9,6 +9,8 @@ const mapPop = poppedOut("map", id => mapPick(id));
 mapHost.shown = () => true;
 mapHost.openSession = k => mapPop.open(k);
 mapHost.openTask = (k, id) => mapPop.open(k, id);
+mapHost.openConversation = (sid, name) => mapPop.read(sid, name);
+mapHost.openConstellation = id => mapPop.constellation(id);
 mapHost.counted = m => {
   const n = (m && m.counts.needs) || 0;
   document.title = n ? `Map - ${n} need${n === 1 ? "s" : ""} you` : "Map";
