@@ -278,7 +278,7 @@ fn a_flow_opens_waiting_takes_its_task_and_runs_again() {
     put(&p, "duo", DUO);
     let d = rig(&tmp, vec![]);
     // A session has nothing to wait for: it says the task.
-    let (_, r) = d.post_raw("/api/constellation", &json!({"file": "duo", "cwd": p}));
+    let (_, r) = post_as_session(&d, "/api/constellation", &json!({"file": "duo", "cwd": p}));
     assert_eq!(r["ok"], false, "{r}");
     assert!(r["error"].as_str().unwrap().contains("(task)"), "{r}");
     let (_, r) = d.post_as_window("/api/constellation", &json!({"file": "duo", "cwd": p}));
@@ -288,7 +288,7 @@ fn a_flow_opens_waiting_takes_its_task_and_runs_again() {
     assert_eq!(c["state"], "waiting", "{c}");
     assert!(print_runs(&d).is_empty(), "nothing runs before its task");
     // Not the session that started it (none did: the window did).
-    let (_, r) = d.post_raw("/api/constellation/task", &json!({"id": id, "task": "x"}));
+    let (_, r) = post_as_session(&d, "/api/constellation/task", &json!({"id": id, "task": "x"}));
     assert_eq!(r["ok"], false, "{r}");
 
     let (_, r) = d.post_as_window("/api/constellation/task", &json!({"id": id, "task": "Why does parse miss?"}));
