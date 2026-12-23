@@ -102,6 +102,7 @@ function mapState(n, rowState){
     if (n.state === "needs_you" && (n.asking || []).length) st.text = n.asking.join(" and ") + " needs you to allow a tool";
     if (n.state === "complete") st.text = n.raw_state === "approved" ? "approved" : "done";
     if (n.raw_state === "over_budget") st.text = "over its budget";
+    if (n.raw_state === "waiting") st.text = "waiting for its task";
     return st;
   }
   if (n.kind === "relay"){
@@ -110,6 +111,8 @@ function mapState(n, rowState){
     if (n.state === "complete") st.text = "approved";
     return st;
   }
+  // A constellation's agent with no Helper on the map (2026-12-22).
+  if (n.pending) return {dot: "d-ready", text: n.ran ? "between turns" : "not started yet", cat: "idle"};
   const forks = n.forks || [], running = forks.filter(f => f.state === "working").length;
   if (running) return {dot: "d-busy", text: running + " of " + forks.length + " fork" + (forks.length === 1 ? "" : "s") + " working", cat: "working"};
   if (n.state === "working" && rowState) return {dot: rowState[0], text: rowState[1], cat: fromDot(rowState[0])};
@@ -119,23 +122,30 @@ function mapState(n, rowState){
   return st;
 }
 
-// Pure: the card for session `n`'s subagents and teammates waiting for a
+// Pure: the cards for session `n`'s subagents and teammates waiting for a
 // message (/api/map gives each session's `agents` and `idle_agents`, a
-// count of each in `*_n`), or null with none. One card per session: with
-// one subagent it is named for it, with more it counts them.
-function mapAgentsNode(n){
-  if (n.kind !== "session" || n.state === "finished") return null;
+// count of each in `*_n`), none for a finished session. Since 2026-12-22
+// (user request: easier to see what each is doing) each is a card of its
+// own beside the session, named for what it was given; past the ones the
+// dispatcher lists, one card counts the rest.
+function mapAgentNodes(n){
+  if (n.kind !== "session" || n.state === "finished") return [];
   const run = n.agents || [], idle = n.idle_agents || [];
-  const working = n.agents_n || run.length, waiting = n.idle_agents_n || idle.length, total = working + waiting;
-  if (!total) return null;
   const list = run.map(a => Object.assign({}, a, {idle: false})).concat(idle.map(a => Object.assign({}, a, {idle: true})));
-  const starts = list.map(a => a.started).filter(Boolean);
-  const name = total === 1 ? (list[0] && list[0].label) || "a subagent" : total + " subagents";
-  const st = working
-    ? {dot: "d-busy", text: working + " working" + (waiting ? " · " + waiting + " idle" : ""), cat: "working"}
-    : {dot: "d-ready", text: (waiting === 1 ? "waiting" : waiting + " waiting") + " for a message", cat: "idle"};
-  return {id: "agents:" + n.id, kind: "agents", parent: n.id, of: n.id, name, list, working, waiting, total,
-          started_at: starts.length ? Math.min(...starts) : n.started_at, host: n.host, st, kids: [], vis: [], up: null, row: null};
+  const card = (id, name, items, working, waiting, started) => {
+    const total = working + waiting;
+    const st = working
+      ? {dot: "d-busy", text: working === total ? "working" : working + " working · " + waiting + " idle", cat: "working"}
+      : {dot: "d-ready", text: (waiting === 1 ? "waiting" : waiting + " waiting") + " for a message", cat: "idle"};
+    return {id, kind: "agents", parent: n.id, of: n.id, name, list: items, working, waiting, total,
+            started_at: started || n.started_at, host: n.host, st, kids: [], vis: [], up: null, row: null};
+  };
+  const out = list.map(a => card("agents:" + n.id + ":" + a.id, a.label || (a.idle ? "a teammate" : "a subagent"), [a],
+    a.idle ? 0 : 1, a.idle ? 1 : 0, a.started));
+  const more = Math.max(0, (n.agents_n || run.length) - run.length) + Math.max(0, (n.idle_agents_n || idle.length) - idle.length);
+  const moreRun = Math.max(0, (n.agents_n || run.length) - run.length);
+  if (more) out.push(card("agents:" + n.id + ":more", more + " more", [], moreRun, more - moreRun, null));
+  return out;
 }
 // Pure: an artifact watch's name on its pill - the artifact's id from its
 // claude.ai link, else the link's last part.
@@ -197,11 +207,8 @@ function mapModel(data, rows, opts, open){
     if (r && r.name && n.kind === "session") n.name = r.name;
   }
   // A session's subagents and teammates (2026-12-18, from the tile's task
-  // list): one card beside it, named for the subagent when there is one.
-  for (const n of nodes.slice()){
-    const a = mapAgentsNode(n);
-    if (a){ nodes.push(a); by.set(a.id, a); }
-  }
+  // list): a card each beside it (2026-12-22).
+  for (const n of nodes.slice()) for (const a of mapAgentNodes(n)){ nodes.push(a); by.set(a.id, a); }
   // Active by itself: busy now, or busy within the window by its history.
   for (const n of nodes){
     n.busyNow = MAP_ACTIVE.has(n.st.cat);
@@ -259,6 +266,10 @@ function mapModel(data, rows, opts, open){
   for (const n of nodes) if (n.selfActive || n.id === opts.pin) mark(n);
   for (const l of netLinks) if (l.active) mark(by.get(l.from));
   for (const q of reqsAll) if (q.open){ mark(by.get(q.from)); mark(by.get(q.to)); }
+  // A constellation's agents show with it (2026-12-22, user request: each
+  // its own card): beside an active flow card or lead, so the whole team
+  // is seen, the idle ones quieter.
+  for (const n of nodes) if (n.constellation && n.kind === "helper" && n.up && n.up.active) n.active = true;
   for (const n of nodes){
     n.active = !!n.active;
     // On the map, but doing nothing itself now: drawn quieter.
@@ -861,9 +872,18 @@ function mapOverlaps(nodes, projects){
 }
 
 const mapKindWord = n => n.kind === "session" ? (n.constellation ? "LEAD" : "SESSION") : n.kind === "relay" ? "RELAY" : n.kind === "constellation" ? "CONSTELLATION"
-  : n.kind === "agents" ? (n.total === 1 ? "SUBAGENT" : "SUBAGENTS")
+  : n.kind === "agents" ? (n.total !== 1 ? "SUBAGENTS" : n.waiting ? "TEAMMATE" : "SUBAGENT")
   : n.constellation ? "MEMBER" : n.shared ? "SHARED" : n.forked ? "FORK HELPER" : "HELPER";
 const mapKindClass = n => n.kind === "session" ? "session" : n.kind === "relay" ? "relay" : n.kind === "constellation" ? "constellation" : n.kind === "agents" ? "agent" : "helper";
+// Pure: what opening card `n` shows - its session, its conversation read
+// (no row any more), a constellation's view, a subagent's output - or "".
+function mapOpens(n){
+  if (n.row) return "session";
+  if (n.kind === "constellation") return "constellation";
+  if (n.kind === "agents") return n.list && n.list.length === 1 ? "task" : "";
+  if (n.kind === "helper" && n.session) return "read";
+  return "";
+}
 const mapPlural = (n, word) => n + " " + word + (n === 1 ? "" : word.endsWith("s") ? "es" : "s");
 
 // Pure: the step strip of a Relay's card.
@@ -889,8 +909,8 @@ function mapCardHtml(n, sel, far){
     return `<button class="mcard more${far ? " far" : ""}" data-mapmore="${esc(n.of)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px" title="show them all">+${n.count} more</button>`;
   const meta = n.kind === "relay"
     ? [n.model ? n.model + " builds" : "", (n.reviewers || []).join(" + ") + ((n.reviewers || []).length ? " review" : ""), fmtMoney(n.cost)]
-    : n.kind === "constellation" ? [mapPlural((n.members || []).length, "agent"), n.round ? "round " + n.round : "", n.worktree ? "worktree" : "", fmtMoney(n.cost)]
-    : n.kind === "agents" ? [n.total === 1 ? (n.waiting ? "a teammate" : "Claude Code's own subagent") : n.list.map(a => a.label).filter(Boolean).join(" · ")]
+    : n.kind === "constellation" ? [mapPlural((n.members || []).length, "agent"), n.run > 1 ? "run " + n.run : "", n.round ? "round " + n.round : "", n.worktree ? "worktree" : "", fmtMoney(n.cost)]
+    : n.kind === "agents" ? [n.total === 1 ? (n.waiting ? "a teammate" : "Claude Code's own subagent") : "subagents and teammates the window does not list"]
     : [n.constellation_name ? "in " + n.constellation_name : "", n.model, n.kind === "helper" ? n.access : "", n.worktree ? "worktree" : "", n.host ? "on " + n.host : "", fmtMoney(n.cost)];
   // The processes its shells started (2026-12-18, from the tile), before
   // the counts of what its pills show, so a long line cuts those first.
@@ -1062,6 +1082,8 @@ function mapDetailHtml(n, m, clock){
   const live = !MAP_FINAL.has(n.st.cat) && !(n.shared && n.st.cat === "idle");
   const btns = [];
   if (n.row) btns.push(["open", "Open conversation", ""]);
+  else if (mapOpens(n) === "read") btns.push(["read", "Open conversation", ""]);
+  else if (mapOpens(n) === "constellation") btns.push(["con_open", "Open", ""]);
   if (n.kind === "relay"){ if (live) btns.push(["relay_stop", "Stop Relay", "ghost danger"]); }
   else if (n.kind === "constellation"){ if (live) btns.push(["constellation_stop", "Stop constellation", "ghost danger"]); }
   else {
@@ -1147,7 +1169,8 @@ function mapTimeHtml(lay, data, now, clock){
 // shows the counts on its button or title (mapHost.counted, with the model).
 // mapHost.openTask opens one of a session's tasks (a shell, a subagent, its
 // MCP list) in place of its chat, as the tile's task list did (2026-12-18).
-const mapHost = {shown: () => false, openSession: k => {}, openTask: (k, id) => {}, counted: m => {}};
+const mapHost = {shown: () => false, openSession: k => {}, openTask: (k, id) => {}, counted: m => {},
+  openConversation: (sid, name) => {}, openConstellation: id => {}};
 let mapData = null, mapSel = null, mapTicks = 0, mapLoading = false;
 const mapOpen = new Set(), mapProjects = new Map();
 const mapOpts = {focus: false, inactive: false, network: "on", claude: false, scheduled: true};
@@ -1241,13 +1264,20 @@ async function loadMap(){
 whileVisible(3000, () => { mapTicks++; if (mapHost.shown() || mapTicks % 5 === 0) loadMap(); });
 setTimeout(loadMap, 1500);
 
-// Open a card's conversation: its session's, in the main window.
+// Open a card's conversation: its session's, in the main window. With no
+// row (2026-12-22, user request): a finished Helper's or member's is read
+// there, read-only; a flow constellation's view opens; a subagent's output
+// shows in place of its session's chat.
 function mapOpenNode(id){
   const m = mapBuild(), n = m.by.get(id);
-  if (n && n.row){
+  if (!n) return;
+  const what = mapOpens(n);
+  if (what === "session"){
     const s = sessions.find(x => pkey(x) === n.row.key);
     if (s) mapHost.openSession(key(s));
-  }
+  } else if (what === "read") mapHost.openConversation(n.session, (n.constellation_name ? n.constellation_name + " · " : "") + n.name);
+  else if (what === "constellation") mapHost.openConstellation(n.id);
+  else if (what === "task") mapShowTask(n.of, n.list[0].id);
 }
 // A session's task, by the Map's id of the session (its key as pkey says
 // it), in the main window.
@@ -1275,7 +1305,7 @@ async function mapProposal(op, id){
 async function mapAct(act){
   const m = mapBuild(), n = m.by.get(mapSel);
   if (!n) return;
-  if (act === "open") return mapOpenNode(n.id);
+  if (act === "open" || act === "read" || act === "con_open") return mapOpenNode(n.id);
   const note = t => { const el = $("#mapnote"); if (el) el.textContent = t; };
   if (act === "end"){
     const pick = await spawnDialog("End", {body: `<p>End <b>${esc(n.name)}</b>? ${n.kind === "session"

@@ -320,7 +320,7 @@ describe("TaskMapInTheWindow", () => {
     assertIn('mapHost.shown = () => view === "map";', VIEWS);
   });
   it("a session that starts while the Map or the Chat Matrix shows does not pull the window off it", () => {
-    assertIn('if (view === "map" || view === "matrix"){', between(SCRIPT, "function catchStarted(", "\n}\n"));
+    assertIn('if (view === "map" || view === "matrix" || view === "constellation"){', between(SCRIPT, "function catchStarted(", "\n}\n"));
   });
   it("the Map Button turns amber while something on the Map needs you", () => {
     assertIn('$("#mapbtn").classList.toggle("attn", !!mapNeeds);', VIEWS);
@@ -705,18 +705,24 @@ const WORK_DATA = {
 const WORK_MODEL = (opts) => mapModelJs(WORK_DATA, [], opts);
 
 describe("TaskMapSessionWork", () => {
-  it("a session's subagents and teammates are one card beside it; one is named for itself", () => {
-    const got = run(WORK_MODEL() + `process.stdout.write(JSON.stringify([
-      m.by.get("agents:S1") && [m.by.get("agents:S1").name, m.by.get("agents:S1").up.id, m.by.get("agents:S1").st.text, m.by.get("agents:S1").list.map(a => [a.id, a.idle])],
-      m.by.get("agents:S3") && [m.by.get("agents:S3").name, m.by.get("agents:S3").total],
-      !!m.by.get("agents:S4"), m.tasks.map(t => t.id)]))`);
-    assert.deepEqual(got[0], ["2 subagents", "S1", "1 working · 1 idle", [["a1", false], ["w1", true]]]);
-    assert.deepEqual(got[1], ["2 subagents", 2]);
-    assert.equal(got[2], false, "a finished session has none");
-    assert.ok(got[3].includes("S3"), "subagents put a session on the map: " + JSON.stringify(got[3]));
+  it("each subagent and teammate is a card of its own beside its session, named for itself", () => {
+    // 2026-12-22 (user request): one card each, not one for them all.
+    const card = id => `m.by.get(${j(id)}) && [m.by.get(${j(id)}).name, m.by.get(${j(id)}).up.id, m.by.get(${j(id)}).st.text, m.by.get(${j(id)}).total]`;
+    const got = run(WORK_MODEL() + `process.stdout.write(JSON.stringify([${card("agents:S1:a1")}, ${card("agents:S1:w1")},
+      ${card("agents:S3:x1")}, ${card("agents:S3:x2")}, !!m.by.get("agents:S4:z1"), m.tasks.map(t => t.id)]))`);
+    assert.deepEqual(got[0], ["explore the parser", "S1", "working", 1]);
+    assert.deepEqual(got[1], ["reviewer", "S1", "waiting for a message", 1]);
+    assert.deepEqual([got[2][0], got[3][0]], ["one", "two"]);
+    assert.equal(got[4], false, "a finished session has none");
+    assert.ok(got[5].includes("S3"), "subagents put a session on the map: " + JSON.stringify(got[5]));
     const one = run(mapModelJs({nodes: [{id: "S", kind: "session", name: "s", state: "idle", session: "S", idle_agents: [{id: "w", label: "tester"}], idle_agents_n: 1}], requests: []}) +
-      `const a = m.by.get("agents:S"); process.stdout.write(JSON.stringify([a.name, a.st.text, a.st.cat]))`);
-    assert.deepEqual(one, ["tester", "waiting for a message", "idle"]);
+      `const a = m.by.get("agents:S:w"); process.stdout.write(JSON.stringify([a.name, a.st.text, a.st.cat, mapKindWord(a)]))`);
+    assert.deepEqual(one, ["tester", "waiting for a message", "idle", "TEAMMATE"]);
+    // Past the ones the dispatcher lists, one card counts the rest.
+    const many = run(mapModelJs({nodes: [{id: "S", kind: "session", name: "s", state: "working", session: "S",
+      agents: [{id: "a", label: "first", started: NOW - 5}], agents_n: 25}], requests: []}) +
+      `process.stdout.write(JSON.stringify([m.by.get("agents:S:more").name, m.by.get("agents:S:more").st.text, mapOpens(m.by.get("agents:S:a")), mapOpens(m.by.get("agents:S:more"))]))`);
+    assert.deepEqual(many, ["24 more", "working", "task", ""]);
   });
 
   it("its shells, monitors, watches and MCP servers are pills before its hosts, never counted as hosts; the inactive fold", () => {
@@ -753,8 +759,8 @@ describe("TaskMapSessionWork", () => {
     const h = html(WORK_MODEL({inactive: true}) + `const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, null, () => ""))`);
     assertIn("3 processes", h);
     assertIn("2 hook errors since its hooks last ran cleanly", h);
-    assertIn('<span class="mk k-agent">SUBAGENTS</span> <b>2 subagents</b>', h);
-    assertIn("explore the parser · reviewer", h);
+    assertIn('<span class="mk k-agent">SUBAGENT</span> <b>explore the parser</b>', h);
+    assertIn('<span class="mk k-agent">TEAMMATE</span> <b>reviewer</b>', h);
     assertIn('data-mapnode="shell:S1:b1"', h);
     assertIn('<span class=mk>SHELL</span> <b>npm run dev</b>', h);
     assertIn('<span class=mk>WATCH</span> <b>abc123</b>', h);
@@ -772,10 +778,11 @@ describe("TaskMapSessionWork", () => {
     const mcp = det("mcpsrv:S1");
     assertIn("imperatorium", mcp);
     assertIn('data-mapshow="mcp" data-mapsess="S1"', mcp);
-    const ag = html(WORK_MODEL() + `process.stdout.write(mapDetailHtml(m.by.get("agents:S1"), m, () => ""))`);
+    const ag = html(WORK_MODEL() + `process.stdout.write(mapDetailHtml(m.by.get("agents:S1:a1"), m, () => ""))`);
     assertIn('data-mapshow="a1" data-mapsess="S1"', ag);
-    assertIn("waiting for a message", ag);
     assertNotIn("data-mapact", ag);
+    const mate = html(WORK_MODEL({inactive: true}) + `process.stdout.write(mapDetailHtml(m.by.get("agents:S1:w1"), m, () => ""))`);
+    assertIn("waiting for a message", mate);
   });
 
   it("the session's details: hook errors, then what it has going, and its hosts apart", () => {

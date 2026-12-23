@@ -1087,7 +1087,7 @@ impl Shared {
         let b = self.helper_book();
         let r = b.recs.values().find(|r| s(r, "session_id") == Some(sid) && !hp::is_final(s(r, "state").unwrap_or("")))?;
         Some(json!({"id": r.get("id"), "parent": r.get("parent_key").or(r.get("parent")), "label": r.get("label"),
-                    "title": r.get("title"), "access": r.get("access")}))
+                    "title": r.get("title"), "access": r.get("access"), "constellation": r.get("constellation")}))
     }
 
     /// The session `key` ended: stop the Helpers it started that are still

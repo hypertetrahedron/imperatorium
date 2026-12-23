@@ -576,7 +576,7 @@ let slashSel = 0, slashShown = [];
 async function drawSlashList(){
   const box = $("#slashlist"), v = $("#prompt").value, s = current();
   const m = /^\/([a-z0-9_:-]*)$/i.exec(v);
-  if (!m || !s || view === "fleet"){ box.hidden = true; slashShown = []; return; }
+  if (!m || !s || view === "fleet" || view === "constellation"){ box.hidden = true; slashShown = []; return; }
   const list = await loadSlashList(key(s));
   if ($("#prompt").value !== v) return;
   slashShown = slashMatches(list, m[1], 12);

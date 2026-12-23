@@ -15,6 +15,7 @@ async function tick(){
       // while it is up the timer is only a fallback (2026-12-12 review, P8).
       if (ticks % (streamUp ? 10 : 2) === 0) drawPending();
       if (ticks % 2 === 1) loadFleet();
+      if (ticks % 2 === 0) loadCons();
       if (ticks % 20 === 0) loadPrefs();
       if (ticks % 7 === 0) checkBoot(reloadForNewDispatcher);
       loadStatus(false);

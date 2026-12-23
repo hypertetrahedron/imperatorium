@@ -183,7 +183,7 @@ $("#sendtyped").onclick = sendTyped;
 document.querySelectorAll("#sendmore [data-spawn]").forEach(b => b.onclick = () => {
   closeMenus();
   const [kind, where] = b.dataset.spawn.split(" ");
-  if (view === "fleet") return;
+  if (view === "fleet" || view === "constellation") return;
   spawnFrom(kind, where);
 });
 $("#queue").onclick = queue;
@@ -201,7 +201,7 @@ $("#prompt").addEventListener("keydown", e => {
   if (e.key === "Enter" && e.altKey){ e.preventDefault(); queue(); return; }
   // ctrl+Enter: a new background session; ctrl+shift+Enter: one with this
   // session's context.
-  if (e.key === "Enter" && e.ctrlKey && view !== "fleet"){
+  if (e.key === "Enter" && e.ctrlKey && view !== "fleet" && view !== "constellation"){
     e.preventDefault(); spawnFrom(e.shiftKey ? "fork" : "new", "background"); return;
   }
   if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); send("auto"); }

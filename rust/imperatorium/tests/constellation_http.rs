@@ -242,3 +242,90 @@ fn a_file_is_checked_and_a_sessions_start_cannot_name_a_command() {
     let (_, s) = d.post("/api/constellation/stop", &json!({"id": ok["id"]}));
     assert_eq!(s["ok"], true, "{s}");
 }
+
+const DUO: &str = "version: 1
+name: duo
+description: two answer at once, a chair merges
+where: here
+flow:
+  - parallel:
+      - step: a
+      - step: b
+  - step: chair
+    prompt: \"Merge: {{a.output}} / {{b.output}}\"
+agents:
+  a:
+    model: haiku
+    access: read
+    instructions: \"Answer this: {{task}}\"
+  b:
+    model: haiku
+    access: read
+    instructions: Answer briefly.
+  chair:
+    model: haiku
+    access: read
+    instructions: Merge them.
+";
+
+/// 2026-12-22 (user request): a flow is opened, then prompted, as a session
+/// is; each later prompt is another run, its agents keeping their
+/// conversations; each agent a card of its own on the Map.
+#[test]
+fn a_flow_opens_waiting_takes_its_task_and_runs_again() {
+    let tmp = TempDir::new("cst-wait");
+    let p = repo(&tmp);
+    put(&p, "duo", DUO);
+    let d = rig(&tmp, vec![]);
+    // A session has nothing to wait for: it says the task.
+    let (_, r) = post_as_session(&d, "/api/constellation", &json!({"file": "duo", "cwd": p}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("(task)"), "{r}");
+    let (_, r) = d.post_as_window("/api/constellation", &json!({"file": "duo", "cwd": p}));
+    assert_eq!((r["ok"].as_bool(), r["waiting"].as_bool()), (Some(true), Some(true)), "{r}");
+    let id = r["id"].as_str().unwrap().to_string();
+    let (_, c) = d.get(&format!("/api/constellation?id={id}"));
+    assert_eq!(c["state"], "waiting", "{c}");
+    assert!(print_runs(&d).is_empty(), "nothing runs before its task");
+    // Not the session that started it (none did: the window did).
+    let (_, r) = post_as_session(&d, "/api/constellation/task", &json!({"id": id, "task": "x"}));
+    assert_eq!(r["ok"], false, "{r}");
+
+    let (_, r) = d.post_as_window("/api/constellation/task", &json!({"id": id, "task": "Why does parse miss?"}));
+    assert_eq!((r["ok"].as_bool(), r["run"].as_u64()), (Some(true), Some(1)), "{r}");
+    let one = finished(&d, &id);
+    assert_eq!(one["state"], "done", "{one}");
+    let steps = one["steps"].as_array().unwrap();
+    assert_eq!(steps.iter().map(|s| s["member"].as_str().unwrap()).collect::<Vec<_>>(), ["a", "b", "chair"], "{one}");
+    assert!(steps.iter().all(|s| s["answer"].as_str().is_some_and(|a| !a.is_empty())), "each step keeps its answer: {one}");
+    let first = print_runs(&d);
+    assert_eq!(first.len(), 3, "{first:?}");
+    assert!(arg_after(&first[0], "--append-system-prompt").unwrap().ends_with("Answer this: Why does parse miss?"));
+
+    // Its map: the flow's card, each agent a card under it.
+    let (_, map) = d.get("/api/map");
+    let members: Vec<&Value> = map["nodes"].as_array().unwrap().iter().filter(|n| n["constellation"] == id.as_str()).collect();
+    assert_eq!(members.len(), 3, "{map}");
+    assert!(members.iter().all(|n| n["parent"] == id.as_str()), "{members:?}");
+
+    // The next prompt is the next run; the agents remember the first.
+    let (_, r) = d.post_as_window("/api/constellation/task", &json!({"id": id, "task": "And the fix?"}));
+    assert_eq!(r["run"], 2, "{r}");
+    let two = finished(&d, &id);
+    assert_eq!((two["state"].as_str(), two["task"].as_str()), (Some("done"), Some("And the fix?")), "{two}");
+    let runs = two["runs"].as_array().unwrap();
+    assert_eq!((runs.len(), runs[0]["task"].as_str(), runs[0]["steps"].as_array().map(Vec::len)), (1, Some("Why does parse miss?"), Some(3)), "{two}");
+    let all = print_runs(&d);
+    assert_eq!(all.len(), 6, "{all:?}");
+    let again = all.iter().skip(3).find(|c| arg_after(c, "--resume") == arg_after(&first[0], "--session-id"));
+    let again = again.expect("a's second turn resumes its own conversation");
+    assert!(arg_after(again, "--append-system-prompt").unwrap().ends_with("Answer this: And the fix?"), "told the new task");
+
+    // Closed: off the session list and the map.
+    let (_, r) = d.post_as_window("/api/constellation/dismiss", &json!({"id": id}));
+    assert_eq!(r["ok"], true, "{r}");
+    let (_, list) = d.get("/api/constellations");
+    let rec = list["constellations"].as_array().unwrap().iter().find(|c| c["id"] == id.as_str()).cloned().unwrap();
+    assert_eq!(rec["dismissed"], true);
+    assert!(rec["steps"][0].get("answer").is_none(), "the list leaves the answers out");
+}

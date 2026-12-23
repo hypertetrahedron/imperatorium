@@ -1135,5 +1135,15 @@ function poppedOut(which, picked){
       toMain(task ? {select: sid, task} : {select: sid}, () => answered === sid,
         () => window.open("/?session=" + encodeURIComponent(sid), "imperatorium-main"));
     },
+    // A conversation with no row (a finished Helper's), read-only, and a
+    // flow constellation's view (2026-12-22): the main window shows them.
+    read(sid, name){
+      answered = null;
+      toMain({read: sid, name}, () => answered === sid, () => window.open("/", "imperatorium-main"));
+    },
+    constellation(id){
+      answered = null;
+      toMain({constellation: id}, () => answered === id, () => window.open("/", "imperatorium-main"));
+    },
   };
 }

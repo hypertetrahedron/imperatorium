@@ -410,6 +410,14 @@ impl Shared {
         // session that started it.
         if !remote {
             if let Some(h) = self.helper_of_session(&sid) {
+                // A constellation's member is named for its work (2026-12-22,
+                // user request): "council · first: why does…", not the
+                // brief's first line.
+                if h.get("constellation").is_some_and(|c| !c.is_null()) {
+                    if let Some(t) = h.get("title").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+                        row.insert("display_name".into(), json!(t));
+                    }
+                }
                 row.insert("helper".into(), h);
             }
         }

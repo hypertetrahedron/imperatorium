@@ -30,7 +30,7 @@ function noteDraft(){
   saveDrafts();
 }
 function syncDraft(){
-  const k = view === "fleet" ? "fleet" : selected;
+  const k = view === "fleet" ? "fleet" : view === "constellation" ? (conReading ? null : "con:" + conPick) : selected;
   if (draftFor === k) return;
   noteDraft();
   draftFor = k;

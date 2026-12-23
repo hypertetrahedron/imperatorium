@@ -83,11 +83,12 @@ async function maybeConstellation(s, text){
 function constellationStarted(r){
   const who = (r.members || []).map(m => m.name).join(", ");
   return `constellation ${r.id} (${r.name}) started: ${who}` +
-    (r.mode === "led" ? " - its lead opens in a new terminal tab" : " - its outcome comes back into this session");
+    (r.mode === "led" ? " - its lead opens in a new terminal tab" : " - its outcome comes back into this session, and its row under Fleet shows each agent's answer");
 }
 
 async function send(mode){
   if (view === "fleet"){ if (mode !== "background") askFleet(); return; }
+  if (view === "constellation"){ if (mode !== "background") conSend(); return; }
   const s = sessions.find(x => key(x) === selected);
   const text = $("#prompt").value.trim();
   if (!s || !text || busy) return;
@@ -119,7 +120,7 @@ async function send(mode){
 // message cannot (see Control.send_typed).
 async function sendTyped(){
   closeMenus();
-  if (view === "fleet") return;
+  if (view === "fleet" || view === "constellation") return;
   const s = sessions.find(x => key(x) === selected);
   const text = $("#prompt").value.trim();
   if (!s || !text || busy) return;
@@ -408,12 +409,12 @@ function constellationNote(c){
   return (c.description ? c.description + " (" + shape + ")" : shape) +
     (c.built_in ? " - built in; imperatorium constellation new copies it into the project to change its models" : " - its file sets their models");
 }
-// Pure: the task box's hint. A flow needs a task; a led one's lead may start
-// without one and wait for you.
+// Pure: the task box's hint. Either kind may start without one and wait
+// for you (a flow since 2026-12-22): a led one's lead, a flow in its row.
 function constellationTaskHint(c){
   if (!c) return "its task - what it should do (empty: it starts idle and waits for you)";
   return c.mode === "led" ? "the task - the lead's first message (empty: the lead starts and waits for you)"
-    : "the task - what the constellation should do (a flow needs one)";
+    : "the task - what the constellation should do (empty: it opens and waits for your first message)";
 }
 async function startConstellation(p){
   const file = $("#ncon").value, task = newTask($("#ntask").value);
@@ -422,8 +423,11 @@ async function startConstellation(p){
   let r;
   try { r = await post("/api/constellation", {file, task, cwd: p.path}); }
   catch (e) { r = {ok: false, error: "the dispatcher did not answer"}; }
-  say(r.ok ? constellationStarted(r) : (r.error || "the constellation did not start"));
+  say(r.ok ? (r.waiting ? `constellation ${r.id} (${r.name}) is open: give it its task in the box below` : constellationStarted(r))
+    : (r.error || "the constellation did not start"));
   if (r.ok && task) clearPrompt(undefined, task);
+  // A flow opens where the chat goes, as a new session would.
+  if (r.ok && r.mode === "flow"){ await loadCons(); openConView(r.id); }
 }
 // Pure: whether New session asks for a task.
 function taskBoxShown(bg, onHost){ return !!(bg || onHost); }

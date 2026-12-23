@@ -28,7 +28,9 @@ const LEAD_GRACE_S: f64 = 180.0;
 /// `constellations/<id>/constellation.json` (records.rs): the newest hundred.
 const RECORDS: super::records::Folder = super::records::Folder {
     what: "constellation", nested: Some("constellation.json"), valid_id: cn::valid_id, is_final: cn::is_final,
-    order: "started_at", keep: 100, reopens: false,
+    // A flow takes its next task when one run is over (2026-12-22), so a
+    // final record can be running again.
+    order: "started_at", keep: 100, reopens: true,
 };
 
 #[derive(Default)]
@@ -38,10 +40,21 @@ pub(super) struct Constellations {
     /// Held while members' queued requests are handed out (requests.rs
     /// constellation_pump): two pumps cannot both find no writer at work.
     pub(super) pump: Mutex<()>,
+    /// Each flow's file as it was read at its start, for its next run; after
+    /// a restart it is read again (constellation_spec).
+    specs: Mutex<HashMap<String, cn::Spec>>,
 }
 
 fn s<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     m.get(k).and_then(Value::as_str).filter(|v| !v.is_empty())
+}
+
+/// What a step's record keeps of a member's answer (cn::STEP_ANSWER_CHARS).
+fn cn_answer(end: &Map<String, Value>) -> Value {
+    match s(end, "answer") {
+        Some(a) => json!(crate::pyish::take(a, cn::STEP_ANSWER_CHARS)),
+        None => Value::Null,
+    }
 }
 
 /// Whether a record lets `from` ask `to` (crate::constellation::Spec::may_ask,
@@ -72,7 +85,9 @@ impl Shared {
         let mut book = self.constellations.book.lk();
         if book.is_empty() && !self.constellations.loaded.swap(true, std::sync::atomic::Ordering::SeqCst) {
             for mut m in RECORDS.load(&self.constellations_dir()) {
-                if !cn::is_final(s(&m, "state").unwrap_or("")) && s(&m, "mode") == Some("flow") {
+                // One waiting for its task has no thread to lose.
+                let state = s(&m, "state").unwrap_or("");
+                if !cn::is_final(state) && state != "waiting" && s(&m, "mode") == Some("flow") {
                     m.insert("state".into(), json!("failed"));
                     m.insert("error".into(), json!("the dispatcher restarted while it ran"));
                     m.insert("ended_at".into(), json!(Self::now()));
@@ -203,9 +218,13 @@ impl Shared {
             return fail(format!("{} is a led constellation: its lead is a new session, and only the person starts sessions (the window, or imperatorium constellation start at a terminal); a session can start a flow constellation", spec.name));
         }
         let task = p.get("task").and_then(Value::as_str).unwrap_or("").trim().to_string();
-        if task.is_empty() && spec.mode() == "flow" {
+        // A flow started with no task opens and waits for it, as a session
+        // does for its first prompt (2026-12-22, user request); a session
+        // starting one has nothing to wait for, so it says the task.
+        if task.is_empty() && spec.mode() == "flow" && by_agent {
             return fail("say what the constellation should do (task)".into());
         }
+        let waiting = task.is_empty() && spec.mode() == "flow";
         // Its own inputs: each one given.
         let given = p.get("inputs").and_then(Value::as_object).cloned().unwrap_or_default();
         let missing: Vec<&String> = spec.inputs.iter().filter(|i| given.get(*i).and_then(Value::as_str).is_none_or(|v| v.trim().is_empty())).collect();
@@ -276,7 +295,8 @@ impl Shared {
         let parent = self.helper_parent(p);
         let mut rec = Map::new();
         for (k, v) in [
-            ("id", json!(id)), ("name", json!(spec.name)), ("mode", json!(spec.mode())), ("state", json!("running")),
+            ("id", json!(id)), ("name", json!(spec.name)), ("mode", json!(spec.mode())),
+            ("state", json!(if waiting { "waiting" } else { "running" })), ("run_started_at", if waiting { Value::Null } else { json!(Self::now()) }),
             ("task", json!(task)), ("project", json!(cwd)), ("cwd", json!(run_in)), ("start", json!(start)),
             ("path", json!(spec.path)), ("description", json!(spec.description)), ("lead", json!(spec.lead)),
             ("budget_usd", json!(spec.budget_usd)), ("members", Value::Object(members)), ("vars", Value::Object(vars.clone())),
@@ -298,27 +318,19 @@ impl Shared {
         store.add_event_json(json!({"kind": "constellation_start", "session_id": rec.get("parent"), "cwd": run_in,
             "summary": format!("Constellation {id} ({}, {}): {}", spec.name, spec.mode(), crate::pyish::take(&task, 200)),
             "constellation": id}));
-        let mut out = json!({"ok": true, "id": id, "name": spec.name, "mode": spec.mode(), "cwd": run_in,
+        let mut out = json!({"ok": true, "id": id, "name": spec.name, "mode": spec.mode(), "cwd": run_in, "waiting": waiting,
                              "members": resolved.iter().map(|(m, c)| json!({"name": m.name, "label": c.label, "access": m.access})).collect::<Vec<_>>()});
         if let Some(m) = &made {
             out["worktree"] = m["path"].clone();
             out["branch"] = m["branch"].clone();
         }
+        self.constellations.specs.lk().insert(id.clone(), spec.clone());
         let started = match spec.mode() {
             "led" => self.constellation_lead(store, &id, &spec, &resolved, &vars, &task, &run_in).map(|sid| {
                 out["lead_session"] = json!(sid);
             }),
-            _ => {
-                let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
-                    return fail("the dispatcher is stopping".into());
-                };
-                let cid = id.clone();
-                std::thread::Builder::new().name(format!("constellation-{id}")).spawn(move || {
-                    let store = &me.store;
-                    let end = me.constellation_flow(store, &cid, &spec);
-                    me.constellation_finish(store, &cid, end);
-                }).map(|_| ()).map_err(|e| e.to_string())
-            }
+            _ if waiting => Ok(()),
+            _ => self.constellation_run(&id, spec),
         };
         if let Err(e) = started {
             self.constellation_update(&id, json!({"state": "failed", "error": e, "ended_at": Self::now()}));
@@ -328,6 +340,129 @@ impl Shared {
             return fail(e);
         }
         out
+    }
+
+    /// A flow's run on a thread of its own: its steps, then its finish.
+    fn constellation_run(&self, id: &str, spec: cn::Spec) -> Result<(), String> {
+        let me = self.me.get().and_then(std::sync::Weak::upgrade).ok_or("the dispatcher is stopping")?;
+        let cid = id.to_string();
+        std::thread::Builder::new().name(format!("constellation-{id}")).spawn(move || {
+            let store = &me.store;
+            let end = me.constellation_flow(store, &cid, &spec);
+            me.constellation_finish(store, &cid, end);
+        }).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// A flow's file for its next run: as it was read at its start, else
+    /// (after a restart) read again, so long as it still names the same
+    /// agents.
+    fn constellation_spec(&self, rec: &Map<String, Value>) -> Result<cn::Spec, String> {
+        let id = s(rec, "id").unwrap_or("");
+        if let Some(spec) = self.constellations.specs.lk().get(id) {
+            return Ok(spec.clone());
+        }
+        let mut p = Map::new();
+        p.insert("file".into(), json!(s(rec, "path").or(s(rec, "name")).unwrap_or("")));
+        let cwd = s(rec, "project").unwrap_or("").to_string();
+        let spec = self.constellation_read(&p, &cwd).map_err(|e| format!("its file no longer reads: {e}"))?;
+        let mut had: Vec<&String> = rec.get("members").and_then(Value::as_object).map(|m| m.keys().collect()).unwrap_or_default();
+        let mut now: Vec<&String> = spec.members.iter().map(|m| &m.name).collect();
+        had.sort();
+        now.sort();
+        if had != now {
+            return Err("its file names other agents now: start it again".into());
+        }
+        self.constellations.specs.lk().insert(id.to_string(), spec.clone());
+        Ok(spec)
+    }
+
+    /// POST /api/constellation/task {id, task}: a flow's task - the first
+    /// for one that opened waiting, or the next run of one that is over
+    /// (2026-12-22, user request: a constellation is opened, then prompted,
+    /// as a session is). The run before is kept in `runs`; its members keep
+    /// their conversations, so a follow-up reaches them with what they did.
+    /// A session may give one only to a flow it started (route.rs).
+    pub(super) fn constellation_task(&self, p: &Map<String, Value>) -> Value {
+        let fail = |e: String| json!({"ok": false, "error": e});
+        let id = p.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let task = p.get("task").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if task.is_empty() {
+            return fail("say what the constellation should do (task)".into());
+        }
+        let Some(rec) = self.constellation_book().get(&id).cloned() else {
+            return fail("no such constellation".into());
+        };
+        if let Some(why) = cn::task_refusal(&rec, self.constellation_cost(&id)) {
+            return fail(why);
+        }
+        if !self.helpers_enabled() {
+            return fail("Helpers are turned off (Settings > Helpers), and a constellation's members are Helpers".into());
+        }
+        let spec = match self.constellation_spec(&rec) {
+            Ok(s) => s,
+            Err(e) => return fail(e),
+        };
+        let run_in = s(&rec, "cwd").unwrap_or("").to_string();
+        // A later run's review reads the change since it began.
+        let start = crate::git::git(&run_in, &["rev-parse", "HEAD"], false).map(|t| t.trim().to_string())
+            .ok().filter(|t| t.len() >= 7 && t.chars().all(|c| c.is_ascii_hexdigit()))
+            .or_else(|| s(&rec, "start").map(str::to_string)).unwrap_or_default();
+        let mut vars = rec.get("vars").and_then(Value::as_object).cloned().unwrap_or_default();
+        vars.insert("task".into(), json!(task));
+        vars.insert("start".into(), json!(start));
+        let mut members = rec.get("members").and_then(Value::as_object).cloned().unwrap_or_default();
+        let name = s(&rec, "name").unwrap_or("constellation").to_string();
+        for m in &spec.members {
+            let role = cn::member_prompt(&spec, &id, m, &vars);
+            if let Some(entry) = members.get_mut(&m.name).and_then(Value::as_object_mut) {
+                entry.insert("role".into(), json!(role));
+                // A member that has run takes its next turns as told now.
+                if let Some(h) = entry.get("helper").and_then(Value::as_str) {
+                    self.helper_update_saved(h, json!({"role": role, "title": cn::member_title(&name, &m.name, &task)}));
+                }
+            }
+        }
+        let mut runs = rec.get("runs").and_then(Value::as_array).cloned().unwrap_or_default();
+        if s(&rec, "state") != Some("waiting") {
+            runs.push(cn::run_summary(&rec));
+        }
+        let run = runs.len() + 1;
+        if self.constellation_update(&id, json!({
+            "state": "running", "task": task, "vars": vars, "start": start, "members": members, "runs": runs,
+            "run_started_at": Self::now(), "steps": [], "round": null, "error": null, "ended_at": null, "delivered": null,
+            "last_output": null, "last_review": null, "stop_requested": null, "dismissed": null,
+        })).is_none() {
+            return fail("no such constellation".into());
+        }
+        self.store.add_event_json(json!({"kind": "constellation_start", "session_id": rec.get("parent"), "cwd": run_in,
+            "summary": format!("Constellation {id} ({name}, run {run}): {}", crate::pyish::take(&task, 200)),
+            "constellation": id}));
+        if let Err(e) = self.constellation_run(&id, spec) {
+            self.constellation_update(&id, json!({"state": "failed", "error": e, "ended_at": Self::now()}));
+            return fail(e);
+        }
+        json!({"ok": true, "id": id, "name": name, "run": run})
+    }
+
+    /// POST /api/constellation/dismiss {id}: a flow that is not running is
+    /// taken off the session list (the window only). One still waiting for
+    /// its first task has run nothing: it ends.
+    pub(super) fn constellation_dismiss(&self, p: &Map<String, Value>) -> Value {
+        let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+        let Some(rec) = self.constellation_book().get(id).cloned() else {
+            return json!({"ok": false, "error": "no such constellation"});
+        };
+        let state = s(&rec, "state").unwrap_or("");
+        if state != "waiting" && !cn::is_final(state) {
+            return json!({"ok": false, "error": "it is running: stop it first"});
+        }
+        let change = if state == "waiting" {
+            json!({"dismissed": true, "state": "stopped", "error": "closed before it was given a task", "ended_at": Self::now()})
+        } else {
+            json!({"dismissed": true})
+        };
+        self.constellation_update(id, change);
+        json!({"ok": true, "id": id})
     }
 
     /// A led constellation's lead: a new session in a terminal tab, its
@@ -399,7 +534,7 @@ impl Shared {
         for (k, v) in [("model", m.get("model").cloned().unwrap_or(Value::Null)), ("provider", m.get("provider").cloned().unwrap_or(json!("claude"))),
                        ("brief", json!(brief)), ("access", m.get("access").cloned().unwrap_or(json!("read"))), ("where", json!("here")),
                        ("cwd", json!(s(&rec, "cwd").unwrap_or(""))),
-                       ("title", json!(format!("{}: {member}", s(&rec, "name").unwrap_or("constellation"))))] {
+                       ("title", json!(cn::member_title(s(&rec, "name").unwrap_or("constellation"), member, s(&rec, "task").unwrap_or(""))))] {
             body.insert(k.into(), v);
         }
         if let Some(b) = m.get("budget_usd").filter(|b| !b.is_null()) {
@@ -684,7 +819,7 @@ impl Shared {
                         Err(e) => return e,
                     };
                     let (member, h, end) = &got[0];
-                    self.constellation_step(id, json!({"kind": "step", "n": n + 1, "member": member, "helper": h, "state": end.get("state"), "at": Self::now()}));
+                    self.constellation_step(id, json!({"kind": "step", "n": n + 1, "member": member, "helper": h, "state": end.get("state"), "answer": cn_answer(end), "at": Self::now()}));
                     if let Some(e) = stopped(self).or_else(|| ended(end, member)) {
                         return e;
                     }
@@ -703,7 +838,7 @@ impl Shared {
                     };
                     let mut joined = Vec::new();
                     for (member, h, end) in &got {
-                        self.constellation_step(id, json!({"kind": "parallel", "n": n + 1, "member": member, "helper": h, "state": end.get("state"), "at": Self::now()}));
+                        self.constellation_step(id, json!({"kind": "parallel", "n": n + 1, "member": member, "helper": h, "state": end.get("state"), "answer": cn_answer(end), "at": Self::now()}));
                     }
                     for (member, _, end) in &got {
                         if let Some(e) = stopped(self).or_else(|| ended(end, member)) {
@@ -773,7 +908,7 @@ impl Shared {
                         rl::fix_brief("the project's check", "The check failed; see below.", Some(&out)), vec![])])?;
                     let (_, h, end) = &got[0];
                     self.constellation_step(id, json!({"kind": "fix", "round": round, "after": "check", "member": l.fixer, "helper": h,
-                                                       "state": end.get("state"), "at": Self::now()}));
+                                                       "state": end.get("state"), "answer": cn_answer(end), "at": Self::now()}));
                     if let Some(e) = ended(end, &l.fixer) {
                         return Err(e);
                     }
@@ -797,7 +932,7 @@ impl Shared {
                 let yes = rl::verdict(&text).unwrap_or(false);
                 approved &= yes;
                 self.constellation_step(id, json!({"kind": "review", "round": round, "member": member, "helper": h, "approved": yes,
-                                                   "verdict_given": rl::verdict(&text).is_some(), "at": Self::now()}));
+                                                   "verdict_given": rl::verdict(&text).is_some(), "answer": cn_answer(end), "at": Self::now()}));
                 vars.insert(format!("{member}.output"), json!(text));
                 reviews.push((member.clone(), text));
             }
@@ -813,7 +948,7 @@ impl Shared {
             }
             let got = self.constellation_together(store, id, &[(l.fixer.clone(), rl::fix_brief(&labels.join(" and "), &review, None), vec![])])?;
             let (_, h, end) = &got[0];
-            self.constellation_step(id, json!({"kind": "fix", "round": round, "member": l.fixer, "helper": h, "state": end.get("state"), "at": Self::now()}));
+            self.constellation_step(id, json!({"kind": "fix", "round": round, "member": l.fixer, "helper": h, "state": end.get("state"), "answer": cn_answer(end), "at": Self::now()}));
             if let Some(e) = ended(end, &l.fixer) {
                 return Err(e);
             }
@@ -877,6 +1012,8 @@ impl Shared {
             if let Some(Value::String(t)) = v.get_mut("last_output") {
                 *t = crate::pyish::take(t, 300);
             }
+            // The answers are read one constellation at a time (GET ?id=).
+            Self::without_answers(&mut v);
             v
         }).collect();
         json!({"ok": true, "constellations": list})
@@ -893,6 +1030,25 @@ impl Shared {
         }
     }
 
+    /// Its steps (this run's and the runs before) without the answers.
+    fn without_answers(v: &mut Value) {
+        let strip = |steps: Option<&mut Value>| {
+            for st in steps.and_then(Value::as_array_mut).into_iter().flatten() {
+                if let Some(o) = st.as_object_mut() {
+                    o.remove("answer");
+                }
+            }
+        };
+        strip(v.get_mut("steps"));
+        for r in v.get_mut("runs").and_then(Value::as_array_mut).into_iter().flatten() {
+            strip(r.get_mut("steps"));
+            if let Some(o) = r.as_object_mut() {
+                o.remove("last_output");
+                o.remove("last_review");
+            }
+        }
+    }
+
     /// Each member's Helper as it is now: its state and cost.
     fn constellation_live(&self, v: &mut Value) {
         let book = self.helper_book();
@@ -902,6 +1058,8 @@ impl Shared {
                 m["state"] = h.get("state").cloned().unwrap_or(Value::Null);
                 m["cost"] = h.get("cost").cloned().unwrap_or(Value::Null);
                 m["turns"] = h.get("turns").cloned().unwrap_or(Value::Null);
+                // Its conversation, to read when it is over (the window).
+                m["session"] = h.get("session_id").cloned().unwrap_or(Value::Null);
             }
         }
         if v.get("cost").is_none_or(Value::is_null) {
