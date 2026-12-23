@@ -14,6 +14,12 @@ are optional.
 
 ### Added
 
+- Prompt cache lifetimes: Settings > Providers sets how long Claude keeps a
+  session's conversation, and its subagents' and background calls', cached
+  (Claude Code's default, 1 hour, 5 minutes) for every session started from
+  this PC on the Claude login; a provider profile that lists a Claude model
+  sets its own. Each provider model's row says what its cache does, and the
+  status panel's cache cell says the lifetime a session got.
 - Constellations: a set of agents from one YAML file, each with its own
   model (Claude or a provider's), access and instructions, started by one
   command (`imperatorium constellation start NAME "task"`), New session >

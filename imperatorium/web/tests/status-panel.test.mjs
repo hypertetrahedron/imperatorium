@@ -129,6 +129,23 @@ describe("StatusPanel", () => {
     }
   });
 
+  it("the cache cell says its lifetime, except another model's on a gateway (2026-12-23)", () => {
+    assertIn("1 h · warm · 5m left", runJs(ROW, STATUS));
+    assertIn("1 hour lifetime from the last reply (Settings &gt; Providers sets it", runJs(ROW, STATUS));
+    const short = JSON.parse(JSON.stringify(STATUS));
+    short.stat.cache.ttl = 300;
+    assertIn("5 min · warm", runJs(ROW, short));
+    // Kimi through a provider: its host keeps the cache, and does not say how
+    // long. A Claude model through one says its lifetime as the login's do.
+    const life = (s, model, ttl) => evalJson(cat(between(SCRIPT, "// Pure: the prompt cache's lifetime", "// Pure: the panel's HTML"),
+      "\nprocess.stdout.write(JSON.stringify(cacheLife(", j(s), ", ", j(model), ", ", j(ttl), ")));"));
+    const kimi = life({ provider: "openrouter" }, "moonshotai/kimi-k3.1-pro", 300);
+    assert.equal(kimi.word, "");
+    assertIn("this provider's host keeps it as long as it does", kimi.tip);
+    assert.equal(life({ provider: "openrouter" }, "anthropic/claude-sonnet-5.5", 3600).word, "1 h");
+    assert.equal(life({}, "Opus 5.5", 300).word, "5 min");
+  });
+
   it("cold cache and no transcript", () => {
     const status = JSON.parse(JSON.stringify(STATUS));
     status.stat.cache.expires_at = 400;

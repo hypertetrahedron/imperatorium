@@ -33,11 +33,65 @@ pub fn launch_env() -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = std::env::vars()
         .filter(|(k, _)| !SESSION_ENV.iter().any(|s| s.eq_ignore_ascii_case(k)))
         .collect();
-    for (k, v) in QUIET_ENV {
-        if !env.iter().any(|(e, _)| e.eq_ignore_ascii_case(k)) {
-            env.push((k.to_string(), v.to_string()));
+    let cache = cache_env_now();
+    let quiet = QUIET_ENV.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+    for (k, v) in quiet.chain(cache) {
+        if !env.iter().any(|(e, _)| e.eq_ignore_ascii_case(&k)) {
+            env.push((k, v));
         }
     }
+    env
+}
+
+// -- the prompt cache's lifetime (2026-12-23) ----------------------------------
+// Settings > Providers > "Claude login: conversation / subagent cache": Claude
+// Code's two lifetimes (CLAUDE_CODE_PROMPT_CACHE_TTL for the conversation,
+// CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL for subagents, compaction and
+// background calls; 5m or 1h, read when a session starts - names checked in
+// claude.exe 2.1.354). Given to every session this process starts, as
+// QUIET_ENV is: a value already in the environment wins. A provider
+// profile's settings file sets its own (providers::settings_json), and a
+// settings file's env outranks this one.
+
+/// Claude Code's variables for the two lifetimes, in config order.
+pub const CACHE_VARS: [(&str, &str); 2] = [
+    ("cache.conversation", "CLAUDE_CODE_PROMPT_CACHE_TTL"),
+    ("cache.subagents", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"),
+];
+
+/// Pure: a lifetime Claude Code takes ("5m" or "1h"), else None.
+pub fn cache_ttl(v: Option<&Value>) -> Option<&'static str> {
+    match v.and_then(Value::as_str) {
+        Some("5m") => Some("5m"),
+        Some("1h") => Some("1h"),
+        _ => None,
+    }
+}
+
+/// Pure: the variables config.json's cache settings ask for.
+pub fn cache_env(config: &Value) -> Vec<(String, String)> {
+    CACHE_VARS
+        .iter()
+        .filter_map(|(key, var)| cache_ttl(crate::settings::get(config, key)).map(|t| (var.to_string(), t.to_string())))
+        .collect()
+}
+
+static CACHE_ENV: std::sync::RwLock<Option<Vec<(String, String)>>> = std::sync::RwLock::new(None);
+
+/// What the dispatcher's config says now: set at its start and whenever
+/// Settings saves (server::prefs).
+pub fn set_cache_env(config: &Value) {
+    *CACHE_ENV.write().unwrap_or_else(|e| e.into_inner()) = Some(cache_env(config));
+}
+
+/// The lifetimes for a launch: as last set, else (a CLI run) config.json.
+fn cache_env_now() -> Vec<(String, String)> {
+    if let Some(e) = CACHE_ENV.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return e.clone();
+    }
+    let path = crate::paths::config_home(None).join("config.json");
+    let env = crate::settings::load(&path).map(|c| cache_env(&c)).unwrap_or_default();
+    *CACHE_ENV.write().unwrap_or_else(|e| e.into_inner()) = Some(env.clone());
     env
 }
 
@@ -412,6 +466,18 @@ mod tests {
             assert_eq!(env.iter().filter(|(e, _)| e.eq_ignore_ascii_case(k)).count(), 1, "{k}");
         }
         assert!(!env.iter().any(|(k, _)| SESSION_ENV.iter().any(|s| s.eq_ignore_ascii_case(k))));
+    }
+
+    #[test]
+    fn the_cache_settings_become_claude_codes_variables() {
+        assert_eq!(cache_env(&json!({})), Vec::<(String, String)>::new());
+        assert_eq!(cache_env(&json!({"cache": {"conversation": "1h", "subagents": "5m"}})),
+                   [("CLAUDE_CODE_PROMPT_CACHE_TTL".to_string(), "1h".to_string()),
+                    ("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL".to_string(), "5m".to_string())]);
+        // Blank or anything Claude Code would ignore: nothing set.
+        assert_eq!(cache_env(&json!({"cache": {"conversation": "", "subagents": "2h"}})), Vec::<(String, String)>::new());
+        assert_eq!(cache_ttl(Some(&json!("1h"))), Some("1h"));
+        assert_eq!(cache_ttl(Some(&json!(60))), None);
     }
 
     #[test]

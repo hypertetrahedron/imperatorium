@@ -52,6 +52,10 @@ every settings answer.
 The `streamdeck.enabled` field (2026-12-14, the Stream Deck switch beside
 Settings: Imperatorium lets the deck go while it is off), before
 `streamdeck.keys` in every settings answer, value `true`.
+The `cache.conversation` and `cache.subagents` fields (2026-12-23, the prompt
+cache's lifetimes on the Claude login, choices with `labels`), the first in
+the `providers` section, after `worktrees.confirm` in every settings answer,
+value `""`.
 `inbox_twin/steps.jsonl` (2026-11-21): a session's record gains
 `last_stop_at` (when its last Stop hook came, for a "finishes" watch)
 after `last_event_at`; masked as a clock in both twins.

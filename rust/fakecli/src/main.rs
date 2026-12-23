@@ -63,6 +63,18 @@ fn main() {
         .filter(|k| std::env::var_os(k).is_some())
         .copied()
         .collect();
+    // The prompt cache's lifetimes it was given (launch::cache_env), logged
+    // only when one was: the twins' goldens predate them.
+    let ttls: Vec<Option<String>> = ["CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"]
+        .iter()
+        .map(|k| std::env::var(k).ok())
+        .collect();
+    let with_ttl = |mut e: serde_json::Value| {
+        if ttls.iter().any(Option::is_some) {
+            e["cache_ttl"] = serde_json::json!(ttls);
+        }
+        e
+    };
     let cwd = std::env::current_dir()
         .map(|d| d.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -76,8 +88,8 @@ fn main() {
     if prog == "claude" && args.iter().any(|a| a == "-p") && args.iter().any(|a| a == "--session-id" || a == "--resume") {
         let mut stdin = String::new();
         let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut stdin);
-        log(serde_json::json!({"prog": prog, "args": args, "cwd": cwd, "session_env": present, "stdin": stdin,
-                               "helper": std::env::var("IMPERATORIUM_HELPER").ok()}));
+        log(with_ttl(serde_json::json!({"prog": prog, "args": args, "cwd": cwd, "session_env": present, "stdin": stdin,
+                               "helper": std::env::var("IMPERATORIUM_HELPER").ok()})));
         if let Some(s) = std::env::var("FAKE_PRINT_SECONDS").ok().and_then(|s| s.parse::<f64>().ok()) {
             std::thread::sleep(std::time::Duration::from_secs_f64(s));
         }
@@ -101,7 +113,7 @@ fn main() {
             "total_cost_usd": 0.0, "permission_denials": []}));
         return;
     }
-    log(serde_json::json!({"prog": prog, "args": args, "cwd": cwd, "session_env": present}));
+    log(with_ttl(serde_json::json!({"prog": prog, "args": args, "cwd": cwd, "session_env": present})));
     if prog == "claude" && args.iter().any(|a| a == "--bg") {
         println!("Background session started: 1f2e3d4c");
     }

@@ -398,13 +398,14 @@ impl Shared {
                         Some(m) => {
                             let mut v = m.to_json();
                             v["description"] = json!(with_note(m.describe(&p.label), tested.get(id)));
+                            v["cache"] = json!(prov::cache_note(id, m.prices));
                             v["listed"] = json!(true);
                             v["tested"] = tested.get(id).map(|t| json!({"passed": t["passed"], "total": t["total"],
                                                                          "at": t["at"], "cost": t["cost"]}))
                                 .unwrap_or(Value::Null);
                             v
                         }
-                        None => json!({"id": id, "name": id, "listed": false}),
+                        None => json!({"id": id, "name": id, "listed": false, "cache": prov::cache_note(id, None)}),
                     })
                     .collect();
                 let credit = live.credit.get(&p.name);
@@ -413,6 +414,8 @@ impl Shared {
                        "key": key.is_some(), "key_masked": key.as_deref().map(prov::masked),
                        "models": models, "main": p.main_model(), "haiku": p.haiku, "subagent": p.subagent,
                        "permission_mode": p.permission_mode,
+                       "cache_conversation": p.cache_conversation, "cache_subagents": p.cache_subagents,
+                       "claude_models": p.models.iter().any(|m| prov::is_claude_model(m)),
                        "catalog_at": if at > 0.0 { json!(at) } else { Value::Null }, "catalog_count": info.len(),
                        "credit": credit.map(|c| c.1.clone()), "credit_at": credit.map(|c| c.0),
                        "credit_percent": credit.and_then(|c| prov::credit_percent(&c.1)),
@@ -522,6 +525,17 @@ impl Shared {
                 changes.insert("permission_mode".into(), v.clone());
             } else {
                 errors.push("not a permission mode".to_string());
+            }
+        }
+        for k in ["cache_conversation", "cache_subagents"] {
+            if let Some(v) = p.get(k) {
+                if v.is_null() || v.as_str() == Some("") {
+                    changes.insert(k.into(), Value::Null);
+                } else if let Some(t) = crate::launch::cache_ttl(Some(v)) {
+                    changes.insert(k.into(), json!(t));
+                } else {
+                    errors.push(format!("{k} must be 5m or 1h"));
+                }
             }
         }
         if !errors.is_empty() {
