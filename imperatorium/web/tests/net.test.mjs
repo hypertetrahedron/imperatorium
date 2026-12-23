@@ -65,9 +65,9 @@ describe("Polling", () => {
   });
 });
 
-describe("RemoteMachines", () => {
-  // Settings > Remote machines.
-  const body = () => between(SETTINGS_SCRIPT, "// Each host with how its last poll went", "function hostState(");
+describe("RemotesAndContainers", () => {
+  // Settings > Remotes and Containers (Remote machines until 2026-12-18).
+  const body = () => between(SETTINGS_SCRIPT, "// Pure: how an entry is reached", "function hostState(");
   const runSettings = (code) => evalJson(cat(ESC, "\n", body(), "\n", code));
 
   it("lists each host with a Test button, and the add form even with none", () => {
@@ -79,7 +79,9 @@ describe("RemoteMachines", () => {
     assertIn('data-res="me@pi"', some);
     assertIn('id="rrefresh"', some);
     assertIn('id="radd-host"', some);
-    assertIn("No remote machines yet", none);
+    assertIn("Nothing added yet", none);
+    assertIn('id="rctr-list"', none);
+    assertIn('id="rctr-find"', none);
     assertIn('id="radd-go"', none);
     assertIn('id="radd-test"', none);
     assertNotIn('id="rrefresh"', none);
@@ -121,6 +123,59 @@ describe("RemoteMachines", () => {
     assertIn("data-copy", made);
     assertNotIn("Made a key", had);
     assertIn("ssh-keygen failed", failed);
+  });
+
+  it("each entry says how it is reached: SSH, or a container and where it runs", () => {
+    const got = runSettings(cat(
+      "process.stdout.write(JSON.stringify([",
+      " routeText({name: 'pi', ssh: 'pi'}), routeText({name: 'pi', ssh: 'me@pi'}),",
+      " routeText({name: 'app', ssh: 'devbox', container: 'focused_hopper', user: 'vscode'}),",
+      " routeText({name: 'db', ssh: null, container: 'redis'}),",
+      " hostsHtml([{name: 'app', label: null, ssh: 'devbox', container: 'c<1>', user: null, tunnel: true}])]));"));
+    assert.deepEqual(got.slice(0, 4), ["SSH", "SSH me@pi", "container focused_hopper on devbox as vscode", "container redis on this computer"]);
+    assertIn("app · container c&lt;1&gt; on devbox · tunnel", got[4]);
+  });
+
+  it("lists the containers found per place, set up or with a form to set them up", () => {
+    const d = {ok: true, places: [
+      {ssh: null, label: "this computer", ok: false, error: "docker is not installed on this computer, or not on PATH"},
+      {ssh: "devbox", label: "Dev box", ok: true, containers: [
+        {name: "focused_hopper", image: "mcr/base", folder: "/src/app", networks: "bridge", remote_user: "vscode", suggest: "app"},
+        {name: "redis", image: "redis", folder: "", networks: "host", remote_user: null, configured: "cache"},
+        {name: "x\"><b>", image: "i", folder: "", networks: "bridge", remote_user: null, suggest: "x"}]},
+      {ssh: "pi", label: "pi", ok: true, containers: []}]};
+    const html = runSettings(`process.stdout.write(JSON.stringify(containersHtml(${JSON.stringify(d)})));`);
+    assertIn("<b>this computer</b> <span class=\"help\">docker is not installed", html);
+    assertIn("<b>Dev box</b>", html);
+    assertIn('data-container="focused_hopper" data-ssh="devbox"', html);
+    assertIn('class="c-name" spellcheck=false autocomplete=off value="app"', html);
+    assertIn('class="c-user" spellcheck=false autocomplete=off value="vscode"', html);
+    assertIn("runs this dev container&#39;s terminals".replace("&#39;", "'"), html.replace(/&#39;/g, "'"));
+    assertIn("set up as cache", html);
+    assertIn("host networking", html);
+    assertNotIn('data-csetup="1"', html.split("set up as cache")[0].split("redis")[1] || "");
+    assertNotIn('"><b>', html.replace(/<b>(this computer|Dev box|pi)<\/b>/g, ""));
+    assertIn("<b>pi</b> <span class=\"help\">no containers running", html);
+    assertIn('data-ctest="0"', html);
+    assertIn('data-cadd="2"', html);
+    assertNotIn('data-csetup="1"', html);
+    const failed = runSettings("process.stdout.write(JSON.stringify(containersHtml({error: 'dispatcher not answering'})));");
+    assertIn("dispatcher not answering", failed);
+  });
+
+  it("a container test shows its warnings, and an unreachable one says so", () => {
+    const [warned, down] = runSettings(cat(
+      "process.stdout.write(JSON.stringify([",
+      " testHtml({ok: true, warn: true, reachable: true, rows: [{mark: 'ok', what: 'container', detail: 'c is running'},",
+      "   {mark: 'WARN', what: 'user', detail: 'set the user to vscode'}]}),",
+      " testHtml({ok: false, reachable: false, container: {name: 'c'}, rows: [{mark: 'MISSING', what: 'container', detail: 'c is exited'}],",
+      "   hint: 'start it'})]));"));
+    assertIn("look at the rows marked check", warned);
+    assertIn('<li class="warn"><b>check</b> user: set the user to vscode</li>', warned);
+    assertIn('rhead miss', warned);
+    assertIn("Cannot reach the container", down);
+    assertIn("start it", down);
+    assertNotIn("data-keyfor", down);
   });
 
   it("the add form offers to install Claude Code, off by default", () => {

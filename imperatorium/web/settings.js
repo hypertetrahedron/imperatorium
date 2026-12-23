@@ -276,16 +276,25 @@ function wireTimes(){
     say("Times shown in " + box.options[box.selectedIndex].text + ".");
   };
 }
+// Pure: how an entry is reached, in words - an SSH machine, or a container
+// on this computer or on one (2026-12-18: a container and its host are two
+// places, and the list says which is which).
+function routeText(h){
+  if (!h || !h.container) return h && h.ssh && h.ssh !== h.name ? `SSH ${h.ssh}` : "SSH";
+  return `container ${h.container} on ${h.ssh || "this computer"}${h.user ? ` as ${h.user}` : ""}`;
+}
 // Each host with how its last poll went (`/api/hosts`), a Test button that
 // checks it piece by piece (`/api/remote/test`, what `remote check` prints),
 // a button that polls them all now - a parked one too - rather than at their
-// next turn, and the form that adds a machine (`remote add`, run by the
-// dispatcher: `/api/remote/add`, followed with `/api/remote/job`).
+// next turn, the containers found on this computer and on each SSH machine
+// (`/api/remote/containers`) with a form to set one up, and the form that
+// adds a machine (`remote add`, run by the dispatcher: `/api/remote/add`,
+// followed with `/api/remote/job`).
 function hostsHtml(hosts){
-  const list = !hosts || !hosts.length ? `<div class="f"><label>Hosts</label><div class="ctl">` +
-    `<span class="help">No remote machines yet. Add one below.</span></div></div>` :
-    `<div class="f"><label>Hosts</label><div class="ctl"><ul class="hosts">` + hosts.map(h =>
-    `<li>${esc(h.label || h.name)}${h.label && h.label !== h.name ? ` (${esc(h.name)})` : ""}${
+  const list = !hosts || !hosts.length ? `<div class="f"><label>Added</label><div class="ctl">` +
+    `<span class="help">Nothing added yet. Set up a container or add a machine below.</span></div></div>` :
+    `<div class="f"><label>Added</label><div class="ctl"><ul class="hosts">` + hosts.map(h =>
+    `<li>${esc(h.label || h.name)}${h.label && h.label !== h.name ? ` (${esc(h.name)})` : ""} · ${esc(routeText(h))}${
       h.tunnel ? " · tunnel" : ""} <span class="hst" data-host="${esc(h.name)}"></span> ` +
     `<button type=button class="small inl" data-test="${esc(h.name)}">Test</button> ` +
     `<button type=button class="small inl" data-remove="${esc(h.name)}">Remove</button>` +
@@ -293,7 +302,14 @@ function hostsHtml(hosts){
     `</ul><button type=button class="small" id="rrefresh">Refresh now</button>` +
     `<span class="help">Polls every host at once instead of on its next turn (every 20 s, ` +
     `longer for a host that is failing).</span></div></div>`;
-  return list + `<div class="f" id="radd"><label for="radd-host">Add a machine</label><div class="ctl">` +
+  const containers = `<div class="f" id="rctr"><label>Containers</label><div class="ctl">` +
+    `<div id="rctr-list"><span class="help">Looking…</span></div>` +
+    `<span><button type=button class="small" id="rctr-find">Look again</button></span>` +
+    `<span class="help">Running containers, found with docker on this computer and on each SSH machine above. ` +
+    `A container is a place of its own: the sessions in a dev container are listed only inside it, so the ` +
+    `machine it runs on never shows them. Set one up to have its sessions polled and reported like a ` +
+    `machine's; their permission requests stay in their own terminal.</span></div></div>`;
+  return list + containers + `<div class="f" id="radd"><label for="radd-host">Add a machine</label><div class="ctl">` +
     `<input type=text id="radd-host" spellcheck=false autocomplete=off placeholder="user@host or an ~/.ssh/config alias">` +
     `<input type=text id="radd-label" spellcheck=false autocomplete=off placeholder="label (optional)">` +
     `<label class="chk"><input type=checkbox id="radd-tunnel" checked> Tunnel: reply to its sessions ` +
@@ -310,13 +326,14 @@ function hostsHtml(hosts){
     `(with a tunnel) and writes the machine into config.json; the dispatcher polls it after a restart.</span>` +
     `</div></div>`;
 }
-const MARK = {"ok": ["ok", "ok"], "MISSING": ["missing", "miss"], "--": ["not yet", "na"]};
+const MARK = {"ok": ["ok", "ok"], "MISSING": ["missing", "miss"], "--": ["not yet", "na"], "WARN": ["check", "warn"]};
 // The answer of /api/remote/test as rows: what is there and what is missing.
 function testHtml(d){
   if (!d || (!d.rows && d.error)) return `<div class="rhead miss">${esc((d && d.error) || "not answered")}</div>`;
-  const head = d.ok ? (d.reachable ? "Connected. Everything it needs is there." : "")
-    : d.reachable ? "Connected, but something is missing:" : "Cannot log in:";
-  return `<div class="rhead ${d.ok ? "ok" : "miss"}">${esc(head)}</div><ul class="rrows">` + (d.rows || []).map(r => {
+  const head = d.ok ? (!d.reachable ? "" : d.warn ? "Connected, but look at the rows marked check:"
+      : "Connected. Everything it needs is there.")
+    : d.reachable ? "Connected, but something is missing:" : d.container ? "Cannot reach the container:" : "Cannot log in:";
+  return `<div class="rhead ${d.ok && !d.warn ? "ok" : "miss"}">${esc(head)}</div><ul class="rrows">` + (d.rows || []).map(r => {
     const [word, cls] = MARK[r.mark] || [r.mark, "na"];
     return `<li class="${cls}"><b>${esc(word)}</b> ${esc(r.what)}: ${esc(r.detail)}</li>`;
   }).join("") + `</ul>` + (d.hint ? `<div class="help">${esc(d.hint)}</div>` : "") +
@@ -324,6 +341,38 @@ function testHtml(d){
       `<div class="rkey" hidden></div>` : "") +
     (d.reachable && !d.ok && !d.configured ? `<div class="help">Add sets up what it can: the binary and the hooks, ` +
       `and Claude Code if you tick the box.</div>` : "");
+}
+// Pure: /api/remote/containers' answer, a list per place. A container an
+// entry already reaches says which; another has Set up, which opens its
+// form: the entry's name (suggested), a label, the user its commands run as
+// (a dev container's remoteUser, else the image's default), and Test / Add.
+function containersHtml(d){
+  if (!d || !d.places) return `<div class="rhead miss">${esc((d && d.error) || "not answered")}</div>`;
+  let i = 0;
+  return d.places.map(p => {
+    const where = p.ssh ? esc(p.label || p.ssh) : "this computer";
+    if (!p.ok) return `<div class="cplace"><b>${where}</b> <span class="help">${esc(p.error || "could not look")}</span></div>`;
+    const list = p.containers || [];
+    if (!list.length) return `<div class="cplace"><b>${where}</b> <span class="help">no containers running</span></div>`;
+    return `<div class="cplace"><b>${where}</b><ul class="hosts">` + list.map(c => {
+      const n = i++;
+      const what = `${esc(c.name)} <span class="hst">- ${esc(c.image)}${c.folder ? ` · ${esc(c.folder)}` : ""}${
+        c.networks === "host" ? " · host networking" : ""}</span>`;
+      if (c.configured) return `<li>${what} <span class="hst">· set up as ${esc(c.configured)}</span></li>`;
+      return `<li>${what} <button type=button class="small inl" data-csetup="${n}">Set up…</button>` +
+        `<div class="cform" id="cform-${n}" data-container="${esc(c.name)}" data-ssh="${esc(p.ssh || "")}" hidden>` +
+        `<label class="cl">Name <input type=text class="c-name" spellcheck=false autocomplete=off value="${esc(c.suggest || c.name)}"></label>` +
+        `<label class="cl">Label <input type=text class="c-label" spellcheck=false autocomplete=off placeholder="optional"></label>` +
+        `<label class="cl">User <input type=text class="c-user" spellcheck=false autocomplete=off value="${esc(c.remote_user || "")}" ` +
+        `placeholder="the image's default user"></label>` +
+        (c.remote_user ? `<span class="help">VS Code runs this dev container's terminals and sessions as ${esc(c.remote_user)}.</span>` : "") +
+        `<label class="chk"><input type=checkbox class="c-tunnel" checked> Tunnel: its sessions report here, and prompts reach them</label>` +
+        `<label class="chk"><input type=checkbox class="c-claude"> Install or update Claude Code in it if it is missing or too old</label>` +
+        `<span><button type=button class="small" data-ctest="${n}">Test</button> ` +
+        `<button type=button class="small" data-cadd="${n}">Add</button></span>` +
+        `<div class="rres" hidden></div><pre class="rlog" hidden></pre><div class="cdone" hidden></div></div></li>`;
+    }).join("") + `</ul></div>`;
+  }).join("");
 }
 // /api/remote/key's answer: the key (made just now, or the one there was)
 // and the one command, run in a terminal, that copies it to the host. The
@@ -352,18 +401,26 @@ async function drawHosts(){
   let d;
   try { d = await get("/api/hosts"); } catch (e) { return; }
   const now = Date.now() / 1000;
-  for (const el of document.querySelectorAll("#set .hst")) {
+  for (const el of document.querySelectorAll("#set .hst[data-host]")) {
     const s = hostState((d.status || {})[el.dataset.host], now);
     el.textContent = "- " + s.text; el.classList.toggle("bad", s.bad);
   }
 }
+// Where the add under way shows: the machine form's log, or the log in the
+// container form whose Add started it.
+let addOut = null;
+function addTarget(){
+  if (addOut && document.body.contains(addOut.log)) return addOut;
+  return {log: document.getElementById("radd-log"), done: document.getElementById("radd-done"),
+    buttons: ["radd-go", "radd-test"].map(id => document.getElementById(id))};
+}
 // The add under way or last finished: its lines, then what comes next.
 function drawAddJob(j){
-  const log = document.getElementById("radd-log"), done = document.getElementById("radd-done");
+  const {log, done, buttons} = addTarget();
   if (!log || !j || !j.job) return;
   log.hidden = false; log.textContent = (j.log || []).join("\n") + (j.running ? "\n…" : "");
   log.scrollTop = log.scrollHeight;
-  for (const id of ["radd-go", "radd-test"]) document.getElementById(id).disabled = !!j.running;
+  for (const b of buttons) if (b) b.disabled = !!j.running;
   done.hidden = j.running;
   if (j.running) return;
   done.innerHTML = j.added
@@ -371,7 +428,7 @@ function drawAddJob(j){
       (j.can_restart ? `<button type=button class="small" id="radd-restart">Restart the dispatcher now</button>`
         : `<div class="help">Restart it with <code>imperatorium restart dispatcher</code>.</div>`)
     : `<div class="rhead miss">${esc(j.host)} was not added: the lines above say why.</div>`;
-  const rb = document.getElementById("radd-restart");
+  const rb = done.querySelector("#radd-restart");
   if (rb) rb.onclick = async () => {
     rb.disabled = true;
     let d;
@@ -403,7 +460,57 @@ async function followAdd(tries = 0){
     else load();
   }
 }
+// /api/remote/containers into the Containers list.
+async function findContainers(){
+  const box = document.getElementById("rctr-list"), again = document.getElementById("rctr-find");
+  if (!box) return;
+  box.innerHTML = `<span class="help">Looking…</span>`;
+  if (again) again.disabled = true;
+  let d;
+  try { d = await post("/api/remote/containers", {}); } catch (e) { d = {error: "dispatcher not answering"}; }
+  box.innerHTML = containersHtml(d);
+  if (again) again.disabled = false;
+}
+// A container form's route and choices, as /api/remote/test and /add take them.
+function containerAsk(f){
+  const v = c => f.querySelector(c).value.trim();
+  return {host: v(".c-name"), label: v(".c-label"), user: v(".c-user"), container: f.dataset.container,
+    ssh: f.dataset.ssh, tunnel: f.querySelector(".c-tunnel").checked, install_claude: f.querySelector(".c-claude").checked};
+}
+async function containerClick(e){
+  const s = e.target.closest("[data-csetup]"), t = e.target.closest("[data-ctest]"), a = e.target.closest("[data-cadd]");
+  if (s) { const f = document.getElementById("cform-" + s.dataset.csetup); f.hidden = !f.hidden; return; }
+  const b = t || a;
+  if (!b) return;
+  const f = document.getElementById("cform-" + (t ? t.dataset.ctest : a.dataset.cadd)), ask = containerAsk(f);
+  if (!ask.host) { say("Give the container a name to be known by.", true); f.querySelector(".c-name").focus(); return; }
+  const out = f.querySelector(".rres");
+  if (t) {
+    t.disabled = true;
+    out.hidden = false; out.innerHTML = `<div class="rhead">Testing ${esc(ask.container)}…</div>`;
+    let d;
+    try { d = await post("/api/remote/test", ask); } catch (x) { d = {error: "dispatcher not answering"}; }
+    out.innerHTML = testHtml(d);
+    t.disabled = false;
+    return;
+  }
+  const buttons = [...f.querySelectorAll("button")];
+  for (const x of buttons) x.disabled = true;
+  let d;
+  try { d = await post("/api/remote/add", ask); } catch (x) { d = {error: "dispatcher not answering"}; }
+  if (!d.ok) { say(d.error || "not started", true); for (const x of buttons) x.disabled = false; return; }
+  out.hidden = true;
+  addOut = {log: f.querySelector(".rlog"), done: f.querySelector(".cdone"), buttons};
+  say(`Adding ${d.host}…`);
+  followAdd();
+}
 function wireHosts(){
+  const list = document.getElementById("rctr-list");
+  // Looked for when the section is first shown (onShow), not on every draw:
+  // it runs docker here and over SSH on each machine.
+  if (list) list.onclick = containerClick;
+  const find = document.getElementById("rctr-find");
+  if (find) find.onclick = findContainers;
   const btn = document.getElementById("rrefresh");
   if (btn) {
     drawHosts();
@@ -476,6 +583,7 @@ function wireHosts(){
     catch (e) { d = {error: "dispatcher not answering"}; }
     if (!d.ok) { say(d.error || "not started", true); go.disabled = test.disabled = false; return; }
     document.getElementById("radd-res").hidden = true;
+    addOut = null;
     say(`Adding ${d.host}…`);
     followAdd();
   };
@@ -636,7 +744,7 @@ async function followJob(kind, pre, onDone, tries = 0){
   if (onDone) onDone(j);
 }
 
-// -- Remote machines: Remove ----------------------------------------------
+// -- Remotes and Containers: Remove ----------------------------------------
 // `remote remove HOST -y --no-restart [--purge]`: its hooks come off the
 // machine and it leaves config.json; the dispatcher polls it until restarted.
 async function removeHost(host, purge, out){
@@ -1032,7 +1140,8 @@ function wireEvents(){
   document.getElementById("evq").oninput = drawEventRows;
 }
 // Read when their category is first opened, not with the whole form.
-const onShow = {service: drawService, events: drawEvents, voice: () => drawVoiceFiles(false), providers: drawProviders};
+const onShow = {service: drawService, events: drawEvents, voice: () => drawVoiceFiles(false), providers: drawProviders,
+  remote: findContainers};
 const shownOnce = new Set();
 function changes(){
   const out = {};

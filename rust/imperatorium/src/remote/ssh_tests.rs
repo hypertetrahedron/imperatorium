@@ -292,6 +292,41 @@ fn a_start_with_no_id_is_not_silently_retried() {
     assert_eq!(fx.calls().len(), 1);
 }
 
+// ---- Ending a host's session
+
+#[test]
+fn a_background_session_is_ended_through_claude_stop() {
+    let fx = Fx::new();
+    fx.rules(json!([{"match": " stop ", "stdout": "stopped\n"}]));
+    assert_eq!(end_session(&host("devbox"), Some("9a286477"), Some(4242)), Ok("stopped"));
+    let cmd = &fx.commands()[0];
+    assert!(cmd.ends_with("$HOME/.local/bin/claude stop 9a286477"), "{cmd}");
+    assert!(!cmd.contains("kill"), "{cmd}");
+}
+
+#[test]
+fn another_session_gets_sigterm_only_while_its_pid_is_still_claude() {
+    let fx = Fx::new();
+    fx.rules(json!([{"match": "kill -TERM 4242", "stdout": "ended\n"}]));
+    assert_eq!(end_session(&host("devbox"), None, Some(4242)), Ok("ended"));
+    let cmd = &fx.commands()[0];
+    assert!(cmd.contains("ps -o args= -p 4242") && cmd.contains("grep -q claude"), "{cmd}");
+    fx.rules(json!([{"match": "kill -TERM 4242", "stdout": "gone\n"}]));
+    assert_eq!(end_session(&host("devbox"), None, Some(4242)), Ok("gone"));
+}
+
+#[test]
+fn nothing_running_needs_no_call_and_a_failure_is_reported() {
+    let fx = Fx::new();
+    assert_eq!(end_session(&host("devbox"), None, None), Ok("gone"));
+    assert!(fx.calls().is_empty());
+    assert!(end_session(&host("devbox"), Some("x; rm -rf ~"), None).is_err());
+    assert!(fx.calls().is_empty());
+    fx.rules(json!([{"match": " stop ", "code": 1, "stderr": "no such session\n"}]));
+    let e = end_session(&host("devbox"), Some("9a286477"), None).unwrap_err();
+    assert!(e.contains("no such session"), "{e}");
+}
+
 // ---- Backoff
 
 #[test]

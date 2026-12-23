@@ -42,7 +42,7 @@ with the Imperatorium mod: the <code>/helpers</code> skill and the tools of
 <ul>
   <li><strong>What it sees</strong>: the brief the session writes, plus exact attachments when asked: the last plan, the last reply, recent turns, files, or a git diff. <code>fork</code> starts it on a copy of the whole conversation.</li>
   <li><strong>What it can do</strong>: read the repository, answer from the brief alone, or do work. A Helper that writes gets a git worktree of its own by default and commits there; its branch shows in the Worktrees tab.</li>
-  <li><strong>Where it shows</strong>: as a row of its session's task list, and as a session of its own under the one that started it. Its permission prompts come to the window like any other.</li>
+  <li><strong>Where it shows</strong>: as a card on the Task Map beside the session that started it, and as a session of its own in the list, marked "↳ helper". Its permission prompts come to the window like any other.</li>
   <li><strong>Limits, if you want them</strong>: a budget per Helper, a daily total per session, and how many run at once. None is set by default.</li>
   <li><strong>Shared Helpers</strong>: a named evaluator that other sessions send work to; started <code>fresh</code>, each request runs on a fork of its brief, so requests never see each other.</li>
 </ul>

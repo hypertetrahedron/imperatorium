@@ -46,6 +46,13 @@ sessions need you next:
   another model review and the first fix, until the reviewers approve or
   the rounds run out (two by default).
   ([Relay](#relay-build-with-one-model-review-with-another))
+- **Constellations: a set of agents from one file.** Name each agent once
+  in a YAML file - its model, from Claude or any provider, its access and
+  its instructions, or a Claude Code agent from `.claude/agents/` - and how
+  they work together: a lead session that sends the others requests, or
+  fixed steps the dispatcher runs. `imperatorium constellation start
+  build-test-review "add CSV export"` starts the lot.
+  ([Constellations](#constellations-a-set-of-agents-from-one-file))
 - **Sessions that ask each other.** With the mod, a session can send
   another session or a Helper a request and get back the exact reply of the
   turn it started. It never arrives as you, and by default you confirm a
@@ -187,8 +194,9 @@ The Settings window does most of this too: Settings > Updates checks, updates,
 installs a given version (newer or older) and rolls back; Settings > Service
 shows the dispatcher, Stream Deck and hotkey and starts, stops or restarts
 each (only from the dispatcher the service runs: a stopped dispatcher is
-started again from a terminal, `imperatorium start`); Settings > Remote
-machines adds, tests and removes machines; Settings > Dictation checks and
+started again from a terminal, `imperatorium start`); Settings > Remotes and
+Containers adds, tests and removes machines, and finds, sets up and tests the
+containers on them and on this computer; Settings > Dictation checks and
 downloads the worker and models; Settings > Event log lists the newest
 hundred events. What still needs the command line is in
 [docs/cli-only-tasks.md](docs/cli-only-tasks.md).
@@ -271,24 +279,25 @@ whichever wrote last. Drag the drawer's top edge to resize it.
 
 A tile opens when you click it (not when the pointer passes over it), and
 the open tile ends in a folded **Tasks** line - `Tasks · 2 shells · 1
-subagent` - that lists what the session has going when clicked: the tool
-call in flight, background shells, Monitors, subagents (with the call each
-is in the middle of beneath it), scheduled wakeups (with when they fire),
-the processes its shells started, its MCP servers, any hook failures, and
-work only Claude Code's Stop hook reports (an MCP task, a workflow), named
-by its description. Beneath it, while the session has any, a folded
-**Watches** line - `Watches · 2` - lists each **artifact watch**: the live
-subscription Claude Code arms on an artifact the session publishes, so
-comments reach it. Claude Code reports a watch as a running monitor, but
-nothing waits on it: it is not counted as a task, it does not hold back
-*waiting for you*, and clicking it opens the artifact. A named subagent
-(a teammate) is counted only while it works: Claude Code keeps listing it
-as running after it has gone idle, and the session's transcript is what
-says which it is.
+subagent` - that counts everything the session has going. Since 2026-12-18
+the [Map](#map-how-the-agents-on-a-task-are-arranged) draws most of it -
+background shells, Monitors, subagents and teammates, the processes its
+shells started, its Helpers, what it scheduled and its artifact watches -
+and the **Map** button beside the header shows the session there. The list
+keeps the rest: the tool call in flight, any hook failures, and work only
+Claude Code's Stop hook reports (an MCP task, a workflow), named by its
+description. An **artifact watch** is the live subscription Claude Code
+arms on an artifact the session publishes, so comments reach it. Claude
+Code reports a watch as a running monitor, but nothing waits on it: it is
+not counted as a task and it does not hold back *waiting for you*. A named
+subagent (a teammate) is counted only while it works: Claude Code keeps
+listing it as running after it has gone idle, and the session's transcript
+is what says which it is. The session list no longer nests a fork or a
+Helper's session under its parent: its ↳ mark shows it on the Map.
 What ended in the last half hour - with how it ended (done, failed, killed,
 stopped, timed out) - waits under its own folded **Recently completed (N)**
-row, so it never crowds the list until you open it. Click an item to see it
-in place of the chat:
+row, so it never crowds the list until you open it. Click an item there, or
+*Show output* on its Map pill or card, to see it in place of the chat:
 
 - a shell's or Monitor's output, live, with **Copy output**, **Copy path**
   and **Ask Claude to stop it** (asked twice; it sends the session a prompt
@@ -699,11 +708,12 @@ a route cannot be added without choosing one:
   `/api/session/op`.
 - **person** - the window, or a process that is not inside a Claude Code
   session or Helper (the CLI at a terminal, the Stream Deck):
-  `/api/decide`, `/api/new`, `/api/resume`. Read off the connection's
+  `/api/decide`, `/api/new`, `/api/resume`, `/api/constellation/new`. Read off the connection's
   owning process and its ancestors (a `claude` process, a pid a session file
   names, a running Helper's), never from the body; on Windows a caller whose
   process cannot be read is refused.
 - **any** - the handler decides: dispatch, the queue, Helpers, Relays,
+  constellations (a session may start a flow one, never a led one),
   requests between sessions, watches and proposals, focus, prefs.
 - **mod** - the mod's token: `/api/mod/beat`, `/api/mod/check`.
 
@@ -763,7 +773,7 @@ machine set on forging it.
 | GET | `/api/history` | `?q=&folder=&sort=modified\|created\|oldest\|title\|size&days=` - search past sessions; also lists every folder with its count |
 | POST | `/api/resume` | `{session_id, where: window\|background, fork, prompt}` |
 | POST | `/api/new` | `{session_id, cwd, close}` - a fresh session in that project, in a new tab; answers its `session_id`. With `close`, the old session is then ended (typed `/exit`, killed if it stays) |
-| POST | `/api/close` | `{session_id}` - end a running local session and its terminal tab; one no longer running is taken off the list (`how: "gone"`) |
+| POST | `/api/close` | `{session_id}` - end a running local session and its terminal tab; one no longer running is taken off the list (`how: "gone"`). A host's session is ended over SSH (`claude stop` for a background one, SIGTERM otherwise) and taken off the list; one with nothing running there just goes |
 | POST | `/api/dismiss` | `{session_id, force?}` - take a local session with no process off the list until it starts again; `force` (Remove anyway) takes one off whose process still runs, or a host's that is not answering, ending nothing |
 | POST | `/api/x/send` | `{to, text, attach?, wait?, key?, follow?}` - a request to a session or Helper; the receipt, with the reply when it ended within `wait`. The caller is read off the connection (Requests between sessions) |
 | POST | `/api/x/start` | `{model, brief, attach?, access?, where?, fork?, name?, serve?, keep?, fresh?, budget?, wait?}` - a Helper, its brief its first request |
@@ -983,13 +993,32 @@ does:
 *A session with two Helpers and a request to another session, the hosts each
 row reached, a session's scheduled job, and the timeline. (Demo data.)*
 
+- **Only what is active shows** (2026-12-19): a card while it works, waits
+  on background work or needs you, or did within Settings > Task Map >
+  Active window (60 seconds unless changed, 25 at least since remote
+  machines report every 20); what needs you always, however long it has
+  waited; a card while anything it started is active, so none is left
+  without its starter; a session using a host, a running shell or monitor,
+  an MCP server it called within the window, or a scheduled job that has
+  not fired yet (a repeating one stays). An open request makes both its
+  cards active. What is not active folds: under its starter into a *+N
+  inactive* card, at a row's end into the *+N more* pill, and whole rows
+  into the Map Bar's *N inactive* count; each opens with a click.
+  Settings > Task Map > What is not active set to *hide* leaves them off
+  instead. *Show inactive* in the Map Bar shows everything of the last
+  hour, the inactive faded and with no lines to them. A card on the map
+  but doing nothing itself is drawn a little quieter, and the card picked
+  stays while it is picked. Its details say when it was last active; the
+  timeline has the same cards as the map, so what is folded or left off is
+  not on it either.
+
 - **Each session you started is a row, its work a tree to the right**: a
   solid line from a session to each Helper, Relay or fork it started.
   More than five children fold into a *+N more* card until you open it.
 - **Requests are dashed lines** from the session that asked to the one
-  asked, blue while open, grey once they end (the last hour; *Finished
-  requests* hides those). A session that only sent or got a request still
-  gets its own row.
+  asked, blue while open, grey once they end (within the active window;
+  *Show inactive* shows the last hour's). A card's details list all of its
+  requests of the last hour.
 - **Shared Helpers** (a named evaluator other sessions send to) sit in the
   row of the session that started them; a fresh evaluator's forks, one per
   request, fold under it.
@@ -1004,17 +1033,28 @@ row reached, a session's scheduled job, and the timeline. (Demo data.)*
   prints matches it exactly; failing that, its `-n` name on that host
   within minutes of the command (drawn fainter: probably). Finished
   sessions are faded and leave the map after an hour.
-- **Idle shared Helpers** fold into the Map Bar's *N idle shared Helpers*
-  button while nothing is asked of them, they do no work and reach no host.
+- **What a session has going itself** (2026-12-18, from its tile's task
+  list): its subagents and teammates are one card beside it (named for the
+  subagent when there is one, else *N subagents*); its background shells
+  and Monitors, the artifacts Claude Code watches for it and its MCP
+  servers (one pill for them all; the status bar's MCP chip counts them)
+  are pills at the start of its row's pills, before its hosts, never folded
+  into *+N more hosts*. Its card says how many processes its shells started
+  and when its hooks are failing. *Show output* (or *Show*) in a pill's or
+  card's details opens it in place of the chat, as the tile's rows did.
+  The MCP pill says which server is answering a call, or when one was last
+  called; MCP servers never called do not keep a session on the map.
+- **A request waiting for you to confirm** (one a session proposed, which
+  Fleet also lists) is an amber dotted line; either card's details have
+  **Send it** and **Decline**.
 - **States** use the session list's marks; whatever needs you pulses
   amber. *Focus: needs you* fades everything else except what it hangs from
-  and who it is waiting on. *All sessions* adds the sessions working on
-  their own.
+  and who it is waiting on.
 - **Click a card** for its details: model, where it works, who started it
   and when, cost, what it is doing, its requests, and Open conversation,
   Stop turn, Compact and End (Stop Relay for a Relay). **Double-click** opens
   its conversation.
-- **The timeline** under the map has a row per card: working, waiting on
+- **The timeline** under the map has a row per card on the map: working, waiting on
   background work, needing you, the Relay's check and review, from the
   dispatcher's own sample every few seconds over the last two hours (kept
   in memory, so it starts again when the dispatcher restarts).
@@ -1033,13 +1073,13 @@ row reached, a session's scheduled job, and the timeline. (Demo data.)*
   or was asked by and the hosts it reached, and fades the rest.
 - **Hosts** (the Network area, 2026-12-12): the hosts each row reached are
   pills at the end of the row, repeated in every row that reached them ("in
-  2 rows"), with no lines. The Map Bar's *Network* button cycles through
-  three settings: *last 30 s* (the default: hosts open now or reached within
-  Settings > Task Map > Active network window, 30 seconds unless changed,
-  25 at least since remote machines report every 20), *last hour*, and
-  *off*. Addresses go newest first. A row with more than eight hosts shows
-  seven (those open now, then the latest reached) and a *+N more hosts*
-  pill that opens the rest. Two sources make them, neither
+  2 rows"). Since 2026-12-19 a thin line joins each card to every pill it
+  is actively using (green while a connection or process is open); none
+  runs to what it is not. The Map Bar's *Network* button shows or hides
+  them. Addresses go newest first. A row with more than eight active hosts
+  shows seven (those open now, then the latest reached); they and what is
+  not active fold into a *+N more* pill that opens the rest. Two sources
+  make them, neither
   needing administrator rights:
   - **What the tool calls name**, read by the PreToolUse hook on the
     session's machine: WebFetch's host, Web search, a remote MCP server's
@@ -1385,12 +1425,11 @@ A session whose mod predates this is asked to stop the task instead. See
 `docs/research-stop-all.md`.
 
 **In the window:**
-- A session's Helpers are rows of its tile's task list (mark "help"),
-  running and recently ended. Each opens to its model, brief and answer,
-  with Stop while it runs, and "asks you" when one of its permission prompts
-  waits.
-- A Helper's own session is nested under the session that started it,
-  marked "↳ helper".
+- A session's Helpers are cards on the [Map](#map-how-the-agents-on-a-task-are-arranged),
+  beside the session that started them (since 2026-12-18 no longer rows of
+  its tile's task list). Double-click one to open its conversation.
+- A Helper's own session is marked "↳ helper" in the session list; the mark
+  shows it on the Map.
 - An answer delivered into the session after the wait shows in its chat as a
   folded Helper Block: the model, the outcome, the cost and the title, with
   the answer beneath.
@@ -1500,8 +1539,8 @@ A message naming one model ("have this reviewed by gpt") is sent at once
 with no model call. `relay.planner: false` turns the planner off, and
 `relay.planner_model` picks another model.
 
-**How it runs.** The steps are Helpers, so each one is a row in the
-session's task list, with Stop. The implementer's permission prompts park
+**How it runs.** The steps are Helpers, shown on the Relay's card on the
+Map, with Stop Relay. The implementer's permission prompts park
 in the window like any session's. The reviewer reads only. The same model
 cannot review its own work. The Helper limits in Settings apply to each
 step.
@@ -1516,8 +1555,167 @@ A check runs unprompted, as you, in the Relay's worktree. The window and
 `relay` tool) only one `config.json` already lists, in `relay.checks` or a
 recipe's `check` - leaving it out uses the project's own.
 
-## How dispatch actually works
+## Constellations: a set of agents from one file
 
+(2026-12-20, `docs/research-agent-teams.md`.) A **constellation** is a set
+of predefined agents working together, written down once in a YAML file and
+started by one command:
+
+```
+imperatorium constellation new                    # copies the four built-ins into .imperatorium/constellations/, to edit
+imperatorium constellation start build-test-review "add CSV export to the report page"
+```
+
+Each agent has its own model (any Imperatorium can name: Claude, or a
+provider's), its own access (`none`, `read`, `write`) and its own
+instructions. Every agent is a real Claude Code session, so it shows on the
+Map, its permission prompts park in the window, its spend is counted, and
+Stop ends it.
+
+**Two shapes.**
+
+- **Led** (`lead: NAME`): the lead is a new session in a terminal tab, one you
+  can talk to. Its first message is its instructions, its members (name,
+  description, access) and the task. It sends a member a request by its
+  short name (`send {to: "coder", text, wait}`). A member is a Helper,
+  started on the first request sent to it, and it keeps its own
+  conversation between requests.
+- **Flow** (`flow: [...]`): the dispatcher runs fixed steps, as a Relay
+  does, and no model decides what happens next. Its outcome comes back into
+  the session that started it, as a folded block.
+
+```yaml
+version: 1
+name: build-test-review
+description: A lead splits the task; a coder builds, a tester tests, a reviewer checks.
+where: worktree          # one worktree for the whole constellation (default when an agent writes)
+budget_usd: 8            # the whole constellation: every member stops past it
+lead: lead
+agents:
+  lead:
+    model: opus
+    access: read         # a lead that reads cannot edit (Edit, Write and NotebookEdit are disallowed)
+    instructions: |
+      Split the task into steps. Send each to the coder, then have the tester
+      test it and the reviewer review git diff {{start}} ...
+  coder:
+    agent: implementer   # .claude/agents/implementer.md: its body, model, description, effort
+    access: write
+    instructions: Also run the checks and commit.   # added after the agent's own body
+  tester:
+    model: sonnet
+    access: write
+    instructions_file: roles/tester.md               # relative to this file
+  reviewer:
+    model: gpt-6.2 sol
+    access: read
+    description: Reviews a change; reads only.
+    instructions: "Report real problems with file:line. End with VERDICT: APPROVE or VERDICT: CHANGES."
+```
+
+A flow's steps:
+
+```yaml
+flow:
+  - step: planner                     # prompt: defaults to the task (then, later, the task and the step before's reply)
+    prompt: "Plan this: {{task}}"
+  - parallel:                         # at once; each one's reply is {{NAME.output}}
+      - step: coder
+        prompt: "{{task}}\n\nThe plan:\n{{planner.output}}"
+      - step: docs
+        attach: [diff:start]          # the change since the constellation started; any Helper attachment
+  - review_loop:                      # check, every reviewer on the change, the fixer on their findings
+      fixer: coder
+      reviewers: [reviewer, second]
+      check: project                  # config.json relay.checks; or a command; or left out
+      rounds: 2                       # 1-5; approved only when every reviewer approves
+```
+
+**The file.**
+
+| Key | Meaning |
+|---|---|
+| `version` | `1` (required) |
+| `name`, `description` | Its name (lowercase, digits, `-`, `_`) and what it is for |
+| `inputs` | More placeholders it needs: `--input NAME=VALUE` on the command line |
+| `model`, `provider` | The default for agents that name none |
+| `budget_usd` | The whole constellation's spend; its members are stopped past it |
+| `where` | `worktree` (default) or `here` |
+| `lead` / `flow` | One of them: the lead agent, or the steps |
+| `agents.NAME` | `model`, `provider`, `access` (default `read`), `description`, `instructions` / `instructions_file` / `agent`, `can_ask`, `budget_usd`, `effort`; the lead also `permission_mode` |
+
+- **Placeholders**: `{{task}}`, `{{name}}`, `{{id}}`, `{{start}}` (the commit
+  it started from), `{{cwd}}` and the file's `inputs`, in instructions and
+  prompts; `{{NAME.output}}` and `{{previous.output}}` in a flow's prompts.
+  A placeholder it does not know is a mistake in the file.
+- **`can_ask`**: whom an agent may send requests to. Left out, the lead may
+  ask every member and a member asks no one. A member that may ask is told
+  whom, and how.
+- **`agent:`** reads a Claude Code agent definition by its `name` (or file
+  name) from the project's `.claude/agents/`, its main checkout's, then
+  `~/.claude/agents/`. Its body becomes the instructions; its `model`,
+  `description` and `effort` are used unless the file sets them. Its
+  `permissionMode` and `tools` are not: `access` decides, as for any Helper.
+- **Where they work**: when an agent writes and `where` is `worktree`, the
+  constellation gets one worktree from the current branch, and every agent
+  works there. **Agents that write take turns**: a request to a writing
+  member waits while another writing member works, so two never edit at
+  once.
+- **Each member is told its instructions before every turn**
+  (`--append-system-prompt`, keeping Claude Code's own prompt), with who it
+  is, what it may do, and whom it may ask.
+- Anchors and aliases (`&x`, `*x`) work, so several agents can share one
+  set of instructions.
+
+**Finding one.** `start` and `check` take a file's name (its file name or its
+`name:`), looked for in the project's `.imperatorium/constellations/`, its
+main checkout's, then `<config home>/constellations/`; or a path to a file.
+
+**Starting one.**
+
+- **From the command line**: `imperatorium constellation start NAME [TASK]
+  [--input K=V] [--cwd DIR]`; `check NAME` (does it read, are its models
+  found), `new [TEMPLATE] [--home]`, `files`, `list`, `show ID`, `stop ID`.
+- **From the window**: New session > Constellation (the picked project's,
+  with the task box for its task), or a message ending *with constellation
+  NAME* (or *with the NAME constellation*), which starts it at once - the
+  rest of the message is its task. Nothing asks first: you answer for your
+  own files (user decision, 2026-12-20).
+- **From a session**: the `constellation` tool of `imperatorium mcp` (list,
+  check, start, show, stop).
+
+**What a session may start.** A led constellation opens a new session, and
+only the person starts sessions (as `/api/new`), so a session or Helper
+can start only a flow. A flow's `check` command runs unprompted, as you:
+one a session starts must be `check: project` or a command config.json
+already lists (`relay.checks`, a recipe's). The window and your own command
+line start either, with any check.
+
+**On the Map.** A flow is one card, like a Relay's, its agents on a strip
+with those working now marked, and Stop constellation in its details. A led
+constellation's lead card says LEAD and its members' cards MEMBER, each
+named for its member.
+
+**When it ends.** A flow ends `approved`, `done`, `unresolved`, `failed`,
+`stopped` or `over_budget`. A led one ends `stopped` (Stop, or `stop`),
+`ended` (its lead session closed: its members are stopped), or
+`over_budget`. Stop ends every member and cancels what was queued for them;
+a led constellation's lead session stays open for you.
+
+**Templates.** `build-test-review` (led: lead, coder, tester, reviewer),
+`build-review` (a flow: coder, then a review loop), `plan-build-review` (a
+planner first) and `council` (three reviewers at once, then a chair). They are built in:
+every project can start them by name, and a file of the same name in the
+project's or your constellation folder takes a built-in's place.
+
+Each constellation is kept in `constellations/<id>/` beside the state:
+`constellation.json`, each review and each check's output. The HTTP API is
+`POST /api/constellation`, `/api/constellation/check`,
+`/api/constellation/stop` and `/api/constellation/new`, and `GET
+/api/constellation?id=`, `/api/constellations` and
+`/api/constellation/files?cwd=`.
+
+## How dispatch actually works
 With the mod installed, the next paragraphs describe the fallback: sessions
 without a live mod.
 
@@ -1727,13 +1925,13 @@ An agent can set work for later - a wakeup, a cron job, a task in the
 machine's own scheduler - and then act hours or days after your last prompt.
 **Scheduled** lists it (2026-12-14):
 
-- **On the open session's tile**, a folded *Scheduled · N* line below
-  Watches, soonest first: what set it, when it runs next ("14:07 · in 3 h"),
-  whether it repeats. A row opens the whole prompt, the details and **Show
-  where it was set**, which scrolls the chat to the call that made it.
 - **On the Map**, a pill at the end of the session's row for each, after its
-  hosts, picked as a host is (Map Bar: *Scheduled*). A session with only a
-  scheduled job still gets a row.
+  hosts, picked as a host is (Map Bar: *Scheduled*): what set it, when it
+  runs next, whether it repeats. A session with only a scheduled job still
+  gets a row. Its details' **Show in the session** opens the whole prompt in
+  place of the chat, with **Show where it was set**, which scrolls the chat
+  to the call that made it. (Until 2026-12-18 the open tile listed them too,
+  on a *Scheduled · N* line.)
 - **In the chat**, each run of a job is a *scheduled job ran* note with its
   time, its cron and job id, and the prompt it sent. Claude Code records
   that prompt as meta and the chat would not show it otherwise.
@@ -1916,8 +2114,41 @@ expires, the context size and the model - so a remote session gets the cache
 countdown, the `cold` badge and the cache-expired bar with its cost, as a
 local one does.
 
-A host entry with `"container": NAME` is a container, reached by `docker exec`
-on this machine or on the SSH host named by `"ssh"`.
+**Containers.** A host entry with `"container": NAME` is a container, reached
+by `docker exec` on this machine (`"ssh": false`) or on the SSH host named by
+`"ssh"`, as `"user"` when it has one (`docker exec -u`). A container is a place
+of its own, with its own home and its own `claude agents`: the sessions VS Code
+runs in a dev container are listed only inside it, so the entry for the machine
+it runs on never shows them. Each needs an entry, and the two live side by side:
+
+```json
+{"name": "devbox", "claude": "$HOME/.local/bin/claude", "tunnel": true},
+{"name": "app", "ssh": "devbox", "container": "focused_hopper", "user": "vscode",
+ "claude": "$HOME/.local/bin/claude", "tunnel": true}
+```
+
+Settings > Remotes and Containers writes these: under **Containers** it lists
+what `docker ps` finds running on this computer and on each SSH machine
+above, says which ones an entry already reaches, and has **Set up…** for the
+rest - a name (a dev container's folder name, suggested), the user (a dev
+container's `remoteUser`, suggested: the sessions run as it, and another
+user's `claude agents` lists none of them), **Test** and **Add**, which does
+what `remote add` does inside the container. `imperatorium remote add NAME
+--container C [--ssh HOST] [--user U]` is the same from a terminal.
+
+**Test** on a container looks at it from where it runs first: whether it is
+running (or gone - VS Code gives a rebuilt dev container a new name, so set
+the new one up), then the user and home its commands run as, Claude Code,
+the binary and the hooks inside it, and the sessions `claude agents` lists
+there, as the dispatcher will poll them. It warns when the user is not the
+dev container's `remoteUser`, and when the container uses host networking on
+a machine with a tunnel: its hooks post to `127.0.0.1:8792`, which is then
+the machine's, held by the tunnel.
+
+A container's hooks come back through `hook-relay`, one way, so its sessions'
+permission requests are answered in their own terminal: `remote add` leaves
+the permission hook out of a container (it installed it until 2026-12-18,
+and those requests never reached the window).
 
 Remote projects are host-qualified - `developmenthost1/bookoferrantpages` -
 because that name also exists locally, and firing at the wrong machine is the
@@ -1932,7 +2163,7 @@ one. Its sessions stay on the list for 30 minutes from its last answer,
 marked as not answering, with the error and the next try; a prompt to one
 is refused with why. The Host Line under the session filter names each
 machine that is not answering, and it and each such tile have **Retry
-now**. Settings > Remote machines shows how each host's last poll went and
+now**. Settings > Remotes and Containers shows how each host's last poll went and
 has **Refresh now**, which polls every host at once, a parked one too. Each host
 has a **Test** button (what `remote check` prints for it), and **Add a
 machine** does `remote add` from the window: test the connection first, then
@@ -1966,7 +2197,12 @@ was the first design and it was wrong - it took away the ability to say yes.
 what it is allowed to do - `settings.json`, `policy.json`, the hooks,
 the policy code, or `--dangerously-skip-permissions`. There is no legitimate
 mid-task reason to touch those, and the risk is an agent widening its own
-authority. Secrets (`.env`, `id_rsa`, `.aws/`, `*.pem`) are never
+authority. Reading one is not changing it: since 2026-12-18 a read-only tool
+(Read, Grep, Glob) on one of them is asked about ("reads this system's own
+controls"), so you can let a session diagnose its setup. The dispatcher's
+`state.json` is the exception: it holds every session's hook token, and a
+read of it is refused. A shell command naming a control is still refused,
+read or not. Secrets (`.env`, `id_rsa`, `.aws/`, `*.pem`) are never
 auto-approved, but they are asked about rather than refused: you may have good
 reason to let Claude read one.
 

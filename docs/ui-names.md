@@ -76,9 +76,9 @@ the Chat Matrix; everything else is filled in by the script).
       in the open tile's top right corner (end of its Name Line), on no closed tile
     - Name Line `.n`: App Icon (or VS Code Icon), Worktree Icon, Host Badge
       (`.hb`, a remote session's machine), Pin Star, New Badge, Fork Mark
-      (`.fork`, ↳ on a fork nested under the session it came from) or Helper
-      Mark (`.fork.helper`, "↳ helper" on a Helper's own session nested under
-      the session that started it; 2026-12-04)
+      (`.fork`, ↳ on a fork) or Helper Mark (`.fork.helper`, "↳ helper" on a
+      Helper's own session; 2026-12-04); a click shows its card on the Map
+      (`[data-mapof]`; since 2026-12-18 the list no longer nests them)
     - Unreachable Line `.w.unr`: in place of the Window Title Line while the
       session's machine is not answering, with Retry Now
     - Window Title Line `.w`
@@ -86,11 +86,12 @@ the Chat Matrix; everything else is filled in by the script).
     - Meta Line `.m` (open tile only): what it has running; its idle time,
       context and cost moved to the Status Line, its PR Badge to the Session
       Subtitle (2026-12-07)
-    - **Task List** `.tk`: Tasks Header `.tkh`, Task Rows `.tki` (Kind Mark
-      `.k`, plain text; Fresh-Output Dot `.live`, pulses). A Helper Row
-      (kind `helper`, mark "help", 2026-12-04) is one of the session's
-      Helpers; its Asks-You Chip (`.st.bad`, "asks you") shows while one of
-      its permission prompts waits for you
+    - **Task List** `.tk`: Tasks Header `.tkh` (counts everything running),
+      Map Button (`.tkmap`, `[data-tasks-map]`: the session on the Map), Task
+      Rows `.tki` (Kind Mark `.k`, plain text; Fresh-Output Dot `.live`,
+      pulses) for what the Map does not draw: the tool call in flight, Stop-hook
+      tasks, Recently Completed. Since 2026-12-18 shells, Monitors, subagents,
+      processes, Helpers, the Scheduled Line and the Watches Line are the Map's
 
 **2. Main Area** `#main`
 - **Cache Bar** `#coldbar`: above the Decision Bar, at the chat's bottom
@@ -251,9 +252,16 @@ opens from the Prompt Box
 - Project List `#projects`, made of Project Rows (`.p`)
 - Permission Mode `#nmode`, Model `#nmodel`, Effort `#neffort`
 - Provider Mode Note `#nmodenote`: whose starting mode a provider's model put in Permission Mode
+- Constellation Field `#ncrow` (2026-12-20): the **Constellation List**
+  `#ncon` - the constellations the picked project can start (None - one
+  session, the default; a file that does not read is listed, disabled) - and
+  the **Constellation Note** `#nconnote`. Picking one greys out Permission
+  Mode, Model, Effort and the Background Option (its file sets them) and
+  shows the Task Box; Start starts it (POST /api/constellation)
 - Background Option `#nbg`: start it in the background
 - Task Box `#ntask`: a background session's task (shown when it starts in the
-  background or on a host; filled from the Prompt Box; empty starts it idle)
+  background, on a host, or as a constellation; filled from the Prompt Box;
+  empty starts it idle)
 - Remote Note `#nbnote`, Start `#nstart`, Cancel `#ncancel`, Key Hints `.keys`
 
 **6. Path Menu** `#pathmenu`: a click on a Path in the chat - the path
@@ -288,6 +296,10 @@ window is the way back (2026-12-15). The Map's own window (`/map`,
 
 The Map is laid out by depth (2026-12-13): a **Map Row** (`.mband`) per session you started, the **No-Starter Row** (`.mband.orphan`, labelled *No starter on the map*) on top; **Host Pills** (`.mcard.mnet`, `data-mapnode="net:..."`) at the end of each row; **Map Lines** (`#mapcanvas path`: `.start`, `.start.cmd`, `.req.open`, `.req.done`; `.far` when not joined to the card picked), each leaving its card at a **Line Dot** (`.mnetport`) and bridging where it crosses another. The Map Bar's *Network* and *Claude Code traffic* toggles (`data-mapopt=network`, `claude`) show the hosts and Claude Code's own traffic.
 
+A **Constellation Card** (2026-12-20, kind word CONSTELLATION, `.mk.k-constellation`) is a flow constellation, like a Relay's card: its name and task, its agents, and a **Members Strip** (`.ml.strip`) with those working now marked (`.cur`); its details list the agents and steps, with **Stop constellation** (`data-mapact=constellation_stop`). A led constellation has no card of its own: its lead session's card says LEAD and its members' cards MEMBER, named for the member, with *in NAME* on their second line and a Constellation row in their details.
+
+Only what is active shows (2026-12-19): **Resource Lines** (`#mapcanvas path.res`, `.res.live` while open) join a card to each pill it is actively using; the **Inactive Fold** (`.mcard.more.idle`, `[data-mapidle]`, *+N inactive*, opened *Fold N inactive*) under a card holds what it started that is not active; the row's **More Pill** (`.mcard.mnet.more`, `[data-maphosts]`, *+N more*) holds its inactive pills and the hosts past eight; the **Inactive Count** in the Map Bar's foot (`#mapfoot [data-mapopt=inactive]`) the rows not active; **Show inactive** (`data-mapopt=inactive`) shows them all, faded (`.mcard.idle`); a card on the map doing nothing itself is `.mcard.quiet`.
+
 - **Matrix Grid** `#grid`
 - **Matrix Tile** `.tile`
   - Tile Header `.th`: State Dot (pulses while working), Tile Name
@@ -320,7 +332,15 @@ The Map is laid out by depth (2026-12-13): a **Map Row** (`.mband`) per session 
   their `data-find` words): Updates' **Roll Back** `#rollf` (shown while a
   previous binary is kept) and **Install a Version** `#pinf`; Dictation's
   **Model Files** (`#vfst`, Check `#vfcheck`, Download `#vfget`, its log
-  `#vflog`); Remote machines' **Remove** `[data-remove]` on each host.
+  `#vflog`); Remotes and Containers' **Remove** `[data-remove]` on each host.
+- **Remotes and Containers** `#sec-remote` (2026-12-18, was Remote machines):
+  **Added** (each entry with its route: SSH, or a container and where it
+  runs; Test `[data-test]`, Remove `[data-remove]`, Refresh now `#rrefresh`),
+  **Containers** `#rctr` (the list `#rctr-list`, per place `.cplace`;
+  **Set up…** `[data-csetup]` opens a container's **Container Form**
+  `.cform` with Name `.c-name`, Label `.c-label`, User `.c-user`, Test
+  `[data-ctest]` and Add `[data-cadd]`; **Look again** `#rctr-find`), and
+  **Add a machine** `#radd`.
 - **Service Section** `#sec-service`: **Service Parts** `#svc`, a row per
   part (dispatcher, Stream Deck, hotkey) with its state and Start / Stop /
   Restart `[data-svc][data-part]`, then Restart everything and Stop

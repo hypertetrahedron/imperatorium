@@ -14,6 +14,27 @@ are optional.
 
 ### Added
 
+- Constellations: a set of agents from one YAML file, each with its own
+  model (Claude or a provider's), access and instructions, started by one
+  command (`imperatorium constellation start NAME "task"`), New session >
+  Constellation, or a message ending *with constellation NAME*.
+  - Led: the lead is a new session told its members; it sends each a
+    request by its short name, and the member (a Helper) starts on its first.
+  - Flow: steps, parallel steps and a review loop (check, reviewers, fixer,
+    rounds) run by the dispatcher; the outcome comes back to the session that
+    started it.
+  - Instructions inline, from a file, or from a Claude Code agent in
+    `.claude/agents/`; `can_ask` says who may ask whom; one budget for the
+    whole; one worktree when an agent writes, writing agents taking turns.
+  - `constellation check` reports every mistake in a file and any model not
+    found. Four are built in (build-test-review, build-review,
+    plan-build-review, council): every project can start them, and
+    `constellation new` copies them into the project to change them.
+  - On the Map, a flow is one card; a led one's lead and members say so.
+    A member waiting for you to allow a tool turns the card to *needs you*
+    and names it.
+  - A session may start a flow constellation (the `constellation` tool),
+    never a led one, and a flow's check command only if config.json lists it.
 - The Task Map: how the sessions, Helpers, Relays and forks on each task are
   arranged. The Map button beside the Chat Matrix's shows it in the chat's
   place, and Pop out moves it to a window of its own.
@@ -31,13 +52,21 @@ are optional.
   fetches, ssh, git remotes, curl, package managers, MCP servers) and from
   what its processes connect to, on remote hosts too. No administrator rights
   are needed.
-  - The Network button cycles last 30 s (the default), last hour and off.
-    Settings > Task Map sets the seconds (`map.active_network_seconds`).
+  - The Network button shows or hides them.
   - Addresses are listed newest first.
-  - A row with more than eight hosts shows seven and a "+N more hosts" pill.
+  - A row with more than eight active hosts shows seven and a "+N more" pill.
+- The Map shows active work: a card only while it was active in the last
+  `map.active_seconds` (60 by default; Settings > Task Map), a card while
+  anything it started is active, what needs you always, a scheduled job
+  until it fires. What is not active folds into "+N inactive" cards, the
+  row's "+N more" pill and a count in the Map Bar, or is left off
+  (`map.inactive`). Lines join each card to the resources it is using.
+  Show inactive shows the last hour, faded; it replaces All sessions and
+  Finished requests. An MCP server counts as active by its last call. The
+  timeline has the same cards as the map.
 - Scheduled: what a session set to run later (`ScheduleWakeup`,
   `CronCreate`, `schtasks`, `crontab`, `at`, systemd timers, launchd) is
-  listed on its tile and as pills on the Map. Windows tasks on this machine
+  listed as pills on the Map. Windows tasks on this machine
   are checked with Windows every minute. Each run of a job shows in the chat with the prompt
   it sent.
 - Requests between sessions: a session can send another session or a Helper
@@ -93,8 +122,8 @@ are optional.
     Worktrees tab. `fork` starts it on a copy of the whole conversation.
   - Esc on the turn that waits for a Helper stops it. One in the background
     keeps going and reports back. Helpers stop when their session ends.
-  - In the window, a session's Helpers are rows of its tile's task list, and
-    a Helper's own session sits under the one that started it. Settings has
+  - In the window, a session's Helpers are cards on the Map beside it, and
+    a Helper's own session is marked "↳ helper" in the list. Settings has
     a Helpers section.
   - Its answer comes back to the session that asked. If it finishes later,
     the answer is queued into that session and starts a turn there.
@@ -228,7 +257,38 @@ are optional.
   the worker and models; and an Event log. Each asks before anything that
   cannot be taken back.
 
+- Settings > Remotes and Containers (was Remote machines) finds the
+  containers running on this computer and on each SSH machine, and sets one
+  up from the window: Set up… suggests a name and, for a dev container, the
+  user VS Code runs it as. Its sessions are then polled and report in like a
+  machine's. Test on a container says whether it is running, which user and
+  home its commands run as, and how many sessions `claude agents` lists
+  there, and warns about a user other than the dev container's or host
+  networking that collides with a tunnel. `remote add` takes `--container`,
+  `--ssh` and `--user`, and a container entry takes `"user"`.
+
 ### Changed
+
+- A read-only tool (Read, Grep, Glob) on one of Imperatorium's own controls
+  (`settings.json`, `config.json`, `policy.json`, the installed binary or
+  mod) is asked about instead of refused, so you can let a session diagnose
+  its setup. Changing one is still refused, as is reading `state.json` (it
+  holds the hook tokens) and any shell command naming a control.
+- The Map takes over most of a session tile's task list. A session's
+  subagents and teammates are a card beside it. Its background shells,
+  Monitors, artifact watches and MCP servers are pills before its hosts.
+  Its card shows how many processes its shells started and when its hooks
+  fail. A request waiting for you to confirm is a line with Send it and
+  Decline. *Show output* opens any of them in place of the chat, as the
+  task list did.
+  - The tile's task list keeps the tool call in flight, hook errors, work
+    only the Stop hook reports, and what ended lately. Its header still
+    counts everything running, and a Map button shows the session there.
+  - Gone from the tile: Helper rows, the Scheduled and Watches lines, and
+    the Idle Agents row. Gone from the status panel: the MCP servers and
+    artifact watches cells (the MCP chip stays).
+  - The session list no longer nests forks and Helper sessions under their
+    parent. A click on the ↳ mark shows the session on the Map.
 
 - The popped-out Chat Matrix and Map have no Back to main window button, and
   the Matrix's window no bar at all: close the window and the button shows it
@@ -272,6 +332,14 @@ are optional.
 
 ### Fixed
 
+- The New session dialog's Constellation row showed even for a project with
+  none, holding only *None*: the row's flex layout beat its `hidden`
+  attribute.
+- `imperatorium relay show` and `helper show` printed "refused" and failed
+  for a Relay or Helper that had ended with an error, instead of showing it.
+- Adding a container installed a permission hook its one-way relay cannot
+  answer, so its sessions' permission requests never reached the window.
+  Containers no longer get it; their sessions ask in their own terminal.
 - A model added in Settings > Providers was missing from New session and
   /model for up to 10 minutes, and from Claude Code's own /model until the
   next session on that provider started. Settings now tells the window to

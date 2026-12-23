@@ -140,6 +140,20 @@ fn res() -> &'static (Regex, Regex, Regex) {
     })
 }
 
+/// The server part of an MCP tool's name: `mcp__<server>__<tool>`.
+pub fn mcp_server_of(tool: &str) -> Option<&str> {
+    let rest = tool.strip_prefix("mcp__")?;
+    let (server, _) = rest.split_once("__")?;
+    (!server.is_empty()).then_some(server)
+}
+
+/// An MCP server's name as Claude Code puts it in its tools' names: each
+/// character other than a letter, digit, `_` or `-` becomes `_`
+/// (`plugin:imperatorium:imperatorium` -> `plugin_imperatorium_imperatorium`).
+pub fn mcp_tool_name(server: &str) -> String {
+    server.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
+}
+
 #[derive(Default, Clone)]
 pub struct Fold {
     /// unanswered tool_use id -> (id, name, input, when it was made)
@@ -156,6 +170,10 @@ pub struct Fold {
     /// agentId of a teammate waiting for a message -> since when
     idle: HashMap<String, Option<f64>>,
     mcp: Vec<String>,
+    /// An MCP server's name as its tools are named (`mcp__<server>__tool`)
+    /// -> when the newest call to one of its tools was made (2026-12-19, the
+    /// Map's MCP pill is active by it).
+    mcp_calls: HashMap<String, f64>,
     hook_errors: Vec<Value>,
     /// when the Stop hooks last ran without an error
     hooks_ok_at: Option<f64>,
@@ -346,6 +364,10 @@ impl Fold {
                         let k = key_of(Some(&id));
                         let name = b.get("name").cloned().unwrap_or(Value::Null);
                         let input = b.get("input").cloned().unwrap_or(Value::Null);
+                        if let (Some(server), Some(t)) = (name.as_str().and_then(mcp_server_of), at) {
+                            let last = self.mcp_calls.entry(server.to_string()).or_insert(t);
+                            *last = last.max(t);
+                        }
                         if name.as_str() == Some("SendMessage") {
                             let to = input.as_object().and_then(|i| i.get("to")).and_then(Value::as_str);
                             if let Some(aid) = to.and_then(|t| self.teammates.get(t)) {
@@ -721,6 +743,14 @@ impl Fold {
         out.insert("known_tasks".into(), json!(known));
         out.insert("finished".into(), Value::Array(self.finished(now)));
         out.insert("mcp_servers".into(), json!(self.mcp));
+        if !self.mcp_calls.is_empty() {
+            out.insert("mcp_calls".into(), json!(self.mcp_calls));
+        }
+        // An MCP tool call not yet answered: its server is busy now.
+        let open: IndexSet<&str> = self.calls.values().filter_map(|(_, n, _, _)| n.as_str().and_then(mcp_server_of)).collect();
+        if !open.is_empty() {
+            out.insert("mcp_open".into(), json!(open.into_iter().collect::<Vec<_>>()));
+        }
         out.insert("hook_errors".into(), Value::Array(self.hook_errors.clone()));
         if let (Some(ok), false) = (self.hooks_ok_at, self.hook_errors.is_empty()) {
             out.insert("hooks_ok_at".into(), json!(ok));
@@ -966,6 +996,23 @@ mod tests {
     }
     fn run_(entries: &[Map<String, Value>]) -> Value {
         run(entries, AT0 + 200.0)
+    }
+
+    #[test]
+    fn an_mcp_servers_last_call_and_its_open_one() {
+        let v = run_(&[
+            call("c1", "mcp__docs__search", json!({}), 10, "m1"),
+            result("c1", 11, json!({})),
+            call("c2", "mcp__docs__read", json!({}), 20, "m2"),
+            call("c3", "mcp__plugin_x_y__go", json!({}), 30, "m3"),
+            result("c3", 31, json!({})),
+            call("c4", "Read", json!({"file_path": "a"}), 40, "m4"),
+        ]);
+        assert_eq!(v["mcp_calls"], json!({"docs": AT0 + 20.0, "plugin_x_y": AT0 + 30.0}));
+        assert_eq!(v["mcp_open"], json!(["docs"]), "c2 is not answered yet");
+        assert_eq!(mcp_server_of("mcp__a__b__c"), Some("a"));
+        assert_eq!(mcp_server_of("Read"), None);
+        assert_eq!(mcp_tool_name("claude.ai Gmail"), "claude_ai_Gmail");
     }
     fn ids(list: &Value, key: &str) -> Vec<String> {
         list.as_array().unwrap().iter().map(|x| x[key].as_str().unwrap().to_string()).collect()

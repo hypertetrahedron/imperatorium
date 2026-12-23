@@ -100,12 +100,26 @@ pub fn describe(config: &Value) -> Value {
         .into_iter()
         .flatten()
         .map(|h| match h {
-            Value::Object(o) => serde_json::json!({
-                "name": o.get("name").cloned().unwrap_or(Value::Null),
-                "label": o.get("label").cloned().unwrap_or(Value::Null),
-                "tunnel": crate::pyish::truthy(o.get("tunnel")),
-            }),
-            other => serde_json::json!({"name": other, "label": null, "tunnel": false}),
+            // The route too (2026-12-18): a container and the SSH host it
+            // runs on are two entries, and the list says which is which.
+            Value::Object(o) => {
+                let container = o.get("container").filter(|c| crate::pyish::truthy(Some(c))).cloned();
+                let ssh = match o.get("ssh") {
+                    Some(Value::String(s)) if !s.is_empty() => Value::String(s.clone()),
+                    Some(_) => Value::Null,
+                    None if container.is_some() => Value::Null,
+                    None => o.get("name").cloned().unwrap_or(Value::Null),
+                };
+                serde_json::json!({
+                    "name": o.get("name").cloned().unwrap_or(Value::Null),
+                    "label": o.get("label").cloned().unwrap_or(Value::Null),
+                    "tunnel": crate::pyish::truthy(o.get("tunnel")),
+                    "ssh": ssh,
+                    "container": container.unwrap_or(Value::Null),
+                    "user": o.get("user").filter(|u| crate::pyish::truthy(Some(u))).cloned().unwrap_or(Value::Null),
+                })
+            }
+            other => serde_json::json!({"name": other, "label": null, "tunnel": false, "ssh": other, "container": null, "user": null}),
         })
         .collect();
     let sections: Vec<Value> = schema()["sections"]

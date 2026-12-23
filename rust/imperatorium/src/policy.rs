@@ -26,6 +26,14 @@
 //! - since 2026-12-12, the dispatcher's own `config.json`, `state.json` and
 //!   installed mod folder are self-protected, as `policy.json` is.
 //!
+//! And one looser, on purpose (2026-12-18): a read-only tool (Read, Grep,
+//! Glob...) naming one of this system's own controls is asked about, not
+//! refused. Refusing it broke rule 2 - a read changes nothing - and left the
+//! person no prompt to approve a diagnosis they had asked for. `state.json`
+//! (the hook tokens) is still refused to a read, as is every change and
+//! every shell command naming a control. tests/differential.rs lets exactly
+//! this through ([`READS_OWN_CONTROLS`]).
+//!
 //! And one that changes only which `ask` reason is given: `\b` follows
 //! Unicode's word characters (letters, digits, marks, connectors) where
 //! Python's follows `str.isalnum()`, so `½git push` and `\u{301}git push`
@@ -61,6 +69,9 @@ fn v(verdict: &'static str, reason: impl Into<String>, tier: &'static str) -> Ve
 }
 
 type PyResult<T> = Result<T, &'static str>;
+
+/// The ask reason for a read-only tool on one of this system's own controls.
+pub const READS_OWN_CONTROLS: &str = "reads this system's own controls";
 
 const READ_ONLY_TOOLS: &[&str] = &[
     "Read",
@@ -109,11 +120,19 @@ fn self_protect_src() -> Vec<String> {
         // lines), its state (the hook tokens) and the installed mod (loaded
         // into every session) - each in the folder named imperatorium.
         format!(r"{EDGE}imperatorium[\\/]config\.json{END}"),
-        format!(r"{EDGE}imperatorium[\\/]state\.json{END}"),
         format!(r"{EDGE}imperatorium[\\/]mod[\\/]imperatorium[\\/]"),
         r"--dangerously-skip-permissions".into(),
         r"\bcrossSessionInbound\b".into(),
     ]
+    .into_iter()
+    .chain(self_protect_secret_src())
+    .collect()
+}
+
+/// The controls that also hold secrets, refused even to a read (2026-12-18):
+/// state.json has every session's hook token.
+fn self_protect_secret_src() -> Vec<String> {
+    vec![format!(r"{EDGE}imperatorium[\\/]state\.json{END}")]
 }
 
 const NEVER_AUTO: &[(&str, &str)] = &[
@@ -253,6 +272,8 @@ fn matcher(pattern: &str) -> PyResult<Regex> {
 struct PathRules {
     sensitive: Vec<Regex>,
     self_protect: Vec<Regex>,
+    /// The part of self_protect a read is refused too.
+    self_protect_secret: Vec<Regex>,
 }
 
 /// The shell rules, compiled only for a Bash or PowerShell call: the
@@ -277,7 +298,11 @@ fn path_rules() -> &'static PathRules {
     P.get_or_init(|| {
         let all =
             |src: Vec<String>| -> Vec<Regex> { src.iter().map(|p| search(p).unwrap()).collect() };
-        PathRules { sensitive: all(sensitive_src()), self_protect: all(self_protect_src()) }
+        PathRules {
+            sensitive: all(sensitive_src()),
+            self_protect: all(self_protect_src()),
+            self_protect_secret: all(self_protect_secret_src()),
+        }
     })
 }
 
@@ -548,8 +573,18 @@ fn decide_inner(request: &Value, policy: &Value) -> PyResult<Verdict> {
     }
 
     let (paths, deferred) = paths_in(&tool_input);
+    // A read-only tool by name (never by what the caller says of the call):
+    // it reads a control, so the person is asked; it cannot change one.
+    let reads_only = tool_v.as_str().is_some_and(|t| READ_ONLY_TOOLS.contains(&t));
     for path in &paths {
         if is_self_protected(Some(path)) {
+            let secret = any_match(&path_rules().self_protect_secret, &py_str(path).replace('\\', "/"));
+            if reads_only && !secret {
+                return Ok(v(ASK, READS_OWN_CONTROLS, "self"));
+            }
+            if reads_only {
+                return Ok(v(DENY, "would read this system's hook tokens", "self"));
+            }
             return Ok(v(DENY, "would change this system's own controls", "self"));
         }
         if is_sensitive(Some(path)) {
@@ -780,6 +815,46 @@ mod tests {
         // Another project's config.json is anyone's.
         let r = decide(&json!({"tool_name": "Edit", "tool_input": {"file_path": "C:/work/app/config.json"}}), &ON());
         assert_ne!(r.verdict, DENY);
+    }
+
+    #[test]
+    fn a_read_of_a_control_asks_and_only_a_read() {
+        // 2026-12-18: a session diagnosing the dispatcher read these and was
+        // refused with "would change", so the person could not approve it.
+        let read = |tool: &str, key: &str, path: &str| {
+            decide(&json!({"tool_name": tool, "tool_input": {key: path}, "cwd": "C:/work/app"}), &ON())
+        };
+        for (tool, key) in [("Read", "file_path"), ("Grep", "path"), ("Glob", "path"), ("NotebookRead", "notebook_path")] {
+            for path in [
+                "C:/Users/me/.claude/settings.json",
+                "C:/Users/me/AppData/Roaming/imperatorium/config.json",
+                "C:/Users/me/AppData/Local/Programs/imperatorium/imperatorium.exe",
+                "C:/Users/me/AppData/Local/imperatorium/mod/imperatorium/hooks/register.ts",
+                "C:/work/app/policy.json",
+            ] {
+                let r = read(tool, key, path);
+                assert_eq!((r.verdict, r.reason.as_str(), r.tier), (ASK, READS_OWN_CONTROLS, "self"), "{tool} {path}");
+            }
+            // The hook tokens are not read, and say so.
+            let r = read(tool, key, "C:/Users/me/AppData/Local/imperatorium/state.json");
+            assert_eq!((r.verdict, r.reason.as_str()), (DENY, "would read this system's hook tokens"), "{tool}");
+        }
+        // Changing one, or a shell command naming one, is still refused.
+        for tool in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
+            let r = read(tool, "file_path", "C:/Users/me/AppData/Roaming/imperatorium/config.json");
+            assert_eq!((r.verdict, r.reason.as_str()), (DENY, "would change this system's own controls"), "{tool}");
+        }
+        for cmd in ["cat C:/Users/me/.claude/settings.json", "Get-Content $env:APPDATA/imperatorium/config.json"] {
+            for shell in ["Bash", "PowerShell"] {
+                let r = decide(&json!({"tool_name": shell, "tool_input": {"command": cmd}}), &ON());
+                assert_eq!(r.verdict, DENY, "{shell}: {cmd}");
+            }
+        }
+        // An unknown tool, or a list where the name goes, is no read.
+        let r = read("ReadAndFix", "file_path", "C:/Users/me/.claude/settings.json");
+        assert_eq!(r.verdict, DENY);
+        let r = decide(&json!({"tool_name": ["Read"], "tool_input": {"file_path": "C:/Users/me/.claude/settings.json"}}), &ON());
+        assert_eq!(r.verdict, DENY);
     }
 
     #[test]

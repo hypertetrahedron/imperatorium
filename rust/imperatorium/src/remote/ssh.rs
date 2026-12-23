@@ -76,6 +76,11 @@ pub struct Via {
     pub ssh: Option<String>,
     pub container: Option<String>,
     pub docker: String,
+    /// `docker exec -u USER`: who a container's commands run as. A dev
+    /// container's sessions often run as its `remoteUser`, not the image's
+    /// default user, and `claude agents` only sees the sessions of its own
+    /// home.
+    pub user: Option<String>,
 }
 
 fn vias() -> &'static Mutex<HashMap<String, Via>> {
@@ -83,7 +88,7 @@ fn vias() -> &'static Mutex<HashMap<String, Via>> {
     VIAS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub(super) fn set_via(host: &str, via: Via) {
+pub fn set_via(host: &str, via: Via) {
     vias().lk().insert(host.to_string(), via);
 }
 
@@ -93,6 +98,7 @@ pub fn via_of(host: &str) -> Via {
         ssh: Some(host.to_string()),
         container: None,
         docker: "docker".into(),
+        user: None,
     })
 }
 
@@ -102,7 +108,7 @@ pub fn via_of(host: &str) -> Via {
 /// docker program is part of a remote shell line, so it is held to plain
 /// words. config.json is written by Settings and by hand; checked where it
 /// is read, so every path that reaches ssh is covered.
-pub fn unsafe_route(ssh: Option<&str>, container: Option<&str>, docker: &str) -> Result<(), String> {
+pub fn unsafe_route(ssh: Option<&str>, container: Option<&str>, docker: &str, user: Option<&str>) -> Result<(), String> {
     if let Some(dest) = ssh {
         crate::remote_cli::check_host_name(dest)?;
     }
@@ -121,7 +127,35 @@ pub fn unsafe_route(ssh: Option<&str>, container: Option<&str>, docker: &str) ->
     if container.is_some() && docker.trim_start().starts_with('-') {
         return Err("the docker program cannot start with '-'".into());
     }
+    if let Some(u) = user {
+        check_exec_user(u)?;
+    }
     Ok(())
+}
+
+/// A container's exec user as `docker exec -u` takes it: a name or uid,
+/// with an optional `:group`. Letters, digits and `._-` only.
+pub fn check_exec_user(user: &str) -> Result<(), String> {
+    let word = |w: &str| !w.is_empty() && !w.starts_with('-') && w.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    let ok = match user.split_once(':') {
+        Some((u, g)) => word(u) && word(g),
+        None => word(user),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{user:?} cannot be a container user: a name or uid (optionally :group), letters, digits and ._- only"))
+    }
+}
+
+/// `exec -i [-u USER] NAME sh -c CMD`, the words after the docker program.
+fn exec_words(via: &Via, c: &str, cmd: &str) -> Vec<String> {
+    let mut a: Vec<String> = vec!["exec".into(), "-i".into()];
+    if let Some(u) = &via.user {
+        a.extend(["-u".into(), u.clone()]);
+    }
+    a.extend([c.to_string(), "sh".into(), "-c".into(), cmd.to_string()]);
+    a
 }
 
 /// Err unless `program` is a plain path a remote shell line can carry
@@ -152,13 +186,11 @@ pub fn argv_for(host: &str, cmd: &str) -> (String, Vec<String>) {
         (Some(dest), Some(c)) => {
             let mut a = ssh_base();
             a.push(dest.clone());
-            a.push(format!("{} exec -i {} sh -c {}", via.docker, sh_quote(c), sh_quote(cmd)));
+            let words: Vec<String> = exec_words(&via, c, cmd).iter().map(|w| sh_quote(w)).collect();
+            a.push(format!("{} {}", via.docker, words.join(" ")));
             (ssh_program(), a)
         }
-        (None, Some(c)) => (
-            via.docker.clone(),
-            vec!["exec".into(), "-i".into(), c.clone(), "sh".into(), "-c".into(), cmd.to_string()],
-        ),
+        (None, Some(c)) => (via.docker.clone(), exec_words(&via, c, cmd)),
         // "ssh": false with no container: there is nothing else to use.
         (None, None) => {
             let mut a = ssh_base();
@@ -200,7 +232,12 @@ pub struct Done {
 /// bounded by `timeout` seconds.
 pub fn run(host: &str, remote_cmd: &str, input: Option<Vec<u8>>, timeout: f64) -> Result<Done, String> {
     let (program, args) = argv_for(host, remote_cmd);
-    let mut child = spawn(&program, &args, input.is_some())?;
+    run_argv(&program, &args, input, timeout)
+}
+
+/// One bounded run of `program args`, as `run` makes one of an ssh call.
+pub fn run_argv(program: &str, args: &[String], input: Option<Vec<u8>>, timeout: f64) -> Result<Done, String> {
+    let mut child = spawn(program, args, input.is_some())?;
     if let (Some(data), Some(mut sin)) = (input, child.stdin.take()) {
         std::thread::spawn(move || {
             let _ = sin.write_all(&data);
@@ -259,9 +296,13 @@ mod tests {
             "plainhost",
             {"name": "box-local", "container": "box1", "ssh": false},
             {"name": "box-remote", "container": "box 2", "ssh": "devhost", "docker": "podman"},
-            {"name": "box-default", "container": "box3"}
+            {"name": "box-default", "container": "box3"},
+            {"name": "box-user", "container": "box4", "user": "vscode"},
+            {"name": "box-user-remote", "container": "box5", "ssh": "devhost", "user": "1000:1000"},
+            {"name": "box-bad-user", "container": "box6", "user": "-x"},
+            {"name": "box-bad-user2", "container": "box6", "user": "me;calc"}
         ]}}));
-        assert_eq!(hosts.len(), 4);
+        assert_eq!(hosts.len(), 6, "a container user that is not a plain word leaves the entry out");
         let (p, a) = argv_for("plainhost", "uname -m");
         assert_eq!(p, ssh_program());
         assert_eq!(&a[a.len() - 2..], ["plainhost", "uname -m"]);
@@ -273,6 +314,12 @@ mod tests {
         assert_eq!(p, ssh_program());
         assert_eq!(&a[a.len() - 2..], ["devhost", "podman exec -i 'box 2' sh -c 'echo $HOME'"]);
         assert_eq!(argv_for("box-default", "x").0, "docker");
+        assert_eq!(
+            argv_for("box-user", "id"),
+            ("docker".into(), ["exec", "-i", "-u", "vscode", "box4", "sh", "-c", "id"].map(String::from).to_vec())
+        );
+        let (_, a) = argv_for("box-user-remote", "echo $HOME");
+        assert_eq!(&a[a.len() - 2..], ["devhost", "docker exec -i -u 1000:1000 box5 sh -c 'echo $HOME'"]);
         // Never configured: an SSH destination, as before.
         assert_eq!(argv_for("elsewhere", "x").1.last().unwrap(), "x");
     }

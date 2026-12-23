@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ESC, SCRIPT, TASKMAP, TASKMAP_CSS, between, evalJs, evalJson, j, cat, assertIn, assertLess,
+  ESC, SCRIPT, TASKMAP, TASKMAP_CSS, between, evalJs, evalJson, j, cat, assertIn, assertNotIn, assertLess,
   mapRun as run, mapHtml as html, mapModelJs, NOW,
 } from "./load.mjs";
 
@@ -122,16 +122,15 @@ describe("TileScheduled", () => {
     assert.deepEqual(got, [["a1"], ["wakeup", "cron:c1"], ["w0"], "1 subagent"]);
   });
 
-  it("the Scheduled line is drawn only while there are jobs, with a fold button", () => {
-    const now = Math.round(Date.now() / 1000);
-    const draw = (list) => evalJs(cat(TASKS, between(SCRIPT, "function taskRow(", "\n// Pure: the rows under the tile's Tasks header"),
-      between(SCRIPT, "function scheduledHtml(", "\n}\n"), "\n}\n",
-      "let taskView = null, scheduledOpen = false;\n",
-      "process.stdout.write(scheduledHtml(", j(list), ", ", now, "));"));
-    assert.equal(draw([]), "");
-    const h = draw([{ ...WAKE, kind: "wakeup", fires_at: now + 600 }]);
-    assertIn("data-sched-toggle", h);
-    assertIn("Scheduled · 1", h);
+  // 2026-12-18 (user request): the tile's Scheduled line went; the Map's
+  // pills draw each job, and its details open the job's view in the chat.
+  it("the tile has no Scheduled line: the Map draws each job, and opens it in the session", () => {
+    assertNotIn("function scheduledHtml(", SCRIPT);
+    assertNotIn("data-sched-toggle", SCRIPT);
+    const h = evalJs(cat("const esc = x => String(x);\n", between(TASKMAP, "const mapShowBtn =", "\nconst MAP_OWNTIP"),
+      "\nprocess.stdout.write(mapShowBtn('S1', 'cron:c1', 'Show in the session', 'tip'));"));
+    assertIn('data-mapshow="cron:c1" data-mapsess="S1"', h);
+    assertIn('mapShowBtn(n.id, r.item, "Show in the session"', TASKMAP);
   });
 
   it("a row: its mark, repeat sign, label and when; its tooltip the prompt and the details", () => {

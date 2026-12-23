@@ -913,7 +913,7 @@ impl Dispatcher {
     pub fn post(&self, path: &str, body: &Value) -> (u16, Value) {
         const AS_WINDOW: &[&str] = &["/api/decide", "/api/new", "/api/resume", "/api/close", "/api/worktree",
                                      "/api/settings", "/api/update/check", "/api/helper/send", "/api/helper/stop",
-                                     "/api/relay/stop"];
+                                     "/api/relay/stop", "/api/constellation/stop", "/api/constellation/new"];
         if AS_WINDOW.contains(&path) {
             return self.post_as_window(path, body);
         }

@@ -31,6 +31,7 @@ use crate::{
 
 mod admin;
 mod alerts;
+mod constellation;
 mod conv;
 mod deck;
 mod dispatch;
@@ -211,6 +212,8 @@ pub struct Shared {
     helpers: helpers::Helpers,
     /// Requests between sessions (requests.rs).
     requests: requests::Requests,
+    /// Constellations (constellation.rs): sets of agents started from one file.
+    constellations: constellation::Constellations,
     /// What `mod-outbox.json` last held: written only when it changes.
     outbox_saved: Mutex<String>,
     /// The record books' writer (records.rs).
@@ -334,6 +337,7 @@ impl Shared {
             providers_live: Mutex::new(providers::ProviderLive::default()),
             helpers: Default::default(),
             requests: Default::default(),
+            constellations: Default::default(),
             outbox_saved: Mutex::new(String::new()),
             written: Default::default(),
             policy_cache: Mutex::new(None),

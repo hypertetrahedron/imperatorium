@@ -58,11 +58,40 @@ async function maybeRelay(s, text){
   return true;
 }
 
+// -- constellations ------------------------------------------------------------
+// "add CSV export with constellation build-review" (or "... with the
+// build-review constellation") starts that constellation at once, its task
+// the rest of the message (user decision 2026-12-20: no card; the person
+// answers for their own files).
+// Pure: {name, task} a message asks for, or null.
+function constellationAsked(text){
+  const m = /^([\s\S]*\S)\s+(?:with|using|via)\s+(?:the\s+)?(?:constellation\s+([A-Za-z0-9][\w.-]{0,60})|([A-Za-z0-9][\w.-]{0,60})\s+constellation)\s*[.!]?$/i.exec(String(text || "").trim());
+  return m && !/^\//.test(text) ? {name: m[2] || m[3], task: m[1].trim()} : null;
+}
+async function maybeConstellation(s, text){
+  const asked = constellationAsked(text);
+  if (!asked) return false;
+  say("starting the " + asked.name + " constellation…", key(s));
+  let r;
+  try { r = await post("/api/constellation", {file: asked.name, task: asked.task, cwd: s.cwd, parent: key(s)}); }
+  catch (e) { r = {ok: false, error: "the dispatcher did not answer"}; }
+  if (r.ok){ clearPrompt(key(s), text); say(constellationStarted(r), key(s)); }
+  else say(r.error || "the constellation did not start", key(s));
+  return true;
+}
+// Pure: what the window says once one started.
+function constellationStarted(r){
+  const who = (r.members || []).map(m => m.name).join(", ");
+  return `constellation ${r.id} (${r.name}) started: ${who}` +
+    (r.mode === "led" ? " - its lead opens in a new terminal tab" : " - its outcome comes back into this session");
+}
+
 async function send(mode){
   if (view === "fleet"){ if (mode !== "background") askFleet(); return; }
   const s = sessions.find(x => key(x) === selected);
   const text = $("#prompt").value.trim();
   if (!s || !text || busy) return;
+  if (mode !== "background" && !s.remote && await maybeConstellation(s, text)) return;
   if (mode !== "background" && !s.remote && await maybeRelay(s, text)) return;
   busy = true; say("sending…", key(s));
   // A background send starts another session; only this one's goes in its chat.
@@ -327,6 +356,7 @@ function drawProjects(){
   // dispatcher hands that host the key through its tunnel, 2026-12-02).
   $("#nmode").disabled = $("#neffort").disabled = $("#nbg").disabled = !!(p && p.host);
   $("#nmodel").disabled = false;
+  drawConstellations(p);
   drawTaskBox(p);
   return hit;
 }
@@ -335,7 +365,65 @@ function drawProjects(){
 // prompt box as the task, so opening it first started the job idle
 // (persona runs, 2026-11-24). It starts with what the prompt box holds.
 function drawTaskBox(p){
-  $("#ntask").hidden = !taskBoxShown($("#nbg").checked, !!(p && p.host));
+  $("#ntask").hidden = !taskBoxShown($("#nbg").checked || !!$("#ncon").value, !!(p && p.host));
+}
+// The constellations the picked project can start (GET /api/constellation/files),
+// read once per folder while the dialog is open. Chosen, its file decides
+// the models and modes, and the task box asks for its task.
+let conFiles = {};
+function drawConstellations(p){
+  const row = $("#ncrow"), sel = $("#ncon");
+  if (!p || p.host){ row.hidden = true; sel.value = ""; return; }
+  const list = conFiles[p.path];
+  if (!list){
+    conFiles[p.path] = [];
+    get("/api/constellation/files?cwd=" + encodeURIComponent(p.path)).then(d => {
+      conFiles[p.path] = (d && d.constellations) || [];
+      const now = projectHits(projects, $("#find").value)[psel];
+      if (now && now.path === p.path) drawProjects();
+    }).catch(() => {});
+    row.hidden = true;
+    return;
+  }
+  const keep = sel.value;
+  sel.innerHTML = constellationOptions(list);
+  sel.value = list.some(c => c.path === keep && !c.error) ? keep : "";
+  row.hidden = !list.length;
+  const c = list.find(x => x.path === sel.value);
+  $("#nconnote").textContent = constellationNote(c);
+  $("#ntask").placeholder = constellationTaskHint(c);
+  $("#nmode").disabled = $("#nmodel").disabled = $("#neffort").disabled = $("#nbg").disabled = !!c;
+}
+// Pure: the Constellation list's options.
+function constellationOptions(list){
+  return `<option value="">None - one session</option>` + list.map(c => c.error
+    ? `<option disabled>${esc(c.file || c.name)} (does not read: ${esc(String(c.error).slice(0, 80))})</option>`
+    : `<option value="${esc(c.path)}" title="${esc(c.description || c.mode)}">${esc(c.name)}${c.built_in ? " (built in)" : ""}</option>`).join("");
+}
+// Pure: the line beside the list - what the chosen one is; its name alone is
+// in the list, which is too narrow for a description (seen 2026-12-21).
+function constellationNote(c){
+  if (!c) return "";
+  const shape = c.mode === "led" ? "a lead session and " + (c.members.length - 1) + " agents" : "fixed steps: " + c.members.join(", ");
+  return (c.description ? c.description + " (" + shape + ")" : shape) +
+    (c.built_in ? " - built in; imperatorium constellation new copies it into the project to change its models" : " - its file sets their models");
+}
+// Pure: the task box's hint. A flow needs a task; a led one's lead may start
+// without one and wait for you.
+function constellationTaskHint(c){
+  if (!c) return "its task - what it should do (empty: it starts idle and waits for you)";
+  return c.mode === "led" ? "the task - the lead's first message (empty: the lead starts and waits for you)"
+    : "the task - what the constellation should do (a flow needs one)";
+}
+async function startConstellation(p){
+  const file = $("#ncon").value, task = newTask($("#ntask").value);
+  openNew(false);
+  say("starting the constellation in " + p.name + "…");
+  let r;
+  try { r = await post("/api/constellation", {file, task, cwd: p.path}); }
+  catch (e) { r = {ok: false, error: "the dispatcher did not answer"}; }
+  say(r.ok ? constellationStarted(r) : (r.error || "the constellation did not start"));
+  if (r.ok && task) clearPrompt(undefined, task);
 }
 // Pure: whether New session asks for a task.
 function taskBoxShown(bg, onHost){ return !!(bg || onHost); }
@@ -352,6 +440,7 @@ function noProjectsHtml(typed, roots){
 }
 async function startProject(p){
   if (!p) return;
+  if ($("#ncon").value && !p.host) return startConstellation(p);
   const mode = $("#nmode").value;
   // Remembered only as the person's own: a provider's mode is put back each
   // time one of its models is picked.
@@ -386,6 +475,7 @@ async function openNew(show){
   if (!$("#nmode").value) $("#nmode").value = "default";
   try { $("#nbg").checked = localStorage.getItem(BG_KEY) === "1"; } catch (e) {}
   $("#ntask").value = $("#prompt").value.trim();
+  conFiles = {}; $("#ncon").value = "";
   $("#find").value = ""; psel = 0; drawProjects(); $("#find").focus();
   fillModelPicks();
   try { const d = await get("/api/projects"); projects = d.projects || []; projectRoots = d.roots || null; } catch (e) {}

@@ -10,7 +10,8 @@
 //!   or, stubborn, never does.
 //! - `ssh ...` (copied to `ssh.exe`, named by IMPERATORIUM_SSH): a fake
 //!   host, never the network. FAKESSH_MODE=sh runs the remote command with
-//!   `sh` in a sandbox HOME ($FAKEHOST_HOME; host `downhost` refuses the
+//!   `sh` in a sandbox HOME ($FAKEHOST_HOME, $FAKEHOST_PATH ahead of sh's
+//!   own folder on its PATH; host `downhost` refuses the
 //!   connection, `lockedhost` the login); otherwise it answers as a host with one live session and
 //!   records each call in $FAKESSH_DIR/log.jsonl (rust/conformance/
 //!   fakessh.py, which it replaces).
@@ -304,10 +305,15 @@ mod ssh {
         };
         let home = std::env::var_os("FAKEHOST_HOME").expect("FAKEHOST_HOME");
         let bin = sh.parent().map(Path::to_path_buf).unwrap_or_default();
+        // $FAKEHOST_PATH: more folders on the host's PATH, ahead of sh's
+        // (a fake `docker` there, for the container tests).
+        let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("FAKEHOST_PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+        dirs.push(bin);
+        let path = std::env::join_paths(dirs).unwrap_or_default();
         match std::process::Command::new(&sh)
             .args(["-c", cmd])
             .env("HOME", home)
-            .env("PATH", bin)
+            .env("PATH", path)
             .status()
         {
             Ok(s) => s.code().unwrap_or(1),

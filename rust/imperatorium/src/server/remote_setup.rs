@@ -1,6 +1,7 @@
-//! Settings > Remote machines: testing a host's connection and adding one
-//! (`remote add`, run here without questions), and restarting the
-//! dispatcher so it polls the new host.
+//! Settings > Remotes and Containers: testing a host's connection and
+//! adding one (`remote add`, run here without questions), finding the
+//! containers on this computer and on each SSH machine to add them the same
+//! way, and restarting the dispatcher so it polls what was added.
 
 use super::*;
 
@@ -14,6 +15,13 @@ pub(super) struct AddJob {
     result: Arc<Mutex<Option<bool>>>,
 }
 
+/// A container the window names ({container, ssh, user}; `ssh` empty or
+/// absent: this computer), or None for an SSH machine.
+fn route_of(p: &Map<String, Value>) -> Option<crate::remote_cli::Route> {
+    let s = |k: &str| p.get(k).and_then(Value::as_str);
+    s("container").filter(|c| !c.trim().is_empty()).map(|c| crate::remote_cli::Route::new(s("ssh"), c, s("user")))
+}
+
 impl Shared {
     /// POST /api/remote/test: probe one host, configured or not.
     pub(super) fn remote_test(&self, p: &Map<String, Value>) -> Value {
@@ -24,13 +32,73 @@ impl Shared {
         // A configured host is tested as configured (its tunnel decides
         // whether hooks are needed); a new one as the form would add it.
         let configured = self.configured_host(&host);
+        if let Some(e) = self.still_polled(&host, configured.is_some()) {
+            return json!({"ok": false, "error": e});
+        }
         let tunnel = match &configured {
             Some(h) => h.get("tunnel").is_some_and(|t| truthy(Some(t))),
             None => p.get("tunnel").is_none_or(|t| truthy(Some(t))),
         };
-        let mut out = crate::remote_cli::test_host(&host, tunnel);
+        let route = route_of(p);
+        let mut out = crate::remote_cli::test_host(&host, tunnel, route.as_ref(), self.home.as_deref());
         out["configured"] = json!(configured.is_some());
         out
+    }
+
+    /// POST /api/remote/containers: the running containers on this computer
+    /// and on each SSH machine config.json has, looked for at once (each
+    /// place bounded by its own timeout), each marked with the entry that
+    /// already reaches it or a name for a new one.
+    pub(super) fn remote_containers(&self) -> Value {
+        let cfg = load_config(self.home.as_deref());
+        let mut places: Vec<(Option<String>, String)> = vec![(None, "this computer".into())];
+        places.extend(crate::remote_cli::ssh_places(&cfg).into_iter().map(|(d, l)| (Some(d), l)));
+        let looked: Vec<_> = places
+            .into_iter()
+            .map(|(ssh, label)| {
+                let on = ssh.clone();
+                let docker = if on.is_none() { crate::remote::local_docker() } else { "docker".into() };
+                (ssh, label, std::thread::spawn(move || crate::remote::find(on.as_deref(), &docker)))
+            })
+            .collect();
+        let mut taken: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for (ssh, label, job) in looked {
+            let found = job.join().unwrap_or_else(|_| Err("the search stopped unexpectedly".into()));
+            let mut place = json!({"ssh": ssh, "label": label, "ok": found.is_ok()});
+            match found {
+                Err(e) => place["error"] = json!(e),
+                Ok(list) => {
+                    let rows: Vec<Value> = list
+                        .iter()
+                        .map(|f| {
+                            let mut v = f.to_json();
+                            match crate::remote_cli::configured_container(&cfg, ssh.as_deref(), &f.name) {
+                                Some(name) => v["configured"] = json!(name),
+                                None => {
+                                    let name = crate::remote_cli::suggest_name(&cfg, &taken, f, ssh.as_deref());
+                                    taken.push(name.clone());
+                                    v["suggest"] = json!(name);
+                                }
+                            }
+                            v
+                        })
+                        .collect();
+                    place["containers"] = json!(rows);
+                }
+            }
+            out.push(place);
+        }
+        json!({"ok": true, "places": out})
+    }
+
+    /// A name the running fleet polls that config.json no longer has (it
+    /// was removed, and the dispatcher has not restarted): a test or an add
+    /// under it would reroute that host's polling (routes are by name).
+    fn still_polled(&self, name: &str, configured: bool) -> Option<String> {
+        let polled = self.fleet.as_ref().is_some_and(|f| f.hosts.iter().any(|h| h.name == name));
+        (polled && !configured).then(|| format!(
+            "{name} was removed but is polled until the dispatcher restarts: restart it first, or use another name"))
     }
 
     pub(super) fn configured_host(&self, name: &str) -> Option<Value> {
@@ -72,6 +140,13 @@ impl Shared {
         let label = p.get("label").and_then(Value::as_str).map(str::to_string);
         let tunnel = p.get("tunnel").is_none_or(|t| truthy(Some(t)));
         let install_claude = truthy(p.get("install_claude"));
+        let route = route_of(p);
+        if let Some(Err(e)) = route.as_ref().map(crate::remote_cli::Route::check) {
+            return json!({"ok": false, "error": e});
+        }
+        if let Some(e) = self.still_polled(&host, self.configured_host(&host).is_some()) {
+            return json!({"ok": false, "error": e});
+        }
         let mut job = self.add_job.lk();
         if job.result.lk().is_none() && !job.host.is_empty() {
             return json!({"ok": false, "error": format!("{} is still being added", job.host)});
@@ -84,7 +159,7 @@ impl Shared {
         let spawned = std::thread::Builder::new().name("remote-add".into()).spawn(move || {
             let sink = Arc::clone(&log);
             let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                crate::remote_cli::add_for_window(&host, label.as_deref(), tunnel, install_claude, home.as_deref(), move |s| {
+                crate::remote_cli::add_for_window(&host, label.as_deref(), tunnel, install_claude, route, home.as_deref(), move |s| {
                     // A step heading comes as "\n== title": one line each.
                     sink.lk().extend(s.split('\n').filter(|l| !l.is_empty()).map(str::to_string));
                 })

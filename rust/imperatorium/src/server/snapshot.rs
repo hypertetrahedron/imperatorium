@@ -543,7 +543,10 @@ impl Shared {
         } else {
             None
         };
-        let work = self.work(row, stat);
+        let (work, map_work) = self.work(row, stat);
+        // What the Map draws of it (taskmap::session_work), never sent with
+        // the row: PRIVATE_ROW_FIELDS.
+        row.insert("map_work".into(), map_work);
         // The share of a gateway model's window: from the tokens in context
         // where known, else the statusline's whole-number share of 1M scaled.
         if let (Some(ctx), Some(Value::Object(u))) = (gateway_window, row.get_mut("usage")) {
@@ -584,8 +587,9 @@ impl Shared {
         line
     }
 
-    /// Control._work: what the tile shows at a glance.
-    fn work(&self, row: &Row, stat: Option<Value>) -> Value {
+    /// Control._work: what the tile shows at a glance; and what the Map
+    /// draws of what the session has going (taskmap::session_work).
+    fn work(&self, row: &Row, stat: Option<Value>) -> (Value, Value) {
         let sid = row
             .get("sessionId")
             .map(crate::pyish::py_str)
@@ -669,7 +673,7 @@ impl Shared {
                 .unwrap_or(json!(0));
             out.insert("processes".into(), n);
         }
-        Value::Object(out)
+        (Value::Object(out), crate::taskmap::session_work(&stat, alive))
     }
 
     /// GET /api/sessions: the snapshot as it may leave the process.
@@ -907,7 +911,7 @@ pub(super) fn matrix_active(row: &Row) -> bool {
 }
 
 /// Row fields that never leave the process (dispatcher.PRIVATE_ROW_FIELDS).
-const PRIVATE_ROW_FIELDS: &[&str] = &["token"];
+const PRIVATE_ROW_FIELDS: &[&str] = &["token", "map_work"];
 
 fn public(rows: &[Row]) -> Vec<Value> {
     rows.iter()

@@ -1102,11 +1102,16 @@ function spawnDialog(title, ask){
 // channel, "imperatorium-matrix" or "imperatorium-map", so the main window's
 // button lights - which still works after the main window reloads and loses
 // the handle it opened it with. `which` is "matrix" or "map".
-function poppedOut(which){
+// `picked(id)`: the main window asks this one to show card `id` (the Map,
+// 2026-12-18: a tile's fork mark, its task list's Map button).
+function poppedOut(which, picked){
   const channel = "BroadcastChannel" in window ? new BroadcastChannel("imperatorium-" + which) : null;
   let answered = null;
   if (channel){
-    channel.onmessage = e => { if (e.data && e.data.selected) answered = e.data.selected; };
+    channel.onmessage = e => {
+      if (e.data && e.data.selected) answered = e.data.selected;
+      if (e.data && e.data.pick && picked){ picked(e.data.pick); try { window.focus(); } catch (x) {} }
+    };
     const beat = () => channel.postMessage("open");
     beat();
     // Not paused when hidden: the main window takes a silence of 2.5 s for
@@ -1123,10 +1128,11 @@ function poppedOut(which){
     setTimeout(() => { if (!isAnswered()) url(); }, channel ? 400 : 0);
   };
   return {
-    // A double click: that session's conversation in the main window.
-    open(sid){
+    // A double click: that session's conversation in the main window;
+    // with `task`, that task of it in place of the chat (2026-12-18).
+    open(sid, task){
       answered = null;
-      toMain({select: sid}, () => answered === sid,
+      toMain(task ? {select: sid, task} : {select: sid}, () => answered === sid,
         () => window.open("/?session=" + encodeURIComponent(sid), "imperatorium-main"));
     },
   };

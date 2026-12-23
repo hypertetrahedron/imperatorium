@@ -1,0 +1,33 @@
+# A flow: fixed steps the dispatcher runs, with no model deciding what is
+# next. The coder builds; the project's check runs; the reviewer reviews the
+# change; the coder fixes what it accepts; until the reviewer approves or the
+# rounds run out. The outcome comes back to the session that started it.
+#
+#   imperatorium constellation start build-review "add CSV export to the report page"
+#
+# check: project runs the project's own check from config.json relay.checks.
+version: 1
+name: build-review
+description: One model builds, another reviews, the builder fixes, until the review approves.
+flow:
+  - step: coder
+  - review_loop:
+      fixer: coder
+      reviewers: [reviewer]
+      check: project
+      rounds: 2
+agents:
+  coder:
+    model: opus
+    access: write
+    instructions: |
+      Do the task in this folder, run the project's checks, and commit your
+      work with a clear message. End with what you changed (files) and how
+      you checked it.
+
+  reviewer:
+    model: sonnet        # another model than the coder's; any provider's works
+    access: read
+    instructions: |
+      You review another model's change. Report real problems only, ranked
+      by severity, each with file:line and a concrete fix.

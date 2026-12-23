@@ -34,7 +34,8 @@ function popHeard(which, m){
   const p = pops[which];
   if (m && m.select){
     p.channel.postMessage({selected: m.select});
-    if (sessions.some(x => key(x) === m.select)) select(m.select); else follow(m.select);
+    if (m.task && sessions.some(x => key(x) === m.select)) showTaskOf(m.select, m.task);
+    else if (sessions.some(x => key(x) === m.select)) select(m.select); else follow(m.select);
     window.focus();
     return;
   }
@@ -129,6 +130,24 @@ whileVisible(1000, drawSysButtons);
 
 mapHost.shown = () => view === "map";
 mapHost.openSession = k => select(k);
+mapHost.openTask = (k, id) => showTaskOf(k, id);
+// Session `k`'s task `id` in place of its chat (2026-12-18: the Map's shells,
+// subagents and MCP list open where the tile's task list opened them).
+function showTaskOf(k, id){
+  select(k);
+  if (!(taskView && taskView.k === k && taskView.id === id)) openTask(id);
+}
+// The Map, here or in its own window, with card `id` picked (a tile's fork
+// mark, its task list's Map button).
+function showOnMap(id){
+  if (popUp("map")){
+    if (pops.map.channel) pops.map.channel.postMessage({pick: id});
+    popOut("map");
+    return;
+  }
+  openSysView("map");
+  mapPick(id);
+}
 mapHost.counted = m => {
   const n = (m && m.counts.needs) || 0;
   if (n !== mapNeeds){ mapNeeds = n; drawSysButtons(); }

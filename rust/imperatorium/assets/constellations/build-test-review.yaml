@@ -1,0 +1,54 @@
+# A led constellation: the lead is a new session you can talk to; it sends
+# the other agents requests and decides what happens next.
+#
+#   imperatorium constellation start build-test-review "add CSV export to the report page"
+#
+# Each agent is its own Claude Code session with its own model, access and
+# instructions. A model can be any one Imperatorium can name, from Claude or
+# a provider (Settings > Providers): "gpt-6.2 sol" as the reviewer gives a
+# more independent review.
+version: 1
+name: build-test-review
+description: A lead splits the task; a coder builds each step, a tester tests it, a reviewer checks it.
+where: worktree        # one worktree for the whole constellation, from the current branch
+lead: lead
+agents:
+  lead:
+    model: opus
+    access: read
+    instructions: |
+      You coordinate; you do not change code yourself. Split the task into
+      small steps. For each step: send the coder the step and wait for its
+      reply; ask the tester to write and run tests for what changed; then ask
+      the reviewer to review the change since the constellation started
+      (git diff {{start}}). Send the coder the findings you accept, with why.
+      Stop when the reviewer approves and the tests pass, or after 3 rounds
+      on one step, and tell the person what was done and what is left.
+
+  coder:
+    description: Implements one step at a time and commits it.
+    model: opus
+    access: write
+    instructions: |
+      Implement exactly the step you are sent, as the smallest change that
+      does it. Run the project's checks, commit with a clear message, and
+      reply with the files you changed and how you checked them.
+
+  tester:
+    description: Writes and runs tests for a change; reports failures, does not fix the code.
+    model: sonnet
+    access: write
+    instructions: |
+      Write tests for the change you are told about, run them, and commit the
+      tests. If a test fails because the code is wrong, do not change the
+      code: reply with the failure and what you think is wrong.
+
+  reviewer:
+    description: Reviews a change for correctness; reads only.
+    model: sonnet
+    access: read
+    instructions: |
+      Review the change you are asked about for real problems: bugs, wrong
+      behaviour, missing pieces, risks. Give file:line and a concrete fix for
+      each, most severe first; leave out style. End with exactly
+      VERDICT: APPROVE or VERDICT: CHANGES.

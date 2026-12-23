@@ -1,0 +1,53 @@
+# A council: three reviewers read the same thing at once, each on its own
+# model, and a chair merges what they found. Nothing is changed.
+#
+#   imperatorium constellation start council "review the design in docs/storage.md"
+#
+# Different providers' models disagree more usefully than one model three
+# times: try "gpt-6.2 sol" or "gemini 4 neon" for two of the seats.
+version: 1
+name: council
+description: Three models review the same thing in parallel; a chair merges their findings.
+where: here
+flow:
+  - parallel:
+      - step: first
+        prompt: "{{task}}"
+      - step: second
+        prompt: "{{task}}"
+      - step: third
+        prompt: "{{task}}"
+  - step: chair
+    prompt: |
+      Three reviewers were asked: {{task}}
+
+      <review from="first">
+      {{first.output}}
+      </review>
+      <review from="second">
+      {{second.output}}
+      </review>
+      <review from="third">
+      {{third.output}}
+      </review>
+
+      Merge them into one list of findings, most severe first. Say which
+      reviewers raised each one, and where they disagree, who is right and
+      why, after checking the code yourself.
+agents:
+  first:
+    model: opus
+    access: read
+    instructions: Review what you are asked about. Report real problems only, most severe first, each with where it is and a concrete fix.
+  second:
+    model: sonnet
+    access: read
+    instructions: Review what you are asked about. Report real problems only, most severe first, each with where it is and a concrete fix.
+  third:
+    model: haiku
+    access: read
+    instructions: Review what you are asked about. Report real problems only, most severe first, each with where it is and a concrete fix.
+  chair:
+    model: opus
+    access: read
+    instructions: You merge several reviews into one, checking each claim against the code before you keep it.

@@ -36,6 +36,11 @@
 .medges .mk.start path{fill:var(--muted)}
 .medges .mk.req path{fill:var(--busy)}
 .medges .mk.done path{fill:var(--done)}
+/* A card's line to each resource it is actively using (2026-12-19): thin,
+   green while a connection or process is open. */
+.medges path.res{stroke:color-mix(in srgb,var(--muted) 70%,transparent);stroke-width:1.2}
+.medges path.res.live{stroke:color-mix(in srgb,var(--ok) 70%,var(--line))}
+.medges .mk.res path{fill:var(--muted)}
 @keyframes mapdash{to{stroke-dashoffset:-11}}
 
 .mcard{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;
@@ -47,6 +52,13 @@
 .mcard.c-needs_you.on{border-color:var(--busy)}
 .mcard.dim{opacity:.3}
 .mcard.more{justify-content:center;align-items:center;color:var(--muted);border-style:dashed;font-weight:600}
+/* Not active lately (2026-12-19): the "+N inactive" fold, and what Show
+   inactive or an opened fold shows, faded; a card on the map but doing
+   nothing itself now, a little quieter. */
+.mcard.more.idle{border-style:dotted;font-weight:500}
+.mcard.idle{opacity:.45}
+.mcard.quiet{opacity:.8}
+.mcard.idle:hover,.mcard.idle.on,.mcard.quiet:hover,.mcard.quiet.on{opacity:1}
 @keyframes mapwait{50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--warn) 22%,transparent)}}
 .mcard .ml{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 .mcard .ml:first-child{color:var(--ink)}
@@ -147,8 +159,23 @@
 .mcard .mk.k-session{color:var(--busy)}
 .mcard .mk.k-helper{color:var(--prov)}
 .mcard .mk.k-relay{color:var(--mcp)}
+.mcard .mk.k-constellation{color:var(--mcp)}
 .mcard.mnet .mk{color:var(--ok)}
 .mcard.mnet.g-sched{border-style:dotted;border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
 .mcard.mnet.g-sched .mk{color:var(--warn)}
 .mcard.mnet.g-sched.os{border-style:double;border-width:3px}
 .mcard.mnet.g-sched.on{border-color:var(--busy);border-style:solid}
+
+/* 2026-12-18, from the tile's task list: a session's subagents card, its
+   own pills (background shells and monitors, artifact watches, MCP servers)
+   before its hosts, a request waiting for the person's yes, hook errors. */
+.mcard .mk.k-agent{color:var(--busy)}
+.mcard.mnet.g-shell .mk,.mcard.mnet.g-monitor .mk{color:var(--busy)}
+.mcard.mnet.g-shell.live,.mcard.mnet.g-monitor.live{border-color:color-mix(in srgb,var(--busy) 55%,var(--line))}
+.mcard.mnet.g-watch .mk{color:var(--prov)}
+.mcard.mnet.g-mcpsrv .mk{color:var(--mcp)}
+.mcard.mnet.g-watch,.mcard.mnet.g-mcpsrv{border-style:dashed}
+.mcard.mnet.g-shell.on,.mcard.mnet.g-monitor.on,.mcard.mnet.g-watch.on,.mcard.mnet.g-mcpsrv.on{border-color:var(--busy);border-style:solid}
+.mcard .mhook{color:var(--fail);font-weight:600}
+.medges path.req.proposed{stroke:var(--warn);stroke-dasharray:3 4}
+.mq .mbtns{margin-top:6px}

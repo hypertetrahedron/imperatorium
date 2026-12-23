@@ -123,10 +123,6 @@ function statusHtml(s, d, now, folded, mcp){
         "process - commands and monitors alike, read from the process tree",
         d.shell_processes ? "hot" : "");
   }
-  const aw = s.artifact_watches || [];
-  if (aw.length)
-    cell("artifact watches", String(aw.length), "artifacts Claude Code watches for comments and republishes " +
-      "(armed when the session published them); nothing waits on them\n" + aw.map(w => w.url).join("\n"));
   const c = st.cache;
   if (c && c.expires_at){
     const left = c.expires_at - now;
@@ -173,10 +169,8 @@ function statusHtml(s, d, now, folded, mcp){
   const mode = modeOf(s, st), chip = bypassChip(mode);
   cell("mode", chip ? {html: chip} : mode || "not reported yet", "permission mode - click to change it",
     UNATTENDED[mode] ? "warn" : mode ? "" : "unk", "mode");
-  const names = mcpNames(mcp);
-  if (names.length) cells.push(`<div class="c act" title="${esc("MCP servers connected to this session: " +
-    names.join(", ") + " - click for the list")}" data-stact="mcp" data-task="${esc(mcp.id)}" role=button tabindex=0>` +
-    `<b>MCP servers</b><span class="mcpn">${esc(names.join(" · "))}</span></div>`);
+  // Its MCP servers are the chip on the folded line (a click lists them)
+  // and a pill on the Map (2026-12-18), not a cell here as well.
   // The folded line (2026-12-07, user request: the tile's idle time, context,
   // cost and cache countdown moved here, and its MCP servers as a count):
   // state, idle time, cost, model, context as a bar, cache countdown, MCP

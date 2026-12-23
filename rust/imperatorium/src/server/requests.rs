@@ -510,7 +510,24 @@ impl Shared {
         if text.starts_with('/') {
             return fail("send takes plain text; a slash command such as /compact goes through control");
         }
-        let target = match self.x_target(p.get("to").and_then(Value::as_str).unwrap_or("")) {
+        // Inside a constellation a member is named by its short name: its
+        // Helper, or started now with this request as its first turn.
+        let mut to = p.get("to").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if let Some((cid, from)) = self.constellation_of(&caller.sid, &caller.key, caller.helper.as_deref()) {
+            let short = to.to_lowercase();
+            // Cloned first: a guard in the `if let` would be held through its body.
+            let crec = self.constellation_book().get(&cid).cloned();
+            if let Some(rec) = crec.filter(|r| r.get("members").and_then(|m| m.get(&short)).is_some()) {
+                if !super::constellation::rec_may_ask(&rec, &from, &short) {
+                    return fail(format!("{from} may not ask {short} in constellation {cid}: its can_ask says whom it may"));
+                }
+                match rec["members"][&short]["helper"].as_str() {
+                    Some(h) => to = h.to_string(),
+                    None => return self.x_send_new_member(store, &caller, &cid, &short, &text, p),
+                }
+            }
+        }
+        let target = match self.x_target(&to) {
             Ok(t) => t,
             Err(e) => return fail(e),
         };
@@ -575,6 +592,135 @@ impl Shared {
         }
         self.x_deliver(store, &id);
         self.x_answer(&id, wait, &caller, false)
+    }
+
+    /// A request to a constellation's member that has not started yet:
+    /// recorded at once, its member started with it as its first turn when
+    /// no other writing member is at work (constellations_pump).
+    fn x_send_new_member(&self, store: &crate::store::Store, caller: &Caller, cid: &str, member: &str, text: &str,
+                         p: &Map<String, Value>) -> Value {
+        let wait = p.get("wait").and_then(Value::as_f64).filter(|w| w.is_finite()).unwrap_or(0.0).clamp(0.0, hp::MAX_WAIT_S);
+        let (parts, attached) = match self.x_attachments(p.get("attach"), caller) {
+            Ok(x) => x,
+            Err(e) => return fail(e),
+        };
+        let body = hp::compose_brief(text, &parts);
+        let waits = wait > 0.0 || p.get("will_wait").and_then(Value::as_bool) == Some(true);
+        let crec = self.constellation_book().get(cid).cloned().unwrap_or_default();
+        let name = crate::constellation::helper_name(member, cid);
+        let target = Target {kind: "helper", key: format!("pending:{name}"), sid: String::new(), name: name.clone(),
+                             cwd: s(&crec, "cwd").unwrap_or_default().into(), owner: s(&crec, "lead_session").map(str::to_string),
+                             serve: true, fresh: false};
+        let rec = match self.x_admit(caller, &target, &body, &attached, p, waits, false) {
+            Ok(Admitted::New(r)) => r,
+            Ok(Admitted::Again(id)) => return self.x_answer(&id, wait, caller, true),
+            Err(e) => return fail(e),
+        };
+        let id = s(&rec, "id").unwrap_or_default().to_string();
+        self.request_update(&id, json!({"constellation": cid, "member": member}));
+        store.add_event_json(json!({"kind": "request", "request": id, "constellation": cid,
+            "summary": format!("{} -> {name} (starting)", caller.name)}));
+        self.constellations_pump(store);
+        self.x_answer(&id, wait, caller, false)
+    }
+
+    /// Hand constellation members their queued requests: a member not yet
+    /// started is started with its oldest one; a started one takes its next
+    /// when free. A member that writes waits while another writing member of
+    /// its constellation works, since they share one folder. One pump at a
+    /// time; a pump asked for while one runs makes that one go round again.
+    pub(super) fn constellations_pump(&self, store: &crate::store::Store) {
+        static AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        AGAIN.store(true, std::sync::atomic::Ordering::SeqCst);
+        loop {
+            let held = match self.constellations.pump.try_lock() {
+                Ok(g) => g,
+                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return,
+            };
+            while AGAIN.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                self.constellations_pump_once(store);
+            }
+            drop(held);
+            // Asked again after the last look, while the lock was still held.
+            if !AGAIN.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+        }
+    }
+
+    fn constellations_pump_once(&self, store: &crate::store::Store) {
+        {
+            let open: Vec<Map<String, Value>> = self.constellation_book().values()
+                .filter(|r| s(r, "mode") == Some("led") && !crate::constellation::is_final(s(r, "state").unwrap_or("")))
+                .cloned().collect();
+            for c in open {
+                let cid = s(&c, "id").unwrap_or_default().to_string();
+                let waiting: Vec<(String, String)> = self.request_book().recs.values()
+                    .filter(|r| s(r, "constellation") == Some(cid.as_str()) && s(r, "state") == Some("queued")
+                                && s(r, "target").is_some_and(|t| t.starts_with("pending:")))
+                    .filter_map(|r| Some((s(r, "id")?.to_string(), s(r, "member")?.to_string())))
+                    .collect();
+                for (qid, member) in waiting {
+                    let started = self.constellation_book().get(&cid)
+                        .and_then(|r| r.get("members")?.get(&member)?.get("helper")?.as_str().map(str::to_string));
+                    if let Some(h) = started {
+                        let sid = self.helper_book().recs.get(&h).and_then(|x| s(x, "session_id").map(str::to_string));
+                        self.request_update(&qid, json!({"target": h, "target_session": sid, "incarnation": sid}));
+                        continue;
+                    }
+                    if self.constellation_writer_busy(&cid, &member) {
+                        continue;
+                    }
+                    // Claimed once: queued -> running under the book's lock.
+                    let text = {
+                        let mut b = self.request_book();
+                        let Some(r) = b.recs.get_mut(&qid).filter(|r| s(r, "state") == Some("queued")) else { continue };
+                        for (k, v) in [("state", json!("running")), ("delivered_at", json!(Self::now())), ("started_at", json!(Self::now()))] {
+                            r.insert(k.into(), v);
+                        }
+                        s(r, "text").unwrap_or_default().to_string()
+                    };
+                    self.requests.changed.notify_all();
+                    match self.constellation_member_start(store, &cid, &member, &text, Some(&qid)) {
+                        Ok(h) => {
+                            let got = self.helper_book().recs.get(&h).cloned().unwrap_or_default();
+                            self.request_update(&qid, json!({"target": h, "target_session": got.get("session_id"),
+                                "incarnation": got.get("session_id"), "model": got.get("model"), "provider": got.get("provider")}));
+                        }
+                        Err(e) => self.x_finish(&qid, "failed", Some(format!("{member} did not start: {e}")), None),
+                    }
+                }
+                let members: Vec<(String, String)> = c.get("members").and_then(Value::as_object).into_iter().flatten()
+                    .filter_map(|(n, m)| Some((n.clone(), m.get("helper")?.as_str()?.to_string()))).collect();
+                // Re-read: a member started just above has its Helper now.
+                let members: Vec<(String, String)> = self.constellation_book().get(&cid)
+                    .and_then(|r| r.get("members").and_then(Value::as_object).cloned())
+                    .map(|m| m.iter().filter_map(|(n, x)| Some((n.clone(), x.get("helper")?.as_str()?.to_string()))).collect())
+                    .unwrap_or(members);
+                for (member, h) in members {
+                    if !self.constellation_writer_busy(&cid, &member) {
+                        self.x_pump_helper(store, &h);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A constellation stopped or ended: what was queued for its members is
+    /// cancelled (a running turn ends with its Helper's stop).
+    pub(super) fn requests_cancel_constellation(&self, cid: &str, why: &str) {
+        let helpers: Vec<String> = self.constellation_book().get(cid)
+            .and_then(|r| r.get("members").and_then(Value::as_object).cloned())
+            .map(|m| m.values().filter_map(|x| x.get("helper").and_then(Value::as_str).map(str::to_string)).collect())
+            .unwrap_or_default();
+        let queued: Vec<String> = self.request_book().recs.values()
+            .filter(|r| matches!(s(r, "state"), Some("queued" | "proposed")))
+            .filter(|r| s(r, "constellation") == Some(cid) || s(r, "target").is_some_and(|t| helpers.iter().any(|h| h == t)))
+            .filter_map(|r| s(r, "id").map(str::to_string)).collect();
+        for id in queued {
+            self.x_finish(&id, "cancelled", Some(format!("its constellation {cid}: {why}")), None);
+        }
     }
 
     /// Record a new request, within the guards. `proposed` starts it
@@ -656,6 +802,10 @@ impl Shared {
         let from = s(&rec, "caller_name").unwrap_or("another session").to_string();
         match s(&rec, "target_kind") {
             Some("helper") if truthy(rec.get("fresh")) => self.x_fork_run(store, id),
+            // A constellation's member: its writers take turns (constellations_pump).
+            Some("helper") if self.helper_book().recs.get(&target).is_some_and(|h| s(h, "constellation").is_some()) => {
+                self.constellations_pump(store);
+            }
             Some("helper") => self.x_pump_helper(store, &target),
             _ => {
                 // The queue's cap holds for requests too (dispatch::enqueue).
@@ -833,6 +983,9 @@ impl Shared {
                 for q in waiting {
                     self.x_fork_run(store, &q);
                 }
+            } else if s(h, "constellation").is_some() {
+                // A member's turn ended: the next member's turn may go now.
+                self.constellations_pump(store);
             } else {
                 self.x_pump_helper(store, hid);
             }
@@ -1211,6 +1364,10 @@ impl Shared {
             let state = r.get("state").and_then(Value::as_str).unwrap_or("gone").to_string();
             return json!({"relay": id, "state": state, "met": crate::relay::is_final(&state) || state == "gone"});
         }
+        if let Some(id) = s(c, "constellation") {
+            let state = self.constellation_book().get(id).and_then(|r| s(r, "state").map(str::to_string)).unwrap_or_else(|| "gone".into());
+            return json!({"constellation": id, "state": state, "met": crate::constellation::is_final(&state) || state == "gone"});
+        }
         if let Some(to) = s(c, "session") {
             let want = s(c, "state").unwrap_or("idle");
             let after = c.get("after").and_then(Value::as_f64).unwrap_or(0.0);
@@ -1223,7 +1380,7 @@ impl Shared {
             return json!({"session": to, "state": now_state, "revision": changed,
                           "met": now_state == want && changed >= after});
         }
-        json!({"met": false, "error": "a condition is {request}, {relay} or {session, state}"})
+        json!({"met": false, "error": "a condition is {request}, {relay}, {constellation} or {session, state}"})
     }
 
     /// POST /api/x/detach {request}: the caller stops waiting (its tool call

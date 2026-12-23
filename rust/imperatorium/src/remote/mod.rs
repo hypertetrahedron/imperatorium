@@ -59,6 +59,8 @@ mod calls;
 pub use self::calls::*;
 mod channel;
 pub use self::channel::*;
+mod containers;
+pub use self::containers::*;
 mod deploy;
 pub use self::deploy::*;
 mod fleet;

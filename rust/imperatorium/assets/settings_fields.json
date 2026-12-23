@@ -329,15 +329,28 @@
    "help": "Claude Code keeps listing a background session that has finished until you open it in its agent view. After this many hours without activity it leaves the list here too; its conversation stays in History. 0 keeps it until you take it off with its ✕."
   },
   {
-   "key": "map.active_network_seconds",
+   "key": "map.active_seconds",
    "section": "map",
-   "label": "Active network window (seconds)",
+   "label": "Active window (seconds)",
    "type": "int",
    "min": 25,
    "max": 3600,
-   "default": 30,
+   "default": 60,
    "applies": "live",
-   "help": "With the Map Bar's Network set to Active, a host shows only while a connection to it is open or a session reached it within this many seconds. Remote machines report every 20 seconds, so a shorter window would make their hosts blink in and out."
+   "help": "The Map shows what was active within this many seconds: a session, Helper or Relay working or needing you, a host reached, a shell or monitor running, an MCP server called. A card stays while anything it started is active; what needs you and what is scheduled to run always show. Remote machines report every 20 seconds, so a shorter window would make their cards blink in and out. Until it is set, map.active_network_seconds is read, as before."
+  },
+  {
+   "key": "map.inactive",
+   "section": "map",
+   "label": "What is not active",
+   "type": "choice",
+   "choices": [
+    "rollup",
+    "hide"
+   ],
+   "default": "rollup",
+   "applies": "live",
+   "help": "rollup: folded into a \"+N inactive\" card under what started it, a \"+N more\" pill at its row's end, and a count in the Map Bar, each a click away. hide: left off the Map. Either way the Map Bar's Show inactive shows everything of the last hour, faded."
   },
   {
    "key": "notify.ntfy.enabled",
@@ -938,7 +951,7 @@
   ],
   [
    "remote",
-   "Remote machines"
+   "Remotes and Containers"
   ],
   [
    "palette",
