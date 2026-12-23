@@ -403,6 +403,23 @@ describe("TaskMapNetworkLayout", () => {
     const h = html(`const m = mapModel(${j(d)}, [], {}, new Set()); const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, null, () => ""))`);
     assertIn("in 2 rows", h);
   });
+  it("each row's copy of a host shows its own cards' use: open in one row, not open in another (2026-12-23)", () => {
+    // User request: a host open in one row pulsed in every row it was in,
+    // though every card in the others was idle.
+    const d = JSON.parse(JSON.stringify(NET_DATA));
+    d.network.links.push({from: "S3", to: "net:build01", live: false, last: NOW - 5, via: ["ssh"], confirmed: false, ports: []});
+    const l = run(`const m = mapModel(${j(d)}, [], {}, new Set()); const lay = mapLayout(m);
+      process.stdout.write(JSON.stringify(lay.net.filter(r => r.id === "net:build01").map(r => [r.ri, r.live, r.last])))`);
+    assert.deepEqual(l.map(x => x.slice(1)), [[true, NOW], [false, NOW - 5]], "ledger's row has it open; solo's used it 5 s ago");
+    const h = html(`const m = mapModel(${j(d)}, [], {}, new Set()); const lay = mapLayout(m); process.stdout.write(mapHtml(m, lay, null, () => ""))`);
+    const pills = h.match(/<button class="mcard mnet g-ssh[^"]*"[\s\S]*?<\/button>/g) || [];
+    assert.equal(pills.length, 2);
+    assertIn("live", pills[0].split('"')[1]);
+    assertIn('class="dot d-busy"', pills[0]);
+    assertNotIn("live", pills[1].split('"')[1]);
+    assertNotIn("d-busy", pills[1]);
+    assertIn("just now · in 2 rows", pills[1]);
+  });
 });
 
 describe("TaskMapActiveWindow", () => {
