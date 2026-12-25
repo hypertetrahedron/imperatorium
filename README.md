@@ -1092,7 +1092,10 @@ row reached, a session's scheduled job, and the timeline. (Demo data.)*
   - **What the processes connect to**: the TCP table every few seconds
     (each second while such a call runs), each connection walked up to a
     session's claude process. A connection to a named host's address is
-    that host's; Claude Code's own traffic (the model API, telemetry,
+    that host's. Another session's connection to it is named so only for
+    an ssh, rsync or nc host or a literal address: a web, git, package or
+    MCP host is usually on shared hosting, where one address serves many
+    sites (2026-12-24). Claude Code's own traffic (the model API, telemetry,
     sign-in) folds into one card, hidden unless *Claude Code traffic* is on;
     any other address is shown as an address, with its program and port.
   A process whose parent has exited (Git Bash runs programs that way on

@@ -47,6 +47,20 @@ type NamedAddrs<'a> = Vec<(String, &'static str, &'a Vec<IpAddr>)>;
 /// The kinds of resource, in the order the Network area groups them.
 pub const KINDS: &[&str] = &["ssh", "git", "mcp", "web", "pkg", "net", "search", "address", "claude"];
 
+/// The kinds whose host may name another session's connection to its
+/// address: an ssh, rsync or nc host is usually a machine of its own. A web,
+/// git, package, search or MCP host usually sits behind shared hosting - one
+/// CDN anycast address serves thousands of sites - so it names only its own
+/// session's connections (2026-12-24: one session's open connection to a
+/// Vercel address was drawn as the docs site another session had fetched).
+const LENT_KINDS: &[&str] = &["ssh", "net"];
+
+/// Whether a host named in one session may name another session's
+/// connection: a lending kind, or a host named by its literal address.
+fn lends(rid: &str, kind: &str) -> bool {
+    LENT_KINDS.contains(&kind) || rid.trim_start_matches("net:").parse::<IpAddr>().is_ok()
+}
+
 /// Hosts Claude Code itself reaches (code.claude.com/docs/en/network-config):
 /// a connection to one of them is its own, folded into one resource.
 pub const CLAUDE_HOSTS: &[&str] = &[
@@ -1732,12 +1746,13 @@ impl Book {
                 let c = &s.conn;
                 let live = s.last >= sampled - 0.001;
                 let via = format!("{} connection", if c.exe.is_empty() { "a" } else { &c.exe });
-                // Its own session's named hosts first, then any on the machine.
+                // Its own session's named hosts first, then one another session
+                // on the machine named, if that kind lends its name (`lends`).
                 let named = mine.iter()
                     .filter(|m| !m.named.host.is_empty())
                     .find(|m| addr_of(&place, m.named.resolve_name()).is_some_and(|ips| ips.contains(&c.ip)))
                     .map(|m| (m.named.resource_id(), m.named.host.clone(), m.named.kind))
-                    .or_else(|| here.and_then(|v| v.iter().find(|(_, _, ips)| ips.contains(&c.ip)))
+                    .or_else(|| here.and_then(|v| v.iter().find(|(rid, kind, ips)| ips.contains(&c.ip) && lends(rid, kind)))
                         .map(|(rid, kind, _)| (rid.clone(), rid.trim_start_matches("net:").to_string(), *kind)));
                 let (rid, name, kind) = match named {
                     Some(x) => x,
@@ -1965,6 +1980,29 @@ mod tests {
         // An hour later it is gone.
         b.prune(104.0 + KEEP_S + 1.0);
         assert_eq!(b.json(104.0 + KEEP_S + 1.0, &node)["resources"], json!([]));
+    }
+
+    /// 2026-12-24: one session WebFetched a docs site on a CDN address, and
+    /// another session's idle connection to the same address took its name.
+    #[test]
+    fn only_ssh_hosts_and_literal_addresses_name_another_sessions_connections() {
+        let mut b = Book::new();
+        b.note_tool("S1", None, &pre("t1", json!([
+            {"kind": "web", "host": "docs.example", "via": "WebFetch"},
+            {"kind": "ssh", "host": "build01", "port": 22, "via": "ssh"},
+            {"kind": "web", "host": "93.184.216.34", "via": "curl"}])), 100.0);
+        b.note_resolved(None, "docs.example", vec!["216.150.1.1".parse().unwrap()], 100.0);
+        b.note_resolved(None, "build01", vec!["10.0.0.5".parse().unwrap()], 100.0);
+        b.note_conns("S1", None, &[conn("claude", true, "216.150.1.1", 443)], 101.0);
+        b.note_conns("HS", None, &[conn("claude", true, "216.150.1.1", 443), conn("python", false, "216.150.1.1", 443),
+                                   conn("ssh", false, "10.0.0.5", 22), conn("python", false, "93.184.216.34", 443)], 101.0);
+        let v = b.json(102.0, &node);
+        let to = |from: &str| -> BTreeSet<String> {
+            v["links"].as_array().unwrap().iter().filter(|l| l["from"] == from).map(|l| l["to"].as_str().unwrap().to_string()).collect()
+        };
+        assert!(to("S1").contains("net:docs.example"), "its own fetch names its own connection: {v}");
+        assert_eq!(to("h-1"), BTreeSet::from(["net:claude", "net:ip:216.150.1.1", "net:build01", "net:93.184.216.34"].map(String::from)),
+                   "the shared web address stays Claude Code's or an address; the ssh host and the literal address lend their names");
     }
 
     #[test]
