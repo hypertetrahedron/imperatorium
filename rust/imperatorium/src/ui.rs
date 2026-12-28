@@ -38,6 +38,8 @@ const SLASH_JS: &str = web!("slash.js");
 const SEND_JS: &str = web!("send.js");
 const FLEET_JS: &str = web!("fleet.js");
 const CONVIEW_JS: &str = web!("conview.js");
+const DOCK_JS: &str = web!("dock.js");
+const FILEVIEW_JS: &str = web!("fileview.js");
 const BOOT_JS: &str = web!("boot.js");
 const MATRIX_JS: &str = web!("matrix.js");
 const MATRIXPAGE_JS: &str = web!("matrixpage.js");
@@ -70,6 +72,8 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("send.js", "text/javascript; charset=utf-8", SEND_JS),
     ("fleet.js", "text/javascript; charset=utf-8", FLEET_JS),
     ("conview.js", "text/javascript; charset=utf-8", CONVIEW_JS),
+    ("dock.js", "text/javascript; charset=utf-8", DOCK_JS),
+    ("fileview.js", "text/javascript; charset=utf-8", FILEVIEW_JS),
     ("boot.js", "text/javascript; charset=utf-8", BOOT_JS),
     ("matrix.js", "text/javascript; charset=utf-8", MATRIX_JS),
     ("matrixpage.js", "text/javascript; charset=utf-8", MATRIXPAGE_JS),
@@ -138,6 +142,8 @@ pub const SHELL: Page = Page {
         "send.js",
         "fleet.js",
         "conview.js",
+        "dock.js",
+        "fileview.js",
         "boot.js",
         // The Map and the Chat Matrix, then what shows them where the chat
         // goes and pops them out (views.js).

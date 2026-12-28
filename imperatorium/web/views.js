@@ -83,6 +83,7 @@ function openSysView(which){
     closeTask();
     if (!$("#findpop").hidden) openFind(false);
     view = which;
+    dockYield();
     $("#app").classList.add("sys", which);
     $("#sessionpane").hidden = true;
     $(SYS[which].el).hidden = false;

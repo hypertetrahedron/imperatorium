@@ -15,6 +15,7 @@ pub const PRICES: &[(&str, f64, f64)] = &[
     ("claude-fable-5-1", 10.0, 50.0),
     ("claude-fable-5", 10.0, 50.0),
     ("claude-mythos-5-1", 10.0, 50.0),
+    ("claude-opus-5-6", 4.0, 20.0),
     ("claude-opus-5-5", 4.0, 20.0),
     ("claude-opus-5", 5.0, 25.0),
     ("claude-opus-4-8", 5.0, 25.0),
@@ -23,6 +24,7 @@ pub const PRICES: &[(&str, f64, f64)] = &[
     ("claude-opus-4-5", 5.0, 25.0),
     ("claude-opus-4-1", 15.0, 75.0),
     ("claude-opus-4", 15.0, 75.0),
+    ("claude-sonnet-5-6", 2.0, 10.0),
     ("claude-sonnet-5-5", 2.0, 10.0),
     ("claude-sonnet-5", 2.0, 10.0),
     ("claude-sonnet-4-6", 3.0, 15.0),
@@ -35,8 +37,8 @@ pub const PRICES: &[(&str, f64, f64)] = &[
 /// Newest of each family, for an id the table has not heard of.
 const FAMILIES: &[(&str, &str)] = &[
     ("fable", "claude-fable-5-2"),
-    ("opus", "claude-opus-5-5"),
-    ("sonnet", "claude-sonnet-5-5"),
+    ("opus", "claude-opus-5-6"),
+    ("sonnet", "claude-sonnet-5-6"),
     ("haiku", "claude-haiku-5-5"),
     ("mythos", "claude-mythos-5-1"),
 ];
@@ -157,7 +159,9 @@ const HEAD: usize = 256;
 
 fn read_ratio(key: &str) -> f64 {
     match key {
-        "claude-opus-5-5" => 0.05,
+        // Opus 5.6 is listed at Opus 5.5's input and output price (Claude
+        // Code 2.1.354); its cache-read rate is taken to be 5.5's too.
+        "claude-opus-5-6" | "claude-opus-5-5" => 0.05,
         "claude-fable-5-2" | "claude-fable-5-1" | "claude-mythos-5-1" => 0.025,
         _ => READ_DEFAULT,
     }
@@ -825,8 +829,12 @@ mod tests {
         );
         assert_eq!(
             resolve(Some(&json!("us.anthropic.claude-sonnet-x"))),
-            ("claude-sonnet-5-5".into(), true)
+            ("claude-sonnet-5-6".into(), true)
         );
+        // Opus 5.6 is its own row, not claude-opus-5 ($5/$25) by prefix.
+        assert_eq!(resolve(Some(&json!("claude-opus-5-6[1m]"))), ("claude-opus-5-6".into(), true));
+        assert_eq!(resolve(Some(&json!("claude-sonnet-5-6"))), ("claude-sonnet-5-6".into(), true));
+        assert_eq!(resolve(Some(&json!("claude-opus-x"))), ("claude-opus-5-6".into(), true));
         assert_eq!(resolve(Some(&json!("gpt"))), ("gpt".into(), false));
         assert_eq!(resolve(None), ("(unknown)".into(), false));
     }
@@ -1015,7 +1023,9 @@ mod history_tests {
     fn cache_read_multipliers() {
         for (model, expect) in [("claude-opus-5-5", 4.0 * 0.05), ("claude-fable-5-1", 10.0 * 0.025),
                                 ("claude-fable-5-2", 8.0 * 0.025), ("claude-fable-5-2-20261101", 8.0 * 0.025),
-                                ("claude-sonnet-5-5", 2.0 * 0.1), ("claude-opus-5", 5.0 * 0.1)] {
+                                ("claude-sonnet-5-5", 2.0 * 0.1), ("claude-opus-5", 5.0 * 0.1),
+                                ("claude-opus-5-6", 4.0 * 0.05), ("claude-opus-5-6[1m]", 4.0 * 0.05),
+                                ("claude-sonnet-5-6", 2.0 * 0.1)] {
             let mut r = Rig::new();
             let usage = json!({"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": M});
             r.write("s1", &[entry_with("m1", model, r"C:\work\app", &stamp(0, 12), usage)]);

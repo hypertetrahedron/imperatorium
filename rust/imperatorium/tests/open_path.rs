@@ -101,3 +101,42 @@ fn view_open_folder_in_editor_opens_the_sessions_folder() {
     assert_eq!((out["ok"].clone(), out["how"].clone()), (json!(true), json!("edit")), "{out}");
     assert_eq!(o.opened(), [format!("edit {}", std::path::Path::new(&o.rig.cwd).display())]);
 }
+
+// /api/read_file: the window's file viewer (View in window / View split
+// screen in the Path Menu) reads what Open would open.
+impl Opened {
+    fn read(&self, body: Value) -> Value {
+        let token = self.rig.window_token();
+        let (code, out) = self.rig.post_window("/api/read_file", &body, &token);
+        assert_eq!(code, 200, "{out}");
+        out
+    }
+}
+
+#[test]
+fn only_the_window_reads_files() {
+    let o = rig();
+    let (code, out) = o.rig.post("/api/read_file", &json!({"session_id": SID, "path": "notes.md"}));
+    assert_eq!(code, 403, "{out}");
+    assert!(out.get("text").is_none(), "{out}");
+}
+
+#[test]
+fn the_viewer_reads_a_sessions_file_and_says_when_it_is_unchanged() {
+    let o = rig();
+    let out = o.read(json!({"session_id": SID, "path": "notes.md:1"}));
+    assert_eq!((out["ok"].clone(), out["text"].clone()), (json!(true), json!("# notes\n")), "{out}");
+    let want = std::path::Path::new(&o.rig.cwd).join("notes.md");
+    assert_eq!(out["path"], json!(want.to_string_lossy()));
+    let same = o.read(json!({"session_id": SID, "path": "notes.md", "if_mtime": out["mtime"]}));
+    assert_eq!(same["same"], json!(true), "{same}");
+    assert!(same.get("text").is_none(), "{same}");
+    let bin = o.read(json!({"session_id": SID, "path": "tool.exe"}));
+    assert_eq!(bin["ok"], json!(true), "MZ alone is text: {bin}");
+    std::fs::write(std::path::Path::new(&o.rig.cwd).join("blob.bin"), b"\x00\x01\x02").unwrap();
+    let bin = o.read(json!({"session_id": SID, "path": "blob.bin"}));
+    assert!(bin["error"].as_str().unwrap().contains("is not text"), "{bin}");
+    let gone = o.read(json!({"session_id": SID, "path": "gone.md"}));
+    assert!(gone["error"].as_str().unwrap().starts_with("not found"), "{gone}");
+    assert!(o.opened().is_empty(), "reading opens nothing");
+}

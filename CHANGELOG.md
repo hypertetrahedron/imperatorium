@@ -14,6 +14,19 @@ are optional.
 
 ### Added
 
+- The File Viewer: click a file path in a chat and choose *View in window*
+  or *View split screen*. Markdown is drawn as it reads, with a Contents
+  list and working links to other files and headings (Back returns);
+  source code is highlighted and opens at the line the chat named; logs,
+  text and diffs get line numbers; JSON and JSON Lines are pretty-printed;
+  CSV and TSV become tables. Raw shows the file as written, and an open
+  file follows changes while an agent is still writing it. Split screen
+  keeps the chat working beside it: drag the divider (remembered),
+  double-click it for half and half; Esc closes. Local sessions only, up
+  to 2 MB, text files only.
+- Bare file names ending in `.patch`, `.diff`, `.jsonl` or `.markdown` are
+  clickable in a chat, and a Markdown link to a file is clickable even with
+  path highlighting off.
 - Prompt cache lifetimes: Settings > Providers sets how long Claude keeps a
   session's conversation, and its subagents' and background calls', cached
   (Claude Code's default, 1 hour, 5 minutes) for every session started from
@@ -351,6 +364,21 @@ are optional.
 
 ### Fixed
 
+- Claude Opus 5.6 and Sonnet 5.6 (Claude Code 2.1.354) are priced at their
+  own list prices ($4/$20 and $2/$10 per million tokens). Opus 5.6 was
+  priced as Opus 5 ($5/$25), overstating spend and Helper budgets by a
+  quarter. A Claude model id the table has not heard of is now priced as
+  the 5.6 model of its family.
+- `/changelog` (Claude Code's new name for `/release-notes`) opens the
+  changelog from the window, as `/release-notes` does; the removed
+  `/design-login`, `/design-consent` and `/design-revoke` are no longer
+  treated as built-ins.
+- On the Map, a host reached from several rows pulses, dims and shows its
+  last use in each row from that row's own cards, not every row's.
+- On the Map, an idle connection to a shared web address is no longer named
+  after a site another session fetched at the same address; only ssh and
+  rsync/nc hosts, and hosts named by their address, lend their name across
+  sessions.
 - The New session dialog's Constellation row showed even for a project with
   none, holding only *None*: the row's flex layout beat its `hidden`
   attribute.

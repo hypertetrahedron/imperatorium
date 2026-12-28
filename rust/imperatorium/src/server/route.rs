@@ -61,6 +61,7 @@ const ROUTES: &[Route] = &[
     r("/api/stop", Gate::Window, true, WINDOW),
     r("/api/ask", Gate::Window, true, Some("only the Imperatorium window asks")),
     r("/api/open_path", Gate::Window, true, WINDOW),
+    r("/api/read_file", Gate::Window, true, WINDOW),
     r("/api/session/op", Gate::Window, true, WINDOW),
     r("/api/typed", Gate::Window, true, Some("Send As Typed is only available from the Imperatorium window")),
     r("/api/providers/key", Gate::Window, true, Some("only the Imperatorium window changes providers")),
@@ -570,25 +571,27 @@ impl Shared {
                 // A path the chat names: opened with its program, or shown in
                 // its folder. Only from the window (a page elsewhere could
                 // otherwise open files here), and only a local session's.
-                let raw = p.get("path").and_then(Value::as_str).unwrap_or("");
-                let sid = p.get("session_id").and_then(Value::as_str).unwrap_or("");
-                let row = if sid.is_empty() { None } else { self.row(sid) };
-                if let Some(r) = row.as_ref().filter(|r| truthy(r.get("remote"))) {
-                    return (200, Body::Json(json!({"ok": false, "error": format!("that file is on {}, not this machine",
-                        crate::pyish::py_str(r.get("host").unwrap_or(&Value::Null)))})));
-                }
-                let cwd = row.as_ref().and_then(|r| r.get("cwd").and_then(Value::as_str)).map(std::path::PathBuf::from);
-                let home = crate::paths::user_home();
                 let reveal = truthy(p.get("reveal"));
                 // `editor`: a folder in VS Code (View > Open Folder in Editor).
                 let editor = truthy(p.get("editor"));
-                (200, Body::Json(match crate::opener::resolve(raw, cwd.as_deref(), Some(&home)).and_then(|path| {
+                (200, Body::Json(match self.chat_path(p).and_then(|path| {
                     let how = if editor { crate::opener::open_in_editor(&path) } else { crate::opener::open(&path, reveal) };
                     how.map(|how| (path, how))
                 }) {
                     Ok((path, how)) => json!({"ok": true, "how": how, "path": path.to_string_lossy()}),
                     Err(e) => json!({"ok": false, "error": e}),
                 }))
+            }
+            "/api/read_file" => {
+                // The window's file viewer (View in window / View split
+                // screen in the Path Menu): the text of a file the chat
+                // names, resolved as Open resolves it. Only the window may
+                // read files through the dispatcher, and only a local
+                // session's; `if_mtime` (the viewer's live reload) gets
+                // `same` while the file is unchanged.
+                let since = p.get("if_mtime").and_then(Value::as_u64);
+                (200, Body::Json(self.chat_path(p).and_then(|path| crate::opener::read_text(&path, since))
+                    .unwrap_or_else(|e| json!({"ok": false, "error": e}))))
             }
             "/api/focus" => {
                 let store = &self.store;
@@ -696,6 +699,21 @@ impl Shared {
             // ROUTES lists a path this match does not answer.
             _ => (500, Body::Json(json!({"error": format!("{path} is in the route table but has no handler")}))),
         }
+    }
+
+    /// Where the path a body names (`path`, as the chat wrote it) is on this
+    /// machine: relative to its session's (`session_id`) folder. A remote
+    /// session's files are not here.
+    fn chat_path(&self, p: &Map<String, Value>) -> Result<std::path::PathBuf, String> {
+        let raw = p.get("path").and_then(Value::as_str).unwrap_or("");
+        let sid = p.get("session_id").and_then(Value::as_str).unwrap_or("");
+        let row = if sid.is_empty() { None } else { self.row(sid) };
+        if let Some(r) = row.as_ref().filter(|r| truthy(r.get("remote"))) {
+            return Err(format!("that file is on {}, not this machine",
+                crate::pyish::py_str(r.get("host").unwrap_or(&Value::Null))));
+        }
+        let cwd = row.as_ref().and_then(|r| r.get("cwd").and_then(Value::as_str)).map(std::path::PathBuf::from);
+        crate::opener::resolve(raw, cwd.as_deref(), Some(&crate::paths::user_home()))
     }
 
     fn page(&self, page: &ui::Page, token: &str, with_look: bool) -> Body {
@@ -989,7 +1007,7 @@ mod route_table_tests {
     #[test]
     fn the_paths_a_session_must_not_reach_are_gated() {
         let gate = |p: &str| ROUTES.iter().find(|r| r.path == p).map(|r| r.gate);
-        for p in ["/api/settings", "/api/worktree", "/api/close", "/api/spawn", "/api/stop", "/api/typed", "/api/open_path"] {
+        for p in ["/api/settings", "/api/worktree", "/api/close", "/api/spawn", "/api/stop", "/api/typed", "/api/open_path", "/api/read_file"] {
             assert_eq!(gate(p), Some(Gate::Window), "{p}");
         }
         for p in ["/api/decide", "/api/new", "/api/resume"] {

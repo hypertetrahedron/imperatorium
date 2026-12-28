@@ -98,7 +98,7 @@ the window can't see or drive.
 **Read-only panels.** They run, but the answer is only on the terminal.
 
 `/usage` (`/cost`, `/stats`), `/context`, `/skills`, `/workflows`,
-`/artifacts`, `/diff`, `/release-notes`, `/version`, `/powerup`, `/sandbox`,
+`/artifacts`, `/diff`, `/changelog` (`/release-notes`), `/version`, `/powerup`, `/sandbox`,
 `/stickers`, `/plan` once plan mode is on (it shows the plan), `/btw` (the
 side answer is drawn over the prompt, not written to the transcript),
 `/skill-doctor`, `/access`.
@@ -107,7 +107,7 @@ side answer is drawn over the prompt, not written to the transcript),
 
 `/usage-credits` (`/extra-usage`), `/rate-limit-options`, `/web-setup`,
 `/install-github-app`, `/install-slack-app`, `/setup-bedrock`,
-`/setup-vertex`, `/design-login`, `/chrome`, `/feedback`, `/bug`
+`/setup-vertex`, `/chrome`, `/feedback`, `/bug`
 (`/share`).
 
 **Terminal-only features and display.** They mean nothing in the window.

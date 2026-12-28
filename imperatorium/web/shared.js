@@ -590,7 +590,7 @@ function holder(){
 
 // File paths: rooted (C:\, ~/, ./, ../, /), relative with a file extension,
 // or a bare name with a known one; each may end in :line or :line:col.
-const PATH_EXTS = "py|pyi|js|mjs|cjs|ts|tsx|jsx|json|jsonc|md|txt|yml|yaml|toml|ini|cfg|conf|ps1|psm1|sh|bash|bat|cmd|" +
+const PATH_EXTS = "py|pyi|js|mjs|cjs|ts|tsx|jsx|json|jsonc|jsonl|ndjson|md|markdown|mdx|txt|patch|diff|yml|yaml|toml|ini|cfg|conf|ps1|psm1|sh|bash|bat|cmd|" +
   "html|htm|css|scss|go|rs|java|kt|c|h|cc|cpp|hpp|cs|rb|php|sql|lock|log|xml|csv|tsv|env|vue|svelte|swift|lua|r|ipynb";
 const PATH_SRC = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|\/(?=[\w.]))(?:[\w.@+-]+[\\/])*[\w.@+-]*\w/.source + "|" +
   /(?:[\w.@+-]+[\\/])+[\w@+-]*\.[A-Za-z0-9]{1,8}/.source + "|" +
@@ -873,11 +873,29 @@ function emph(s){
 const codeSpan = c => PATH_ONLY.test(c)
   ? `<code class="pth" data-copy="${esc(c)}" title="click to open, show in its folder or copy">${esc(c)}</code>`
   : `<code${CMD_RE.test(c) ? ' class="cmd"' : ""}>${esc(c)}</code>`;
+// A Markdown link to a file here (`[report](docs/report.md)`, 2026-12-25):
+// a path like any other, shown by its text and always a link (.mdlink), not
+// only with Settings > Highlighting on. A link to a heading (`#usage`) is
+// the file viewer's to follow. A link with a scheme (mailto:, javascript:)
+// stays text; a drive (C:\...) is not a scheme.
+const MD_LINK = /\[([^\]\n]+)\]\(<?([^\s)<>]+)>?\)/g;
+function localLink(m, t, u){
+  if (/^[a-z][a-z0-9+.-]*:/i.test(u) && !/^[A-Za-z]:[\\/]/.test(u)) return m;
+  // `a[0](x)` in prose is not a link: a target is a heading or has a dot or a slash.
+  if (u[0] !== "#" && !/[./\\]/.test(u)) return m;
+  if (u[0] === "#") return `<a class="anc" href="#" data-anchor="${esc(slugOf(u.slice(1)))}">${emph(esc(t))}</a>`;
+  return `<span class="pth mdlink" data-copy="${esc(u)}" title="${esc(u)} - click to view, open, show in its folder or copy">${emph(esc(t))}</span>`;
+}
+// Pure: a heading's anchor as GitHub writes it: lower case, spaces to
+// hyphens, punctuation dropped.
+const slugOf = s => String(s).toLowerCase().trim().replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/g, "")
+  .replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
 function inline(s){
   const {hold, back} = holder();
   s = String(s == null ? "" : s)
     .replace(/`([^`\n]+)`/g, (_, c) => hold(codeSpan(c)))
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => hold(link(u, emph(esc(t)))))
+    .replace(MD_LINK, (m, t, u) => { const h = localLink(m, t, u); return h === m ? m : hold(h); })
     .replace(/\bhttps?:\/\/[^\s<>()\[\]"'`\uE000\uE001]*[^\s<>()\[\]"'`\uE000\uE001.,;:!?*_~]/g,
              u => hold(link(u, esc(u))));
   return back(emph(esc(markWith(s, hold))));

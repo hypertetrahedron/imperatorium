@@ -96,6 +96,8 @@ const ALIASES: &[(&str, &str)] = &[
     ("extra-usage", "usage-credits"),
     ("peers", "list-agents"),
     ("routines", "schedule"),
+    // /release-notes was renamed /changelog in 2.1.345; both still work.
+    ("changelog", "release-notes"),
 ];
 
 /// The command an alias names, or the name itself.
@@ -192,7 +194,6 @@ const RULES: &[(&str, When, How)] = &[
     ("install-slack-app", When::Always, How::Terminal("account", "")),
     ("setup-bedrock", When::Always, How::Terminal("account", "")),
     ("setup-vertex", When::Always, How::Terminal("account", "")),
-    ("design-login", When::Always, How::Terminal("account", "")),
     ("privacy-settings", When::Always, How::Terminal("account", "")),
     ("pro-trial-expired", When::Always, How::Terminal("account", "")),
     ("passes", When::Always, How::Terminal("account", "")),
@@ -216,14 +217,15 @@ const RULES: &[(&str, When, How)] = &[
 ];
 
 /// The built-ins Claude Code runs itself (its `local` and `local-jsx`
-/// commands, read from the 2.1.330 binary). Any other command — a bundled
+/// commands, read from the 2.1.330 binary; the /design ones, gone in 2.1.351,
+/// taken out at 2.1.358). Any other command — a bundled
 /// skill such as /doctor or /simplify, a plugin's skill, an MCP prompt, the
 /// `prompt` built-ins /init and /insights — becomes a model turn.
 const LOCAL: &[&str] = &[
     "__remote-workflow", "access", "add-dir", "advisor", "agents", "artifacts",
     "auto-mode-setup", "autocompact", "autofix-pr", "background", "branch", "brief",
     "btw", "bug", "cd", "clear", "cloud-plugins", "color", "compact", "config",
-    "context", "copy", "daemon", "design-consent", "design-login", "design-revoke",
+    "context", "copy", "daemon",
     "desktop", "diff", "effort", "exit", "export", "extra-usage", "fast", "feedback",
     "focus", "fork", "goal", "heapdump", "help", "hooks", "ide", "import",
     "install", "install-github-app", "install-slack-app", "list-agents", "login",
@@ -525,6 +527,20 @@ mod tests {
         assert_eq!(parse("// x"), None);
         assert_eq!(parse("/ x"), None);
         assert_eq!(parse("hello /x"), None);
+    }
+
+    #[test]
+    fn the_table_follows_claude_code_2_1_358() {
+        // /release-notes became /changelog (2.1.345): both open the same view.
+        assert_eq!(canonical("changelog"), "release-notes");
+        assert!(matches!(classify("changelog", "", None), How::View("release-notes")));
+        assert!(matches!(classify("release-notes", "", None), How::View("release-notes")));
+        // /eval-builder (2.1.347) is a prompt command, so a model turn.
+        assert!(starts_turn("eval-builder"));
+        // The /design commands are gone (2.1.351): no longer built-ins.
+        for n in ["design-login", "design-consent", "design-revoke"] {
+            assert!(!LOCAL.contains(&n) && !ruled().any(|r| r == n), "{n}");
+        }
     }
 }
 
