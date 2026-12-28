@@ -347,17 +347,28 @@ $("#shape").addEventListener("change", e => {
 function pathClicked(e){
   const pth = e.target.closest && e.target.closest(".pth");
   if (!pth || String(getSelection() || "")) return false;
-  if (!document.documentElement.classList.contains(pth.classList.contains("tp") ? "hl-tools" : "hl-prose")) return false;
+  // A Markdown link is a link whatever is highlighted.
+  if (!pth.classList.contains("mdlink") &&
+      !document.documentElement.classList.contains(pth.classList.contains("tp") ? "hl-tools" : "hl-prose")) return false;
   e.preventDefault();
   openPathMenu(pth.dataset.copy || pth.textContent, e.clientX, e.clientY);
   return true;
 }
+// `from` (the file viewer, fileview.js): the path is already resolved on
+// this machine, `from.session`'s; without it, the selected session's.
+// A file the viewer reads (viewKind) gets View in window / View split
+// screen first (2026-12-25).
 let pathFor = null;
-function openPathMenu(p, x, y){
-  const s = current(), remote = !s || !!s.remote;
-  pathFor = {path: p, session: s ? key(s) : ""};
+function openPathMenu(p, x, y, from){
+  const s = from ? null : current(), remote = from ? false : !s || !!s.remote;
+  pathFor = {path: p, session: from ? from.session || "" : s ? key(s) : "", from: !!from};
+  const away = `the file is on ${esc(s && s.host || "another machine")}`;
+  const viewable = !!viewKind(p);
   const m = $("#pathmenu");
-  m.innerHTML = `<div class="cap" title="${esc(p)}">${esc(p)}</div>` +
+  m.innerHTML = `<div class="cap" title="${esc(p)}">${esc(p)}</div>` + (viewable ?
+    `<button data-pact="view-full"${remote ? ` disabled title="${away}"` : ` title="read it here, in place of the chat (Esc: back to the chat)"`}>View in window</button>` +
+    `<button data-pact="view-split"${remote ? ` disabled title="${away}"` : ` title="read it beside the chat, which stays as it is"`}>View split screen</button>`
+    : "") +
     `<button data-pact="open"${remote ? " disabled" : ""} title="${remote ? "the file is on " + esc(s && s.host || "another machine")
       : "open it with the program its type is associated with"}">Open</button>` +
     `<button data-pact="reveal"${remote ? " disabled" : ""} title="${remote ? "the file is on " + esc(s && s.host || "another machine")
@@ -374,8 +385,12 @@ function closePathMenu(){ $("#pathmenu").hidden = true; pathFor = null; }
 $("#pathmenu").addEventListener("click", async e => {
   const b = e.target.closest("[data-pact]");
   if (!b || !pathFor || b.disabled) return;
-  const {path, session} = pathFor, how = b.dataset.pact;
+  const {path, session, from} = pathFor, how = b.dataset.pact;
   closePathMenu();
+  if (how === "view-full" || how === "view-split"){
+    viewFile(path, session, how === "view-full" ? "full" : "split", from);
+    return;
+  }
   if (how === "copy"){
     navigator.clipboard.writeText(path).then(() => { $("#say").textContent = "copied: " + path; }, () => {});
     return;

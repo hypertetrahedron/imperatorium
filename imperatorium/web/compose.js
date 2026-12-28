@@ -435,6 +435,8 @@ function catchCleared({from, to}){
 }
 
 function select(id){
+  // A file read in the chat's place gives it back to another session.
+  if (id !== selected && typeof dockYield === "function") dockYield();
   selected = id;
   if (view !== "session") setView("session");
   showCached(); drawSessions(); refreshTab(true); loadStatus(true); loadProcs();

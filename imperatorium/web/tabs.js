@@ -34,6 +34,7 @@ function openPopup(which, open){
 // Chat Matrix and the Map; "fleet" shows Fleet where the chat goes, "matrix"
 // the Chat Matrix and "map" the Task Map (views.js, loaded after this file).
 function setView(v){
+  if (v !== "session" && typeof dockYield === "function") dockYield();
   for (const w of Object.keys(POPUPS)) openPopup(w, w === v);
   if (v === "fleet") openFleetView(); else leaveFleet();
   if (v !== "constellation" && typeof leaveConView === "function") leaveConView();

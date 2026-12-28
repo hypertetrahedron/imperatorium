@@ -270,7 +270,19 @@ opens from the Prompt Box
 - Remote Note `#nbnote`, Start `#nstart`, Cancel `#ncancel`, Key Hints `.keys`
 
 **6. Path Menu** `#pathmenu`: a click on a Path in the chat - the path
-(`.cap`), then Open, Open folder, Copy path (`[data-pact]`)
+(`.cap`), then View in window and View split screen (a file the File Viewer
+reads, 2026-12-25), Open, Open folder, Copy path (`[data-pact]`). A Markdown
+link to a file (`.pth.mdlink`) is a Path whatever is highlighted.
+
+**The Dock** `#dock` (2026-12-25, `dock.js`): a pane in the chat's place
+(`#app.dock-full`: the main column steps aside; another session or view,
+Esc or close takes it back) or beside it (`#app.dock-split`, the Dock Grip
+`#dockgrip` between them). Dock Header `#dockhd`: Dock Title `#dockname`,
+Dock Line `#docksub`, its owner's Dock Tools `#docktools`, Layout Switch
+`#docklayout` (Split screen / Fill window), Close `#dockclose`; Dock Body
+`#dockbody`. Its first owner is the **File Viewer** (`fileview.js`):
+Markdown with Contents, code at its line, logs, diffs, JSON, JSON Lines, CSV
+and TSV; Back, Raw, Reload, Open, Folder, Copy path (`[data-fv]`).
 
 **7. New Session Check** `#spawnbox`: before another session is started in a
 worktree, or when there is something to warn about - Check Text `#sbbody`

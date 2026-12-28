@@ -126,6 +126,85 @@ pub fn open(path: &Path, reveal: bool) -> Result<&'static str, String> {
     open_as(path, what)
 }
 
+/// The most of a file the window's viewer is sent.
+pub const VIEW_MAX: usize = 2 * 1024 * 1024;
+
+/// Milliseconds since 1970 that `meta` was last written (0 if unknown).
+fn mtime_ms(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Pure: `bytes` as text, or None when they are not text (a NUL outside
+/// UTF-16). UTF-8, with or without its BOM, and UTF-16 with a BOM (what
+/// PowerShell's `>` and `Out-File` write); invalid UTF-8 is replaced, not
+/// refused. `cut`: the bytes stop short of the file's end, so a character
+/// or line split there is dropped.
+pub fn decode_text(bytes: &[u8], cut: bool) -> Option<String> {
+    let utf16 = |b: &[u8], le: bool| {
+        let units: Vec<u16> = b
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| if le { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    let mut text = match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        _ => {
+            let b = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(bytes);
+            if b.contains(&0) {
+                return None;
+            }
+            let b = if cut {
+                // Not half a character at the cut.
+                let ok = std::str::from_utf8(b).map(|_| b.len()).unwrap_or_else(|e| e.valid_up_to());
+                if b.len() - ok < 4 { &b[..ok] } else { b }
+            } else {
+                b
+            };
+            String::from_utf8_lossy(b).into_owned()
+        }
+    };
+    if cut {
+        if let Some(i) = text.rfind('\n') {
+            text.truncate(i + 1);
+        }
+    }
+    Some(text)
+}
+
+/// A file's text for the window's viewer (`/api/read_file`): the first
+/// VIEW_MAX bytes, decoded. With `if_mtime` and the file not written since,
+/// only `same: true` (the viewer's live reload asks every few seconds).
+pub fn read_text(path: &Path, if_mtime: Option<u64>) -> Result<serde_json::Value, String> {
+    use std::io::Read;
+    let meta = std::fs::metadata(path).map_err(|_| format!("not found: {}", path.display()))?;
+    if meta.is_dir() {
+        return Err(format!("{} is a folder: Open folder shows it", path.display()));
+    }
+    let (size, mtime, shown) = (meta.len(), mtime_ms(&meta), path.to_string_lossy());
+    if if_mtime == Some(mtime) {
+        return Ok(serde_json::json!({"ok": true, "same": true, "path": shown, "size": size, "mtime": mtime}));
+    }
+    let mut bytes = Vec::with_capacity((size as usize).min(VIEW_MAX));
+    std::fs::File::open(path)
+        .and_then(|f| f.take(VIEW_MAX as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let truncated = bytes.len() > VIEW_MAX;
+    bytes.truncate(VIEW_MAX);
+    let text = decode_text(&bytes, truncated).ok_or_else(|| {
+        format!("{} is not text: Open shows it with its program",
+            path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+    })?;
+    Ok(serde_json::json!({"ok": true, "path": shown, "text": text, "size": size, "mtime": mtime, "truncated": truncated}))
+}
+
 /// A folder (a session's checkout or worktree) or a file in the editor: VS
 /// Code when `code` is on PATH; else a folder opens as Open would and a
 /// file goes to Notepad. What was done.
@@ -316,6 +395,47 @@ mod tests {
         assert_eq!(strip_line(r"C:\x\a.py"), r"C:\x\a.py");
         assert_eq!(strip_line("C:"), "C:");
         assert_eq!(strip_line("a.txt:note"), "a.txt:note");
+    }
+
+    #[test]
+    fn the_viewer_reads_utf8_and_utf16_and_refuses_binaries() {
+        assert_eq!(decode_text(b"# hi\n", false).as_deref(), Some("# hi\n"));
+        assert_eq!(decode_text(b"\xEF\xBB\xBFbom", false).as_deref(), Some("bom"));
+        // PowerShell's `>`: UTF-16LE with its BOM, NULs and all.
+        let le: Vec<u8> = [0xFF, 0xFE].into_iter().chain("ok\r\n".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        assert_eq!(decode_text(&le, false).as_deref(), Some("ok\r\n"));
+        let be: Vec<u8> = [0xFE, 0xFF].into_iter().chain("ok".encode_utf16().flat_map(u16::to_be_bytes)).collect();
+        assert_eq!(decode_text(&be, false).as_deref(), Some("ok"));
+        assert_eq!(decode_text(b"MZ\x90\x00\x03", false), None);
+        // Cut short: no half character and no half line.
+        let cut = "one\ntwo é".as_bytes();
+        assert_eq!(decode_text(&cut[..cut.len() - 1], true).as_deref(), Some("one\n"));
+        assert_eq!(decode_text("bad \u{FFFD}".as_bytes(), false).as_deref(), Some("bad \u{FFFD}"));
+    }
+
+    #[test]
+    fn read_text_says_when_nothing_changed_and_caps_what_it_sends() {
+        let dir = std::env::temp_dir().join(format!("imp-view-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("r.md");
+        std::fs::write(&f, "# r\n").unwrap();
+        let out = read_text(&f, None).unwrap();
+        assert_eq!(out["text"], "# r\n");
+        assert_eq!(out["truncated"], false);
+        let m = out["mtime"].as_u64().unwrap();
+        let same = read_text(&f, Some(m)).unwrap();
+        assert_eq!((same["same"].clone(), same.get("text").is_none()), (serde_json::json!(true), true));
+        let big = dir.join("big.log");
+        std::fs::write(&big, "x".repeat(99) + "\n").unwrap();
+        let line = "y".repeat(99) + "\n";
+        std::fs::write(&big, line.repeat(VIEW_MAX / 100 + 5)).unwrap();
+        let out = read_text(&big, None).unwrap();
+        assert_eq!(out["truncated"], true);
+        let t = out["text"].as_str().unwrap();
+        assert!(t.len() <= VIEW_MAX && t.ends_with('\n'), "{}", t.len());
+        assert!(read_text(&dir, None).unwrap_err().contains("is a folder"));
+        assert!(read_text(&dir.join("gone.md"), None).unwrap_err().starts_with("not found"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

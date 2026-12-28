@@ -56,6 +56,10 @@ fn without_additions(mut got: Value) -> Value {
     if let Some(o) = got.as_object_mut() {
         o.shift_remove("last_prompt_at");
         o.shift_remove("hooks_ok_at");
+        // Each MCP server's last call and the calls still open (2026-12-19,
+        // the Map's active MCP pill): Python had neither.
+        o.shift_remove("mcp_calls");
+        o.shift_remove("mcp_open");
         for list in ["wakeups", "finished"] {
             if let Some(Value::Array(items)) = o.get_mut(list) {
                 for w in items.iter_mut().filter_map(Value::as_object_mut) {
