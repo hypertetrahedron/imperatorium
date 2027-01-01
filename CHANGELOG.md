@@ -457,6 +457,9 @@ are optional.
 
 ### Security
 
+- The dispatcher's HTTP server (tiny_http) is at 0.12.2, which refuses
+  CR and LF in header values and honours `Transfer-Encoding`
+  (RUSTSEC-2026-0729, RUSTSEC-2026-0730).
 - On Windows, a command a session ran through a shell whose parent had
   already exited could pass as you on the routes only you may use: Git Bash
   runs every program that way, and `start` can too. The check now follows the
