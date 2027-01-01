@@ -340,7 +340,7 @@ describe("Attention", () => {
     assert.deepEqual(got, [0, ["b"]]);
   });
 
-  it("a session that just started is switched to", () => {
+  it("a session that just started is found, to be announced", () => {
     const got = glanceJs(cat(
       "(() => { const now = 2e9, old = {id: 'old', startedAt: (now - 5000) * 1000},",
       " a = {id: 'a', startedAt: (now - 10) * 1000}, b = {id: 'b', startedAt: now - 5},",

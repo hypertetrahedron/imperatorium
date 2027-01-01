@@ -301,6 +301,13 @@ are optional.
 
 ### Changed
 
+- The window shows the session you chose. A session started elsewhere (a
+  Helper's, a fork or agent another session started, a constellation's
+  member, one from a terminal) is announced in the status line instead of
+  taking the window; one you start from the window (New session, resume,
+  fork) is still opened, unless you pick another session before it shows up.
+  Another session's /clear is announced, not followed. When the session
+  you are looking at ends, the window goes back to the last one you chose.
 - A read-only tool (Read, Grep, Glob) on one of Imperatorium's own controls
   (`settings.json`, `config.json`, `policy.json`, the installed binary or
   mod) is asked about instead of refused, so you can let a session diagnose
@@ -450,6 +457,9 @@ are optional.
 
 ### Security
 
+- The dispatcher's HTTP server (tiny_http) is at 0.12.2, which refuses
+  CR and LF in header values and honours `Transfer-Encoding`
+  (RUSTSEC-2026-0729, RUSTSEC-2026-0730).
 - On Windows, a command a session ran through a shell whose parent had
   already exited could pass as you on the routes only you may use: Git Bash
   runs every program that way, and `start` can too. The check now follows the

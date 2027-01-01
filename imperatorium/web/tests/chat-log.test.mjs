@@ -226,10 +226,11 @@ describe("FollowClear", () => {
     assert.deepEqual(follow("a", "half a thought", true), ["c", ["pick c", "focus"], ""]);
   });
 
-  it("another session's clear does not take you from a sentence", () => {
-    const got = follow("b", "half a thought", true);
-    assert.equal(got[0], "b");
-    assertIn("was cleared - not switched while you type", got[2]);
+  it("another session's clear is announced, not switched to", () => {
+    for (const [text, focused] of [["half a thought", true], ["", false]]){
+      const got = follow("b", text, focused);
+      assert.deepEqual(got, ["b", [], "c was cleared"]);
+    }
   });
 
   it("a clear goes before the start-time check, which misses it", () => {

@@ -30,7 +30,8 @@ describe("FollowNewSession", () => {
   const runJs = (steps) => {
     const body = between(SCRIPT, "let following = null;", "// -- queue");
     return evalJson(cat(
-      "let sessions = [], selected = 'old'; const key = s => s.sessionId;",
+      "let sessions = [], selected = 'old', autoPicked = null, recentSel = []; const key = s => s.sessionId;",
+      " const say = {textContent: ''}; const $ = () => say; const nameOf = s => s.sessionId;",
       " const calls = []; const showCached = () => calls.push('paint');",
       " const drawSessions = () => {}; const refreshTab = () => {};",
       " const loadStatus = () => {}; const loadProcs = () => {}; let view = 'session'; const setView = v => view = v;\n",
@@ -46,6 +47,27 @@ describe("FollowNewSession", () => {
     assert.deepEqual(got, ["old", "new", "old", 1]);
   });
 
+  it("given up once the person picks another session", () => {
+    const got = runJs(cat(
+      "follow('new'); selected = 'other'; sessions = [{sessionId: 'new'}, {sessionId: 'other'}]; catchFollowed();",
+      " process.stdout.write(JSON.stringify([selected, following, calls.length]));"));
+    assert.deepEqual(got, ["other", null, 0]);
+  });
+
+  it("still followed when the list only fell back to another", () => {
+    const got = runJs(cat(
+      "follow('new', null); selected = autoPicked = 'other'; sessions = [{sessionId: 'new'}]; catchFollowed();",
+      " process.stdout.write(JSON.stringify([selected, following, autoPicked, recentSel]));"));
+    assert.deepEqual(got, ["new", null, null, ["new"]]);
+  });
+
+  it("a session nobody started from here is announced, not switched to", () => {
+    const got = runJs(cat(
+      "sessions = [{sessionId: 'old'}, {sessionId: 'helper'}]; catchStarted('helper');",
+      " process.stdout.write(JSON.stringify([selected, say.textContent, calls.length]));"));
+    assert.deepEqual(got, ["old", "new session helper started", 0]);
+  });
+
   it("given up after the deadline", () => {
     const got = runJs(cat(
       "follow('new'); following.until = Date.now() - 1;",
@@ -55,7 +77,7 @@ describe("FollowNewSession", () => {
   });
 
   it("the header offers the buttons", () => {
-    for (const needle of ["follow(r.session_id)", "catchFollowed();"]) assertIn(needle, SCRIPT);
+    for (const needle of ["follow(r.session_id, stay)", "catchFollowed();"]) assertIn(needle, SCRIPT);
     // Show Window is in the View menu since 2026-11-17.
     assertIn(">Show Window</button>", renderShell());
     // New+close is gone since 2026-11-22 (/new does it); new sessions start
