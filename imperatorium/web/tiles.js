@@ -1,5 +1,8 @@
 
 let sessions = [], selected = null, lastSig = "", busy = false;
+// The sessions the person chose, most recent first, and the one the list
+// chose itself when nothing of theirs was left (compose.js select()).
+let recentSel = [], autoPicked = null;
 // Sessions whose ✕ was clicked and the dispatcher has not answered yet, and
 // ones just closed: {key: when}, kept off the list for a moment so a list
 // fetched before the close cannot put the tile back (2026-11-23).
@@ -479,7 +482,12 @@ function drawSessions(){
     quiet(a) - quiet(b) ||
     nameOf(a).localeCompare(nameOf(b)));
   if (selected && !sessions.some(s => key(s) === selected)) selected = null;
-  if (!selected && sessions.length) selected = key(sessions[0]);
+  // Nothing chosen, or the chosen one went: the last one the person chose
+  // that is still listed, else the first that is not a Helper's.
+  if (!selected && sessions.length){
+    const listed = new Set(sessions.map(key));
+    selected = autoPicked = recentSel.find(k => listed.has(k)) || key(sessions.find(s => !s.helper) || sessions[0]);
+  }
   showSaid();
 
   const q = ($("#filter").value || "").trim().toLowerCase();

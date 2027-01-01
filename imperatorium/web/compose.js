@@ -284,9 +284,11 @@ function provSweep(list){
   // question (folder trust...) is answered (seen live 2026-12-08), so the
   // tile says where it waits instead of "starting…".
   for (const p of keep) provWaiting(p, Date.now());
+  // The one the person started is shown - a background one too, once it
+  // is listed - unless they picked another session meanwhile.
   for (const [p, real] of found){
     delete chatNotes[p.sessionId];
-    if (selected === p.sessionId) selected = key(real);
+    if (selected === p.sessionId || ("stay" in p && stayed(p.stay))) selected = key(real);
   }
   for (const p of late){
     delete chatNotes[p.sessionId];
@@ -348,6 +350,10 @@ async function spawnFrom(kind, where, o = {}){
   const note = listed ? addNote(sid, loading) : null;
   const p = listed ? null : provAdd({name: (kind === "resume" ? "resuming " : "new session · ") + there,
     cwd: plan.folder || o.cwd, where, from: k, text: loading}, where === "window" || kind === "resume");
+  // What is on screen now: if the person picks another session before this
+  // one shows up, it is not switched to (2027-01-01).
+  const stay = selected;
+  if (p) p.stay = stay;
   let r;
   try { r = await post("/api/spawn", {...body, worktree: choice !== "here", copy: choice === "copy"}); }
   catch (e) { r = {ok: false, error: "the dispatcher did not answer"}; }
@@ -358,7 +364,7 @@ async function spawnFrom(kind, where, o = {}){
     return r;
   }
   if (fromBox && text) clearPrompt(k, text);
-  if (r.session_id && (r.where === "window" || kind === "resume")) follow(r.session_id);
+  if (r.session_id && (r.where === "window" || kind === "resume")) follow(r.session_id, stay);
   if (p){
     p.match = {id: r.session_id || null, bg: r.bg_id || null};
     p.started = Date.now();
@@ -383,51 +389,45 @@ function rememberedMode(){
 
 // A session launched from here is selected once it shows up on the board -
 // it takes a few seconds to start. Given up after a minute, so a launch that
-// never came up does not yank the view away later.
+// never came up does not yank the view away later, and given up as soon as
+// the person picks another session: the one shown is the last one they
+// chose (2027-01-01). `stay` is what was on screen when it was launched.
 let following = null;
-function follow(id){ following = id ? {id, until: Date.now() + 60000} : null; }
+function follow(id, stay = selected){ following = id ? {id, stay, until: Date.now() + 60000} : null; }
+// Whether the person is still on `stay` - or on nothing they chose: a
+// session the list fell back to when theirs went is not a choice.
+function stayed(stay){ return selected === stay || (selected != null && selected === autoPicked); }
 function catchFollowed(){
   if (!following) return;
   if (Date.now() > following.until){ following = null; return; }
+  if (selected !== following.id && !stayed(following.stay)){ following = null; return; }
   const s = sessions.find(x => key(x) === following.id);
   if (!s) return;
   following = null;
   select(key(s));
 }
 
-// Any other new session - started from a terminal, the project picker, a
-// fork - is switched to as well, unless you are mid-sentence in the prompt
-// box, where a switch would leave your next keystrokes aimed at the wrong
-// session; then it is only announced.
+// Any other new session - a Helper, an agent another session started, a
+// constellation's member, one started from a terminal or by a tool - is only
+// announced, never switched to (2027-01-01): the one shown stays the last
+// one the person chose, or the one they started from here (follow above).
 function catchStarted(k){
   if (!k || k === selected) return;
-  const box = $("#prompt");
-  // The Map (2026-12-11) and the Chat Matrix are where you watch new agents
-  // arrive: they stay. So does a constellation's view (2026-12-22): its own
-  // agents' sessions start as it runs, and switched to them you lost it.
-  if (view === "map" || view === "matrix" || view === "constellation"){
-    const s = sessions.find(x => key(x) === k);
-    $("#say").textContent = "new session " + (s ? nameOf(s) : k) + " started";
-    return;
-  }
-  if (document.activeElement === box && box.value.trim()){
-    const s = sessions.find(x => key(x) === k);
-    $("#say").textContent = "new session " + (s ? nameOf(s) : k) + " started - not switched while you type";
-    return;
-  }
-  pick(k);
+  const s = sessions.find(x => key(x) === k);
+  $("#say").textContent = "new session " + (s ? nameOf(s) : k) + " started";
 }
 
-// A session cleared with /clear: its new conversation is opened and the
-// prompt box takes the keys, ready for the first prompt. One you were
-// looking at always follows; any other only when you are not mid-sentence,
-// as catchStarted.
+// A session cleared with /clear goes on under a new id. The one you are
+// looking at follows into it: its new conversation is opened and the prompt
+// box takes the keys, ready for the first prompt. Another session's clear
+// (one a Helper or a tool cleared, or one in another terminal) is only
+// announced (2027-01-01).
 function catchCleared({from, to}){
   if (to === selected) return;
   const box = $("#prompt");
-  if (from !== selected && document.activeElement === box && box.value.trim()){
+  if (from !== selected){
     const s = sessions.find(x => key(x) === to);
-    $("#say").textContent = (s ? nameOf(s) : to) + " was cleared - not switched while you type";
+    $("#say").textContent = (s ? nameOf(s) : to) + " was cleared";
     return;
   }
   pick(to);
@@ -438,6 +438,9 @@ function select(id){
   // A file read in the chat's place gives it back to another session.
   if (id !== selected && typeof dockYield === "function") dockYield();
   selected = id;
+  autoPicked = null;
+  // Most recent first: where the list goes back to when this one ends.
+  recentSel = [id].concat(recentSel.filter(k => k !== id)).slice(0, 30);
   if (view !== "session") setView("session");
   showCached(); drawSessions(); refreshTab(true); loadStatus(true); loadProcs();
 }

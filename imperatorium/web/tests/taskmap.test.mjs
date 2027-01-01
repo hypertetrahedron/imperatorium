@@ -320,7 +320,10 @@ describe("TaskMapInTheWindow", () => {
     assertIn('mapHost.shown = () => view === "map";', VIEWS);
   });
   it("a session that starts while the Map or the Chat Matrix shows does not pull the window off it", () => {
-    assertIn('if (view === "map" || view === "matrix" || view === "constellation"){', between(SCRIPT, "function catchStarted(", "\n}\n"));
+    // No new session someone else started pulls the window anywhere (2027-01-01).
+    const body = between(SCRIPT, "function catchStarted(", "\n}\n");
+    assertNotIn("pick(", body);
+    assertNotIn("select(", body);
   });
   it("the Map Button turns amber while something on the Map needs you", () => {
     assertIn('$("#mapbtn").classList.toggle("attn", !!mapNeeds);', VIEWS);
